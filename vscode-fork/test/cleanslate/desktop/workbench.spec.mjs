@@ -275,6 +275,95 @@ test('thread tabs create independent drafts, support keyboard navigation and ret
 	await expect(threads.last()).toBeInViewport();
 });
 
+test('browser tab strip reveals on hover with the left panel closed while its address bar stays visible', async ({ app }, testInfo) => {
+	const page = await app.firstWindow();
+	await expect(page.locator('.monaco-workbench')).toBeVisible({ timeout: 60_000 });
+	await app.evaluate(({ app, BrowserWindow }) => { app.focus({ steal: true }); BrowserWindow.getAllWindows()[0].focus(); });
+	const trust = page.getByRole('button', { name: 'Trust Folder & Continue', exact: true });
+	if (await trust.waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false)) {
+		await trust.click();
+		const indexing = page.getByRole('button', { name: 'Not now', exact: true });
+		if (await indexing.waitFor({ state: 'visible', timeout: 2000 }).then(() => true, () => false)) { await indexing.click(); }
+	}
+	const server = createServer((_request, response) => {
+		response.writeHead(200, { 'Content-Type': 'text/html' });
+		response.end('<title>Hover controls page</title><style>html,body{margin:0;min-height:100%;background:#000;color:white}</style><h1>Browser page</h1><input autofocus>');
+	});
+	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+	const origin = `http://127.0.0.1:${server.address().port}`;
+	try {
+		const manager = await openManager(page);
+		await expect(manager.locator('.cleanSlate-agent-manager-startup-loading')).toBeHidden();
+		await app.evaluate(({ BrowserWindow }) => {
+			const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('workbench'));
+			window.setSize(1280, 800);
+			globalThis.browserChromeWindowButtons = [];
+			if (process.platform === 'darwin') {
+				const setVisible = window.setWindowButtonVisibility.bind(window);
+				window.setWindowButtonVisibility = visible => { globalThis.browserChromeWindowButtons.push(visible); setVisible(visible); };
+			}
+		});
+		const buttonsVisible = () => app.evaluate(() => globalThis.browserChromeWindowButtons.at(-1));
+		const viewport = manager.locator('.cleanSlate-workspace-browser-viewport');
+		const nativeBounds = () => app.evaluate(({ BrowserWindow }, origin) => BrowserWindow.getAllWindows()
+			.flatMap(window => window.contentView.children).find(view => view.webContents?.getURL().startsWith(origin))?.getBounds(), origin);
+		await manager.getByRole('button', { name: 'New browser tab', exact: true }).click();
+		const search = manager.getByRole('combobox', { name: 'Search the web or enter a URL', exact: true });
+		await search.fill(origin);
+		await search.press('Enter');
+		await expect(manager.getByRole('tab', { name: 'Hover controls page', exact: true })).toBeVisible();
+		const expanded = await viewport.boundingBox();
+		await manager.getByRole('button', { name: 'Hide history', exact: true }).click();
+		await page.mouse.move(900, 500);
+		await expect(manager).toHaveClass(/browser-chrome-hidden/);
+		await expect.poll(async () => (await viewport.boundingBox()).height - expanded.height).toBe(28);
+		await expect.poll(async () => (await nativeBounds())?.y).toBe(Math.round((await viewport.boundingBox()).y));
+		const address = manager.getByRole('textbox', { name: 'Search or enter address', exact: true });
+		await expect(address).toBeVisible();
+		if (process.platform === 'darwin') { await expect.poll(buttonsVisible).toBe(false); }
+		const browser = manager.locator('.cleanSlate-workspace-browser');
+		await expect(browser).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+		await expect(manager).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+		await expect(address).toHaveCSS('color', 'rgb(243, 243, 243)');
+		await page.bringToFront();
+		await page.screenshot({ path: testInfo.outputPath('browser-compact-blended.png') });
+		// A page's live theme switch must update the native-to-workbench color event.
+		await app.evaluate(async ({ webContents }, origin) => {
+			const contents = webContents.getAllWebContents().find(contents => contents.getURL().startsWith(origin));
+			await contents.executeJavaScript('document.documentElement.style.backgroundColor = "#fff"; document.body.style.backgroundColor = "#fff";');
+		}, origin);
+		await expect(browser).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+		await expect(manager).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+		await expect(address).toHaveCSS('color', 'rgb(23, 23, 23)');
+		await testInfo.attach('browser-controls-hidden', { body: await page.screenshot(), contentType: 'image/png' });
+		await manager.getByRole('button', { name: 'Show tabs', exact: true }).click();
+		await expect(manager).not.toHaveClass(/browser-chrome-hidden/);
+		if (process.platform === 'darwin') { await expect.poll(buttonsVisible).toBe(true); }
+		await expect(address).toBeVisible();
+		await expect(browser).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+		await page.screenshot({ path: testInfo.outputPath('browser-tabs-blended.png'), clip: { x: 0, y: 0, width: 1200, height: 90 } });
+		await address.click();
+		await page.mouse.move(900, 500);
+		await expect(address).toBeFocused();
+		await expect(manager).toHaveClass(/browser-chrome-hidden/);
+		await page.mouse.move(600, 2);
+		await manager.getByRole('button', { name: 'Show history', exact: true }).click();
+		await page.mouse.move(900, 500);
+		await expect(manager).not.toHaveClass(/browser-chrome-hidden/);
+		await expect(address).toBeVisible();
+		await expect(browser).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+		await expect(address).toHaveCSS('color', 'rgb(23, 23, 23)');
+		await manager.getByRole('tab', { name: 'New thread', exact: true }).click();
+		await manager.getByRole('button', { name: 'Hide history', exact: true }).click();
+		await page.mouse.move(900, 500);
+		await expect(manager).not.toHaveClass(/browser-chrome-hidden/);
+		await expect(manager.getByRole('tab', { name: 'New thread', exact: true })).toBeVisible();
+	} finally {
+		server.closeAllConnections();
+		await new Promise(resolve => server.close(resolve));
+	}
+});
+
 test('browser tabs navigate native pages and preserve the thread and other browser tabs', async ({ page, app }, testInfo) => {
 	let releaseFavicon;
 	const faviconReady = new Promise(resolve => { releaseFavicon = resolve; });

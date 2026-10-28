@@ -17,7 +17,58 @@
  */
 (function () {
 
-	const { contextBridge, webFrame } = require('electron');
+	const { contextBridge, webFrame, ipcRenderer } = require('electron');
+
+	if (process.isMainFrame) {
+		// Match compact browser chrome to the surface touching the page's top edge.
+		// Changes are coalesced, and only a changed opaque color crosses IPC.
+		const observePageBackground = () => {
+			const canvas = document.createElement('canvas');
+			canvas.width = canvas.height = 1;
+			const context = canvas.getContext('2d', { willReadFrequently: true });
+			if (!context) { return; }
+			let timer: number | undefined;
+			let previous: string | undefined;
+			const publish = () => {
+				timer = undefined;
+				const scheme = getComputedStyle(document.documentElement).colorScheme;
+				const dark = scheme.includes('dark') && (!scheme.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches);
+				const colors = [0.5, 0.25, 0.75].map(fraction => {
+					const ancestors: Element[] = [];
+					for (let element: Element | null = document.elementFromPoint(Math.floor(innerWidth * fraction), 1) ?? document.documentElement; element; element = element.parentElement) {
+						ancestors.unshift(element);
+					}
+					context.fillStyle = dark ? '#121212' : '#ffffff';
+					context.fillRect(0, 0, 1, 1);
+					for (const element of ancestors) {
+						context.fillStyle = getComputedStyle(element).backgroundColor;
+						context.fillRect(0, 0, 1, 1);
+					}
+					return '#' + Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3).map(value => value.toString(16).padStart(2, '0')).join('');
+				});
+				const color = colors.find(color => colors.filter(candidate => candidate === color).length >= 2) ?? colors[0];
+				if (color !== previous) {
+					previous = color;
+					ipcRenderer.send('vscode:browser-background', color);
+				}
+			};
+			const schedule = () => {
+				if (timer === undefined && !document.hidden) { timer = window.setTimeout(publish, 80); }
+			};
+			new MutationObserver(schedule).observe(document.documentElement, {
+				subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'media', 'disabled']
+			});
+			document.addEventListener('visibilitychange', schedule);
+			document.addEventListener('scroll', schedule, { capture: true, passive: true });
+			document.addEventListener('transitionend', schedule, true);
+			window.addEventListener('resize', schedule, { passive: true });
+			window.addEventListener('load', schedule, { once: true });
+			matchMedia('(prefers-color-scheme: dark)').addEventListener('change', schedule);
+			schedule();
+		};
+		if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', observePageBackground, { once: true }); }
+		else { observePageBackground(); }
+	}
 
 	// Website titlebars can declare native window-drag regions (including invisible
 	// headers over buttons). Electron then consumes pointer input before the page

@@ -93,15 +93,18 @@ export async function mountBrowserChat(integrated = false) {
 		getOrCreateBrowserViewModel: async id => {
 			if (models.has(id)) { return models.get(id); }
 			const navigation = new Emitter();
+			const background = new Emitter();
 			const model = {
 				id, url: 'about:blank', title: 'QA page', loading: false, visible: false,
 				onDidChangeNavigationState: navigation.event, onDidChangeLoadingState: Event.None, onDidChangeTitle: Event.None,
 				onDidChangeFavicon: Event.None, onDidKeyCommand: Event.None, onDidRequestNewPage: Event.None,
+				onDidChangeBackgroundColor: background.event,
+				setPageBackgroundColor(color) { model.pageBackgroundColor = color; background.fire({ color }); },
 				onDidClose: Event.None, onWillDispose: Event.None,
 				loadURL: async url => { model.url = url; navigation.fire(); },
 				layout: async bounds => { (qa.nativeLayouts ??= []).push({ id, ...bounds }); }, setVisible: async value => { model.visible = value; }, bringToFront: async () => {},
 				getDiagnostics: async () => undefined,
-				executeJavaScript: async code => { const result = qa.pageFrame.contentWindow.eval(code); return result && typeof result === 'object' && 'text' in result ? { ...result, url: model.url } : result; }, dispose() { navigation.dispose(); },
+				executeJavaScript: async code => { const result = qa.pageFrame.contentWindow.eval(code); return result && typeof result === 'object' && 'text' in result ? { ...result, url: model.url } : result; }, dispose() { navigation.dispose(); background.dispose(); },
 			};
 			models.set(id, model);
 			return model;

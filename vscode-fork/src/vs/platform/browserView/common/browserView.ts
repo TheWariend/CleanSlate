@@ -32,6 +32,7 @@ export interface IBrowserViewState {
 	isDevToolsOpen: boolean;
 	lastScreenshot: VSBuffer | undefined;
 	lastFavicon: string | undefined;
+	pageBackgroundColor?: string;
 	lastError: IBrowserViewLoadError | undefined;
 	storageScope: BrowserViewStorageScope;
 }
@@ -92,6 +93,10 @@ export interface IBrowserViewTitleChangeEvent {
 
 export interface IBrowserViewFaviconChangeEvent {
 	favicon: string;
+}
+
+export interface IBrowserViewBackgroundColorChangeEvent {
+	color: string | undefined;
 }
 
 export enum BrowserNewPageLocation {
@@ -183,6 +188,7 @@ export interface IBrowserViewService {
 	onDynamicDidKeyCommand(id: string): Event<IBrowserViewKeyDownEvent>;
 	onDynamicDidChangeTitle(id: string): Event<IBrowserViewTitleChangeEvent>;
 	onDynamicDidChangeFavicon(id: string): Event<IBrowserViewFaviconChangeEvent>;
+	onDynamicDidChangeBackgroundColor(id: string): Event<IBrowserViewBackgroundColorChangeEvent>;
 	onDynamicDidRequestNewPage(id: string): Event<IBrowserViewNewPageRequest>;
 	onDynamicDidFindInPage(id: string): Event<IBrowserViewFindInPageResult>;
 	onDynamicDidClose(id: string): Event<void>;

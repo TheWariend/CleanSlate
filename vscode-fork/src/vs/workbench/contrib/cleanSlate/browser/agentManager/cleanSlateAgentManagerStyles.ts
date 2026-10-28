@@ -163,10 +163,108 @@ registerThemingParticipant((_theme, collector) => {
 			--cleanSlate-agent-workspace-titlebar-height: 40px;
 			--cleanSlate-agent-manager-titlebar-content-left: calc(var(--cleanSlate-agent-manager-nav-width) + 18px);
 			grid-template-rows: var(--cleanSlate-agent-workspace-titlebar-height) minmax(0, 1fr);
+			transition: grid-template-rows 220ms var(--cleanSlate-agent-manager-ease);
 		}
 
 		.cleanSlate-agent-manager-surface.integrated-titlebar.nav-collapsed {
 			--cleanSlate-agent-manager-titlebar-content-left: 128px;
+		}
+
+		.cleanSlate-browser-chrome-reveal {
+			display: none;
+			position: absolute;
+			top: 0;
+			left: 0;
+			right: 0;
+			height: 4px;
+			z-index: 10;
+			-webkit-app-region: no-drag;
+		}
+
+		.integrated-titlebar.browser-mode.nav-collapsed:not(.settings-panel-open) > .cleanSlate-browser-chrome-reveal {
+			display: block;
+		}
+
+		.cleanSlate-agent-manager-surface.integrated-titlebar.browser-chrome-hidden {
+			--cleanSlate-agent-workspace-titlebar-height: 12px;
+		}
+
+		.browser-chrome-hidden > .cleanSlate-browser-chrome-reveal {
+			height: 14px;
+			cursor: default;
+		}
+
+		.cleanSlate-browser-chrome-reveal::after {
+			content: '';
+			position: absolute;
+			top: 4px;
+			left: calc(50% - 18px);
+			width: 36px;
+			height: 3px;
+			border-radius: 2px;
+			background: var(--cleanSlate-browser-page-muted, var(--vscode-descriptionForeground));
+			opacity: 0;
+			transition: opacity 160ms ease;
+		}
+
+		.browser-chrome-hidden > .cleanSlate-browser-chrome-reveal::after {
+			opacity: .55;
+		}
+
+		.cleanSlate-browser-tabs-reveal {
+			display: none;
+			align-items: center;
+			justify-content: center;
+			gap: 4px;
+			height: 30px;
+			padding: 0 8px;
+			border: 0;
+			border-radius: 6px;
+			background: transparent;
+			color: var(--cleanSlate-agent-manager-text-muted);
+			font: inherit;
+			cursor: pointer;
+			-webkit-app-region: no-drag;
+		}
+
+		.integrated-titlebar.browser-mode.nav-collapsed:not(.settings-panel-open) .cleanSlate-browser-tabs-reveal {
+			display: inline-flex;
+		}
+
+		.cleanSlate-browser-tabs-reveal:hover {
+			background: color-mix(in srgb, currentColor 9%, transparent);
+			color: var(--cleanSlate-agent-manager-text);
+		}
+
+		.cleanSlate-browser-tabs-reveal .codicon {
+			transition: transform 160ms ease;
+		}
+
+		.cleanSlate-browser-tabs-reveal[aria-expanded="true"] .codicon {
+			transform: rotate(180deg);
+		}
+
+		.cleanSlate-agent-manager-surface .cleanSlate-browser-tabs-reveal:focus-visible {
+			outline: 1px solid var(--vscode-focusBorder) !important;
+			outline-offset: -2px;
+		}
+
+		.integrated-titlebar > .cleanSlate-agent-manager-integrated-titlebar-nav,
+		.integrated-titlebar > .cleanSlate-agent-manager-integrated-titlebar-main {
+			transition: opacity 160ms ease, transform 220ms var(--cleanSlate-agent-manager-ease), visibility 0s;
+		}
+
+		.integrated-titlebar > .cleanSlate-agent-manager-integrated-titlebar-main {
+			overflow: hidden;
+		}
+
+		.browser-chrome-hidden > .cleanSlate-agent-manager-integrated-titlebar-nav,
+		.browser-chrome-hidden > .cleanSlate-agent-manager-integrated-titlebar-main {
+			visibility: hidden;
+			opacity: 0;
+			transform: translateY(-8px);
+			pointer-events: none;
+			transition: opacity 160ms ease, transform 220ms var(--cleanSlate-agent-manager-ease), visibility 0s 220ms;
 		}
 
 		.cleanSlate-agent-manager-surface.right-pane-visible {
@@ -2058,6 +2156,26 @@ registerThemingParticipant((_theme, collector) => {
 			color: var(--cleanSlate-agent-manager-text-muted);
 		}
 
+		.cleanSlate-workspace-browser .cleanSlate-workspace-browser-address {
+			background: transparent;
+		}
+
+		.monaco-workbench.mac:not(.web).cleanSlate-agent-manager-host-active > .cleanSlate-agent-manager-surface.browser-chrome-hidden,
+		.cleanSlate-agent-manager-surface.browser-chrome-hidden {
+			background: var(--cleanSlate-browser-page-background, var(--cleanSlate-agent-manager-nav-bg));
+		}
+
+		.browser-mode .cleanSlate-agent-manager-main,
+		.cleanSlate-workspace-browser {
+			background: var(--cleanSlate-browser-page-background, var(--cleanSlate-agent-manager-surface-bg));
+		}
+
+		.cleanSlate-workspace-browser:not(.new-tab) {
+			--cleanSlate-agent-manager-text: var(--cleanSlate-browser-page-foreground, var(--vscode-foreground));
+			--cleanSlate-agent-manager-text-muted: var(--cleanSlate-browser-page-muted, var(--vscode-descriptionForeground));
+			--cleanSlate-agent-manager-card-bg: color-mix(in srgb, var(--cleanSlate-agent-manager-text) 9%, transparent);
+		}
+
 		.cleanSlate-workspace-browser-toolbar .cleanSlate-browser-chat-button {
 			display: inline-flex;
 			align-items: center;
@@ -3543,6 +3661,9 @@ registerThemingParticipant((_theme, collector) => {
 
 		@media (prefers-reduced-motion: reduce) {
 			.cleanSlate-browser-start,
+			.cleanSlate-browser-chrome-reveal::after,
+			.cleanSlate-agent-manager-integrated-titlebar-nav,
+			.cleanSlate-agent-manager-integrated-titlebar-main,
 			.cleanSlate-browser-sidebar .codicon-modifier-spin,
 			.cleanSlate-agent-manager-surface,
 			.cleanSlate-agent-manager-nav,

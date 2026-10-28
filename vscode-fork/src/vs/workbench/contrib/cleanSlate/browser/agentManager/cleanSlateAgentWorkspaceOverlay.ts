@@ -18,6 +18,7 @@ import { basename, extUri, isEqualOrParent } from '../../../../../base/common/re
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { generateUuid } from '../../../../../base/common/uuid.js';
+import { isMacintosh } from '../../../../../base/common/platform.js';
 import { ICodeEditor } from '../../../../../editor/browser/editorBrowser.js';
 import { ICodeEditorService } from '../../../../../editor/browser/services/codeEditorService.js';
 import { localize } from '../../../../../nls.js';
@@ -108,6 +109,7 @@ import { CleanSlatePlanningQuestionView, type ICleanSlatePlanningQuestionSubmiss
 import { CleanSlatePlanPanelView } from '../chat/view/sections/cleanSlatePlanPanelView.js';
 import { CleanSlateTranscriptView } from '../chat/view/sections/cleanSlateTranscriptView.js';
 import './cleanSlateAgentManagerStyles.js';
+import { CleanSlateBrowserChromeController } from './cleanSlateBrowserChromeController.js';
 import { CleanSlateAgentManagerComposerDraftController } from './cleanSlateAgentManagerComposerDraftController.js';
 import { CleanSlateAgentManagerProjectProvider } from './cleanSlateAgentManagerProjectProvider.js';
 import { CleanSlateAgentManagerRightPaneView } from './cleanSlateAgentManagerRightPaneView.js';
@@ -868,6 +870,12 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		shell.main.setAttribute('role', 'tabpanel');
 		this.buildMain(shell.main);
 		this.workspaceBrowser.mount(shell.main, shell.leftNav);
+		this.shellDisposables.add(new CleanSlateBrowserChromeController(root, hidden => {
+			if (isMacintosh && this.integratedTitlebar) {
+				void this.nativeHostService.updateWindowControls({ targetWindowId: dom.getWindow(root).vscodeWindowId, windowButtonsVisible: !hidden });
+			}
+			this.layout();
+		}));
 		this.shellDisposables.add(toDisposable(() => this.browserImportDialog.clear()));
 		this.environmentHost = dom.append(shell.main, dom.$('aside.cleanSlate-environment-host'));
 		this.environmentHost.hidden = true;

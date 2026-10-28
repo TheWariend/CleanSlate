@@ -16,6 +16,7 @@ import { IAuxiliaryWindowsMainService } from '../../auxiliaryWindow/electron-mai
 import { IAuxiliaryWindow } from '../../auxiliaryWindow/electron-main/auxiliaryWindow.js';
 import { isMacintosh } from '../../../base/common/platform.js';
 import { BrowserViewUri } from '../common/browserViewUri.js';
+import { IBrowserViewBackgroundColorChangeEvent } from '../common/browserView.js';
 
 /** Key combinations that are used in system-level shortcuts. */
 const nativeShortcuts = new Set([
@@ -58,6 +59,7 @@ export class BrowserView extends Disposable {
 
 	private _lastScreenshot: VSBuffer | undefined = undefined;
 	private _lastFavicon: string | undefined = undefined;
+	private _pageBackgroundColor: string | undefined;
 	private _lastError: IBrowserViewLoadError | undefined = undefined;
 	private _lastUserGestureTimestamp: number = -Infinity;
 	private _automationPointerPoint: { x: number; y: number } | undefined;
@@ -91,6 +93,8 @@ export class BrowserView extends Disposable {
 
 	private readonly _onDidChangeFavicon = this._register(new Emitter<IBrowserViewFaviconChangeEvent>());
 	readonly onDidChangeFavicon: Event<IBrowserViewFaviconChangeEvent> = this._onDidChangeFavicon.event;
+	private readonly _onDidChangeBackgroundColor = this._register(new Emitter<IBrowserViewBackgroundColorChangeEvent>());
+	readonly onDidChangeBackgroundColor: Event<IBrowserViewBackgroundColorChangeEvent> = this._onDidChangeBackgroundColor.event;
 
 	private readonly _onDidRequestNewPage = this._register(new Emitter<IBrowserViewNewPageRequest>());
 	readonly onDidRequestNewPage: Event<IBrowserViewNewPageRequest> = this._onDidRequestNewPage.event;
@@ -194,6 +198,13 @@ export class BrowserView extends Disposable {
 
 	private setupEventListeners(): void {
 		const webContents = this._view.webContents;
+		webContents.on('ipc-message', (event, channel, color) => {
+			if (channel === 'vscode:browser-background' && event.senderFrame === webContents.mainFrame
+				&& typeof color === 'string' && /^#[\da-f]{6}$/i.test(color) && color !== this._pageBackgroundColor) {
+				this._pageBackgroundColor = color;
+				this._onDidChangeBackgroundColor.fire({ color });
+			}
+		});
 
 		webContents.on('console-message', details => {
 			this._consoleEntries.push({
@@ -320,6 +331,10 @@ export class BrowserView extends Disposable {
 
 		// Navigation events (when URL actually changes)
 		webContents.on('did-navigate', fireNavigationEvent);
+		webContents.on('did-navigate', () => {
+			this._pageBackgroundColor = undefined;
+			this._onDidChangeBackgroundColor.fire({ color: undefined });
+		});
 		webContents.on('did-navigate-in-page', fireNavigationEvent);
 
 		// Focus events
@@ -566,6 +581,7 @@ export class BrowserView extends Disposable {
 			isDevToolsOpen: webContents.isDevToolsOpened(),
 			lastScreenshot: this._lastScreenshot,
 			lastFavicon: this._lastFavicon,
+			pageBackgroundColor: this._pageBackgroundColor,
 			lastError: this._lastError,
 			storageScope: this.storageScope
 		};

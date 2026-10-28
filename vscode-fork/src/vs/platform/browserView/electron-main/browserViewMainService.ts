@@ -199,6 +199,10 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 		return this._getBrowserView(id).onDidChangeFavicon;
 	}
 
+	onDynamicDidChangeBackgroundColor(id: string) {
+		return this._getBrowserView(id).onDidChangeBackgroundColor;
+	}
+
 	onDynamicDidRequestNewPage(id: string) {
 		return this._getBrowserView(id).onDidRequestNewPage;
 	}
