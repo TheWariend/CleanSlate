@@ -2564,7 +2564,6 @@ registerThemingParticipant((_theme, collector) => {
 		}
 
 			.cleanSlate-agent-manager-chat.cleanSlate-chat-view {
-				--cleanSlate-agent-manager-bottom-height: 150px;
 				--cleanSlate-agent-manager-content-width: 1080px;
 				flex: 1 1 0;
 				width: 100%;
@@ -3205,16 +3204,6 @@ registerThemingParticipant((_theme, collector) => {
 			display: none;
 		}
 
-		.cleanSlate-agent-manager-main > .cleanSlate-agent-manager-chat:has(> .cleanSlate-agent-manager-transcript .cleanSlate-chat-messages:empty) > .cleanSlate-agent-manager-agent-carousel {
-			position: relative;
-			left: auto;
-			bottom: auto;
-			transform: none;
-			order: -1;
-			flex: 0 0 auto;
-			margin-bottom: 24px;
-		}
-
 			.cleanSlate-agent-manager-bottom .cleanSlate-chat-input-container {
 				flex: 0 0 auto;
 				width: 100%;
@@ -3455,7 +3444,7 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-agent-manager-agent-carousel {
 			position: absolute;
 			left: 50%;
-			bottom: calc(var(--cleanSlate-agent-manager-bottom-height, 150px) + 34px);
+			bottom: calc(100% + 24px);
 			transform: translateX(-50%);
 			z-index: 1000001;
 			width: 216px;

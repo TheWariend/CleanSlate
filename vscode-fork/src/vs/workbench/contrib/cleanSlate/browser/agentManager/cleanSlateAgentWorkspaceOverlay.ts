@@ -210,6 +210,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private readonly workspaceBrowser: CleanSlateWorkspaceBrowser;
 	private readonly threadContentId = `cleanSlate-thread-${generateUuid()}`;
 	private chatSurface!: HTMLElement;
+	private bottomHost!: HTMLElement;
 	private progressList!: HTMLElement;
 	private startupLoadingOverlay: HTMLElement | undefined;
 	private rightPaneToggleButton: HTMLButtonElement | undefined;
@@ -1739,7 +1740,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private buildMain(parent: HTMLElement): void {
 		this.chatSurface = dom.append(parent, dom.$('.cleanSlate-agent-manager-chat.cleanSlate-chat-view'));
 		const transcriptHost = dom.append(this.chatSurface, dom.$('.cleanSlate-agent-manager-transcript'));
-		const bottomHost = dom.append(this.chatSurface, dom.$('.cleanSlate-agent-manager-bottom'));
+		const bottomHost = this.bottomHost = dom.append(this.chatSurface, dom.$('.cleanSlate-agent-manager-bottom'));
 		this.progressList = dom.append(bottomHost, dom.$('.cleanSlate-agent-manager-progress'));
 
 		this.transcriptView = new CleanSlateTranscriptView(
@@ -1846,7 +1847,6 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		});
 		this.updateComposerWorkspaceSelectorState();
 
-		this.bindBottomHeight(bottomHost);
 		this.updateModelDropdownState();
 		this.updateReasoningDropdownState();
 		this.updatePlanModeState();
@@ -3309,23 +3309,6 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		return 'implementation_plan.md';
 	}
 
-	private bindBottomHeight(bottomHost: HTMLElement): void {
-		const update = () => {
-			const height = Math.max(96, Math.ceil(bottomHost.getBoundingClientRect().height));
-			this.chatSurface.style.setProperty('--cleanSlate-agent-manager-bottom-height', `${height}px`);
-		};
-		const win = dom.getWindow(bottomHost);
-		const ResizeObserverCtor = win.ResizeObserver;
-		if (typeof ResizeObserverCtor === 'function') {
-			const resizeObserver = new ResizeObserverCtor(update);
-			resizeObserver.observe(bottomHost);
-			this.shellDisposables.add({ dispose: () => resizeObserver.disconnect() });
-		} else {
-			this.shellDisposables.add(dom.addDisposableListener(win, 'resize', update));
-		}
-		win.requestAnimationFrame(update);
-	}
-
 	private startNewChat(entry: ICleanSlateWorkspaceEntry | undefined = this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry()): void {
 		this.rememberActiveThread();
 		this.showThreadContent();
@@ -3367,7 +3350,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			...external.map(agent => ({ id: agent.id, label: agent.name, available: agent.available, unavailableReason: agent.unavailableReason }))
 		];
 		if (!this.chatSurface) { return; }
-		const picker = dom.append(this.chatSurface, dom.$('.cleanSlate-agent-manager-agent-carousel'));
+		const picker = dom.append(this.bottomHost, dom.$('.cleanSlate-agent-manager-agent-carousel'));
 		this.agentPicker = picker;
 		this.agentPickerDisposables.add(dom.addDisposableListener(picker.ownerDocument, 'pointerdown', event => {
 			if (!picker.contains(event.target as Node)) { this.dismissAgentPicker(); }
