@@ -336,7 +336,8 @@ test('browser tab strip reveals on hover with the left panel closed while its ad
 		await expect(manager).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 		await expect(address).toHaveCSS('color', 'rgb(23, 23, 23)');
 		await testInfo.attach('browser-controls-hidden', { body: await page.screenshot(), contentType: 'image/png' });
-		await manager.getByRole('button', { name: 'Show tabs', exact: true }).click();
+		await expect(manager.getByRole('button', { name: 'Show tabs', exact: true })).toHaveCount(0);
+		await page.mouse.move(600, 2);
 		await expect(manager).not.toHaveClass(/browser-chrome-hidden/);
 		if (process.platform === 'darwin') { await expect.poll(buttonsVisible).toBe(true); }
 		await expect(address).toBeVisible();

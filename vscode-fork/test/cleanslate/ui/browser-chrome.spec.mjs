@@ -130,15 +130,12 @@ test('reduced motion disables the tab strip slide', async ({ page }) => {
 	await expectUsable(root.getByRole('textbox', { name: 'Search or enter address' }));
 });
 
-test('a larger top target and the Tabs button reliably reveal the strip without covering the address field', async ({ page }) => {
+test('a larger top target reveals browser controls without covering the address field', async ({ page }) => {
 	const root = page.locator('.cleanSlate-agent-manager-surface');
 	const address = root.getByRole('textbox', { name: 'Search or enter address' });
-	const tabs = root.getByRole('button', { name: 'Show tabs', exact: true });
-	await expect(tabs).toBeHidden();
+	await expect(root.getByRole('button', { name: 'Show tabs', exact: true })).toHaveCount(0);
 	await root.evaluate(element => element.classList.add('nav-collapsed'));
 	await expect(root).toHaveClass(/browser-chrome-hidden/);
-	await expectUsable(tabs);
-	await expect(tabs).toHaveAttribute('aria-expanded', 'false');
 	const edge = root.locator('.cleanSlate-browser-chrome-reveal');
 	await expect(edge).toHaveCSS('height', '14px');
 	await expect.poll(() => edge.evaluate(element => getComputedStyle(element, '::after').opacity)).toBe('0.55');
@@ -151,16 +148,9 @@ test('a larger top target and the Tabs button reliably reveal the strip without 
 	await expect(root).not.toHaveClass(/browser-chrome-hidden/);
 	await page.frameLocator('iframe[title="Native page"]').getByRole('button').click();
 	await expect(root).toHaveClass(/browser-chrome-hidden/);
-	await tabs.click();
+	await page.mouse.move(600, 13);
 	await expect(root).not.toHaveClass(/browser-chrome-hidden/);
-	await expect(tabs).toHaveAttribute('aria-expanded', 'true');
 	await expectUsable(root.getByRole('tab', { name: 'Browser', exact: true }));
-	await page.frameLocator('iframe[title="Native page"]').getByRole('button').click();
-	await expect(root).toHaveClass(/browser-chrome-hidden/);
-	await tabs.focus();
-	await tabs.press('Enter');
-	await expect(root).not.toHaveClass(/browser-chrome-hidden/);
-	await expect(root.getByRole('tab', { name: 'Browser', exact: true })).toBeFocused();
 	await page.frameLocator('iframe[title="Native page"]').getByRole('button').click();
 	await expect(root).toHaveClass(/browser-chrome-hidden/);
 });

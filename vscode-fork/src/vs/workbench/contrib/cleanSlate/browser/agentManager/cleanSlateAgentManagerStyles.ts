@@ -211,44 +211,6 @@ registerThemingParticipant((_theme, collector) => {
 			opacity: .55;
 		}
 
-		.cleanSlate-browser-tabs-reveal {
-			display: none;
-			align-items: center;
-			justify-content: center;
-			gap: 4px;
-			height: 30px;
-			padding: 0 8px;
-			border: 0;
-			border-radius: 6px;
-			background: transparent;
-			color: var(--cleanSlate-agent-manager-text-muted);
-			font: inherit;
-			cursor: pointer;
-			-webkit-app-region: no-drag;
-		}
-
-		.integrated-titlebar.browser-mode.nav-collapsed:not(.settings-panel-open) .cleanSlate-browser-tabs-reveal {
-			display: inline-flex;
-		}
-
-		.cleanSlate-browser-tabs-reveal:hover {
-			background: color-mix(in srgb, currentColor 9%, transparent);
-			color: var(--cleanSlate-agent-manager-text);
-		}
-
-		.cleanSlate-browser-tabs-reveal .codicon {
-			transition: transform 160ms ease;
-		}
-
-		.cleanSlate-browser-tabs-reveal[aria-expanded="true"] .codicon {
-			transform: rotate(180deg);
-		}
-
-		.cleanSlate-agent-manager-surface .cleanSlate-browser-tabs-reveal:focus-visible {
-			outline: 1px solid var(--vscode-focusBorder) !important;
-			outline-offset: -2px;
-		}
-
 		.integrated-titlebar > .cleanSlate-agent-manager-integrated-titlebar-nav,
 		.integrated-titlebar > .cleanSlate-agent-manager-integrated-titlebar-main {
 			transition: opacity 160ms ease, transform 220ms var(--cleanSlate-agent-manager-ease), visibility 0s;
