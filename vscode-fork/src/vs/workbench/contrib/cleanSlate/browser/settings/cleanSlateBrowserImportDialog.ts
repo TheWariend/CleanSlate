@@ -170,7 +170,7 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 	}
 
 	private button(parent: HTMLElement, label: string, action: () => void | Promise<void>, className = ''): HTMLButtonElement {
-		if (className !== 'cs-import-source' && className !== 'cs-import-alternative') {
+		if (className !== 'cs-import-source' && className !== 'cs-import-alternative' && className !== 'cs-import-close') {
 			const button = createCleanSlateActionButton(parent, { label, action, variant: className === 'primary' || className === 'cs-import-editor-done' ? 'primary' : 'secondary' });
 			if (className) { button.classList.add(className); }
 			if (className === 'cs-import-editor-done') { button.style.alignSelf = 'flex-end'; }
