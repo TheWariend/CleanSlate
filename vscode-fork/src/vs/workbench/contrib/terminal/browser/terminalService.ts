@@ -122,8 +122,9 @@ export class TerminalService extends Disposable implements ITerminalService {
 				return activeHostTerminal;
 			}
 		}
-		// Fallback to the last recorded active terminal if neither have focus
-		return this._activeInstance;
+		// A terminal attached to an embedded view stays in the background list.
+		// Its keyboard commands still need to follow focus.
+		return this._backgroundedTerminalInstances.find(({ instance }) => instance.hasFocus)?.instance ?? this._activeInstance;
 	}
 
 	private readonly _onDidCreateInstance = this._register(new Emitter<ITerminalInstance>());
