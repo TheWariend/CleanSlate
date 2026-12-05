@@ -486,50 +486,37 @@ test('Agent Manager can return to the editor, open a file, and come back', async
 	await expect(manager.locator('.cleanSlate-agent-manager-new-chat')).toBeVisible();
 });
 
-test('thread tabs create independent drafts, support keyboard navigation and retain the workspace pane', async ({ page, app }) => {
+test('New thread reuses the project draft and retains its workspace pane', async ({ page, app }) => {
 	await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setSize(1440, 900); });
 	const manager = await openManager(page);
 	await expect(manager.locator('.cleanSlate-agent-manager-startup-loading')).toBeHidden();
 	const tabs = manager.getByRole('tablist', { name: 'Threads', exact: true });
 	const threads = tabs.getByRole('tab');
+	const newThread = manager.getByRole('button', { name: 'New thread', exact: true });
 	const input = manager.locator('textarea.cleanSlate-chat-input').first();
 	const sidebarThreads = manager.locator('button.cleanSlate-agent-manager-session');
 	await expect(threads).toHaveCount(1);
 	await expect(sidebarThreads).toHaveCount(0);
-	await input.fill('First thread draft');
-	await manager.getByRole('button', { name: 'New thread', exact: true }).click();
-	await expect(threads).toHaveCount(2);
-	await expect(input).toHaveValue('');
-	await input.fill('Second thread draft');
-	await expect(sidebarThreads).toHaveCount(0);
-	await threads.first().click();
-	await expect(input).toHaveValue('First thread draft');
-	await threads.first().focus();
-	await page.keyboard.press('ArrowRight');
-	await expect(threads.last()).toHaveAttribute('aria-selected', 'true');
-	await expect(threads.last()).toBeFocused();
-	await expect(input).toHaveValue('Second thread draft');
+	await input.fill('Project draft');
 	await manager.getByRole('button', { name: 'Toggle workspace pane', exact: true }).click();
-	await expect(manager.locator('.cleanSlate-agent-manager-right-pane')).toBeVisible();
-	await threads.first().click();
-	await expect(manager.locator('.cleanSlate-agent-manager-right-pane')).toBeHidden();
-	await threads.last().click();
-	await expect(manager.locator('.cleanSlate-agent-manager-right-pane')).toBeVisible();
-	await tabs.locator('.cleanSlate-agent-manager-thread-tab').first().hover();
-	await tabs.locator('.cleanSlate-agent-manager-thread-close').first().click();
+	await newThread.click();
 	await expect(threads).toHaveCount(1);
+	await expect(threads).toHaveAttribute('aria-selected', 'true');
+	await expect(input).toHaveValue('Project draft');
+	await expect(input).toBeFocused();
+	await expect(manager.locator('.cleanSlate-agent-manager-right-pane')).toBeVisible();
 	await expect(sidebarThreads).toHaveCount(0);
-	await expect(input).toHaveValue('Second thread draft');
+	await tabs.locator('.cleanSlate-agent-manager-thread-tab').hover();
 	await tabs.locator('.cleanSlate-agent-manager-thread-close').click();
 	await expect(threads).toHaveCount(1);
 	await expect(input).toHaveValue('');
 	await manager.getByRole('button', { name: 'Hide history', exact: true }).click();
 	await expect(tabs).toBeVisible();
-	await manager.getByRole('button', { name: 'New thread', exact: true }).click();
-	await expect(threads).toHaveCount(2);
+	await newThread.click();
+	await expect(threads).toHaveCount(1);
 	await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setSize(800, 720); });
-	await expect(manager.getByRole('button', { name: 'New thread', exact: true })).toBeInViewport();
-	await expect(threads.last()).toBeInViewport();
+	await expect(newThread).toBeInViewport();
+	await expect(threads).toBeInViewport();
 });
 
 test('browser tab strip reveals on hover with the left panel closed while its address bar stays visible', async ({ app }, testInfo) => {

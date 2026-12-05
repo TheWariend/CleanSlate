@@ -870,11 +870,8 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			isLeftNavVisible: () => this.leftNavVisible,
 			onToggleLeftNav: () => this.setLeftNavVisible(!this.leftNavVisible),
 			onNavigateHistory: direction => void this.navigateWorkspaceHistory(direction).catch(error => this.notificationService.error(String(error))),
-			onNewChat: () => {
-				this.startNewChat();
-				void this.showNewChatAgentPicker();
-			},
-			onNewThread: () => this.startNewChat(),
+			onNewChat: () => void this.showNewChatAgentPicker(),
+			onNewThread: () => void this.startNewChat(),
 			onNewBrowserTab: () => void this.workspaceBrowser.openTab().catch(error => this.notificationService.error(String(error))),
 			onOpenTerminalWorkspace: () => this.showWorkspaceTerminalTab(),
 			onSearchInput: () => void this.renderProjectTree(),
@@ -3420,9 +3417,15 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		return 'implementation_plan.md';
 	}
 
-	private startNewChat(entry: ICleanSlateWorkspaceEntry | undefined = this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry()): void {
+	private async startNewChat(entry = this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry(), excludedSessionId?: string): Promise<void> {
 		if (this.customizePage) { this.closeSettingsPanel(); }
+		this.dismissAgentPicker();
 		this.rememberActiveThread();
+		const existing = this.getOpenNewThread(entry, excludedSessionId);
+		if (existing) {
+			await this.restoreSession(existing, entry, 'selection');
+			return;
+		}
 		this.showThreadContent();
 		this.workspaceSelectionRequest++;
 		this.invalidateWorkspaceDataCache();
@@ -3452,11 +3455,29 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.composerView.focus();
 	}
 
+	private getOpenNewThread(entry: ICleanSlateWorkspaceEntry, excludedSessionId?: string): ICleanSlateSessionSnapshot | undefined {
+		const projectUri = this.projectProvider.getWorkspaceEntryUri(entry);
+		for (const id of [this.sidebarViewModel.getActiveSessionId(), ...this.openWorkspaceTabIds]) {
+			const session = this.sessionCache.get(id);
+			if (!session || id === excludedSessionId || this.isDeletedSession(session)
+				|| this.isRunningSession(session) || this.sessionMapper.hasVisibleSessionContent(session)) {
+				continue;
+			}
+			const sessionUri = this.projectProvider.getSessionWorkspaceUri(session);
+			const matchesProject = projectUri || sessionUri
+				? extUri.isEqual(projectUri, sessionUri)
+				: this.projectProvider.isSessionInWorkspaceEntry(session, entry);
+			if (matchesProject) { return session; }
+		}
+		return undefined;
+	}
+
 	private async showNewChatAgentPicker(): Promise<void> {
-		this.dismissAgentPicker();
+		await this.startNewChat();
 		const request = this.agentPickerRequest;
+		const sessionId = this.sidebarViewModel.getActiveSessionId();
 		const external = await this.cleanSlateMainService.listExternalAgents();
-		if (request !== this.agentPickerRequest) { return; }
+		if (request !== this.agentPickerRequest || sessionId !== this.sidebarViewModel.getActiveSessionId() || !this.isNewChatActive()) { return; }
 		external.forEach(agent => this.externalAgentDescriptors.set(agent.id, agent));
 		const entries = [
 			{ id: 'native', label: localize('cleanSlate.agentManager.builtInAgent', 'CleanSlate'), available: true, unavailableReason: undefined },
@@ -3513,13 +3534,8 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			buttons.push(item);
 			item.onfocus = () => updateSelection(index);
 			item.onclick = () => {
-				const activeAgentId = this.sidebarViewModel.getCurrentSessionSnapshot().externalAgent?.agentId ?? 'native';
-				if (entry.id !== activeAgentId) {
-					if (entry.id === 'native') { this.startNewChat(); }
-					else { this.startNewChatWithExternalAgent(this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry(), entry.id); }
-				}
-				updateSelection(index, true);
 				this.dismissAgentPicker();
+				this.selectNewThreadAgent(entry.id);
 			};
 		}
 		let settleHandle: number | undefined;
@@ -3543,40 +3559,23 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			if (event.key === 'ArrowLeft') { event.preventDefault(); updateSelection(selectedIndex - 1, true); buttons[selectedIndex].focus(); }
 			if (event.key === 'ArrowRight') { event.preventDefault(); updateSelection(selectedIndex + 1, true); buttons[selectedIndex].focus(); }
 		};
-		updateSelection(0);
-		buttons[0]?.focus();
+		const activeAgentId = this.sidebarViewModel.getCurrentSessionSnapshot().externalAgent?.agentId ?? 'native';
+		updateSelection(entries.findIndex(entry => entry.id === activeAgentId));
+		buttons[selectedIndex]?.focus();
 	}
 
-	private startNewChatWithExternalAgent(entry: ICleanSlateWorkspaceEntry | undefined, agentId: string): void {
-		this.rememberActiveThread();
-		this.showThreadContent();
-		this.workspaceSelectionRequest++;
-		this.invalidateWorkspaceDataCache();
-		this.saveRightPaneStateForActiveSession();
-		this.composerDraftController.persistDraft();
-		this.selectedWorkspaceEntry = entry;
-		const reasoningLevel = this.sidebarViewModel.getState().reasoningLevel;
-		this.sessionProvider.startNewChat(false, reasoningLevel, this.toSessionWorkspaceMetadata(entry), { transport: 'acp', agentId });
-		this.composerProvider.setActiveSession(this.sessionProvider.getActiveSessionId(), true);
-		this.restoreRightPaneStateForActiveSession();
-		this.rememberActiveSessionForWorkspace(entry, this.sidebarViewModel.getActiveSessionId());
-		this.composerDraftController.switchToActiveSession(true);
-		this.sidebarViewModel.clearPendingImages();
-		this.sidebarViewModel.clearPendingSelectionReferences();
-		this.renderImagePreviews();
-		this.renderSelectionReferences();
-		this.transcriptView.clear(true);
-		this.planPanelView.clear();
-		this.planApprovalView.resetDismissed();
-		this.planningQuestionView.clear();
-		this.planApprovalView.hide();
-		this.commandApprovalView.hide();
-		this.composerView.setGenerating(false);
-		this.updateComposerWorkspaceLabel();
-		this.syncComposerWithCurrentSession();
-		this.refreshChrome();
-		this.recordWorkspaceLocation();
-		this.renderSessions();
+	private selectNewThreadAgent(agentId: string): void {
+		const session = this.sidebarViewModel.getCurrentSessionSnapshot();
+		if (this.isNewChatActive() && agentId !== (session.externalAgent?.agentId ?? 'native')) {
+			const externalAgent = agentId === 'native' ? undefined : { transport: 'acp' as const, agentId };
+			this.externalModelRequests.delete(session.id);
+			this.externalModelNames.delete(session.id);
+			this.externalControls.delete(session.id);
+			if (!externalAgent && session.externalAgent) {
+				void this.cleanSlateMainService.closeExternalAgentSession(session.id).catch(() => undefined);
+			}
+			this.sidebarViewModel.restoreSession({ ...session, runtime: externalAgent ? 'external' : 'native', externalAgent, externalAgentSessionId: undefined });
+		}
 		this.composerView.focus();
 	}
 
@@ -3690,6 +3689,9 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			this.hydratedSessionIds.add(summary.id);
 			this.touchWarmSession(summary.id);
 			return Promise.resolve(this.sessionMapper.mergeSessionTitle(cached, summary));
+		}
+		if (cached && this.openWorkspaceTabIds.includes(summary.id) && !this.sessionMapper.hasVisibleSessionContent(cached)) {
+			return Promise.resolve(cached);
 		}
 		const pending = this.sessionHydrationPromises.get(summary.id);
 		if (pending) {
@@ -3951,7 +3953,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			if (fallback) {
 				await this.selectThreadTab(fallback);
 			} else {
-				this.startNewChat();
+				await this.startNewChat(undefined, id);
 			}
 			if (id === this.getActiveWorkspaceTabId()) {
 				return;
@@ -4691,8 +4693,9 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 
 	private async startNewChatInProject(entry: ICleanSlateWorkspaceEntry): Promise<void> {
 		this.hideWorkspaceSelector();
+		const request = ++this.workspaceSelectionRequest;
 		if (entry.folderUri && !await this.instantiationService.invokeFunction(prepareCleanSlateProject, entry.folderUri)) { return; }
-		this.startNewChat(entry);
+		if (request === this.workspaceSelectionRequest) { await this.startNewChat(entry); }
 	}
 
 	private async selectWorkspace(entry: ICleanSlateWorkspaceEntry, terminalTabId?: string, openTerminals = false): Promise<void> {
@@ -4749,7 +4752,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 
 		const activeSession = this.sidebarViewModel.getCurrentSessionSnapshot();
 		if (!this.projectProvider.isSessionInWorkspaceEntry(activeSession, entry)) {
-			this.startNewChat(entry);
+			await this.startNewChat(entry);
 			return;
 		}
 
@@ -4870,13 +4873,19 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			}
 		}
 		await this.rememberGlobalClearIfNoKnownSessionsRemain(deletedAt);
-		if (!deletedActiveSession) {
+		if (!deletedActiveSession || this.sidebarViewModel.getActiveSessionId() !== activeSessionId) {
 			this.renderThreadTabs();
 			this.renderSessions();
 			return;
 		}
+		const entry = this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry();
+		const existing = this.getOpenNewThread(entry);
+		if (existing) {
+			await this.restoreSession(existing, entry);
+			return;
+		}
 		const reasoningLevel = this.sidebarViewModel.getState().reasoningLevel;
-		this.sessionProvider.startNewChat(false, reasoningLevel, this.toSessionWorkspaceMetadata(this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry()));
+		this.sessionProvider.startNewChat(false, reasoningLevel, this.toSessionWorkspaceMetadata(entry));
 		this.composerProvider.setActiveSession(this.sessionProvider.getActiveSessionId(), true);
 		this.restoreRightPaneStateForActiveSession();
 		void this.settingsProvider.updatePlanMode(false);
@@ -5028,12 +5037,15 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		const pending = this.cleanSlateMainService.startExternalAgentSession(request);
 		this.externalModelRequests.set(snapshot.id, pending);
 		void pending.then(info => {
+			if (this.externalModelRequests.get(snapshot.id) !== pending) { return; }
 			this.externalControls.set(snapshot.id, info.controls ?? []);
 			if (info.models) {
 				this.externalModelNames.set(snapshot.id, info.models.options.find(option => option.value === info.models?.current)?.name ?? info.models.current);
 			}
 			if (this.sidebarViewModel.getActiveSessionId() === snapshot.id) { this.updateModelDropdownState(); }
-		}).catch(() => { this.externalControls.set(snapshot.id, []); }).finally(() => {
+		}).catch(() => {
+			if (this.externalModelRequests.get(snapshot.id) === pending) { this.externalControls.set(snapshot.id, []); }
+		}).finally(() => {
 			if (this.externalModelRequests.get(snapshot.id) === pending) { this.externalModelRequests.delete(snapshot.id); }
 		});
 	}

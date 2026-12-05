@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { basename } from '../../../../../base/common/resources.js';
+import { basename, extUri } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { localize } from '../../../../../nls.js';
 import type { ICleanSlateSessionSnapshot } from '../chat/types/cleanSlateChatSessionTypes.js';
@@ -140,6 +140,14 @@ export class CleanSlateAgentManagerProjectProvider {
 			return preferredEntry && this.isNoProjectEntry(preferredEntry)
 				? preferredEntry
 				: workspaceEntries.find(entry => this.isNoProjectEntry(entry)) ?? this.createNoProjectWorkspaceEntry();
+		}
+		const sessionUri = this.getSessionWorkspaceUri(session);
+		if (sessionUri) {
+			if (preferredEntry && extUri.isEqual(sessionUri, this.getWorkspaceEntryUri(preferredEntry))) {
+				return preferredEntry;
+			}
+			const matchingEntry = workspaceEntries.find(entry => extUri.isEqual(sessionUri, this.getWorkspaceEntryUri(entry)));
+			if (matchingEntry) { return matchingEntry; }
 		}
 		if (preferredEntry && !preferredEntry.current && this.isSessionInWorkspaceEntry(session, preferredEntry)) {
 			return preferredEntry;
