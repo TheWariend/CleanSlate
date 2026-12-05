@@ -36,6 +36,7 @@ import {
 } from './updatePrompt.js';
 
 export const VERSION = '1.1.0';
+const MANAGED_SETUP_SESSION_EXPIRED = 'The saved CleanSlate session has expired.';
 let activeApprovalPrompt: readline.Interface | undefined;
 
 export async function requestCommandApproval(
@@ -192,13 +193,14 @@ async function completeManagedSetup(args: ICliArguments, setup: ICliSetupResult,
 		process.off('SIGINT', cancel);
 	}
 	credentialStore.set('cleanslate', signedIn.token);
+	setup.apiKey = signedIn.token;
+	args.apiKey = signedIn.token;
 	const models = (signedIn.entitlements.models ?? []).filter(model => !!model.id?.trim());
 	if (models.length === 0) {
 		throw new Error(signedIn.entitlements.managed_ai
 			? 'Your CleanSlate account currently has no managed models available.'
 			: 'Your account does not have CleanSlate managed-model access. Upgrade the account, then run cleanslate --setup again.');
 	}
-	setup.apiKey = signedIn.token;
 	process.stderr.write(`Connected to CleanSlate · ${models.length} models available\n`);
 	return models.map(model => model.id);
 }
@@ -233,6 +235,7 @@ async function loadProviderModels(args: ICliArguments, setup: ICliSetupResult, c
 			azureEmbeddingApiVersion: args.azureEmbeddingApiVersion,
 			azureEmbeddingDeploymentName: args.azureEmbeddingDeploymentName
 		}),
+		managedSessionExpiredMessage: MANAGED_SETUP_SESSION_EXPIRED,
 		onManagedTokenRefresh: token => {
 			credentialStore.set('cleanslate', token);
 			setup.apiKey = token;
@@ -243,14 +246,17 @@ async function loadProviderModels(args: ICliArguments, setup: ICliSetupResult, c
 	try {
 		return await runtime.getModels();
 	} catch (error) {
-		if (setup.provider === 'cleanslate') {
+		if (setup.provider !== 'cleanslate') {
+			process.stderr.write(`Could not load the provider catalog: ${error instanceof Error ? error.message : String(error)}\n`);
+			return [];
+		}
+		if (!(error instanceof Error) || error.message !== MANAGED_SETUP_SESSION_EXPIRED) {
 			throw error;
 		}
-		process.stderr.write(`Could not load the provider catalog: ${error instanceof Error ? error.message : String(error)}\n`);
-		return [];
 	} finally {
 		runtime.dispose();
 	}
+	return completeManagedSetup(args, setup, credentialStore);
 }
 
 async function completeInteractiveSetup(
