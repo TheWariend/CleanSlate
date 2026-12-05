@@ -162,13 +162,18 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-agent-manager-surface.integrated-titlebar {
 			--cleanSlate-agent-workspace-titlebar-height: 40px;
 			--cleanSlate-agent-manager-titlebar-content-left: calc(var(--cleanSlate-agent-manager-nav-width) + 18px);
+			--cleanSlate-agent-manager-compact-titlebar-left: 128px;
 			grid-template-rows: var(--cleanSlate-agent-workspace-titlebar-height) minmax(0, 1fr);
 			transition: grid-template-rows 220ms var(--cleanSlate-agent-manager-ease);
 		}
 
+		.cleanSlate-agent-manager-surface.integrated-titlebar:has(> .cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav) {
+			--cleanSlate-agent-manager-compact-titlebar-left: 188px;
+		}
+
 		.cleanSlate-agent-manager-surface.integrated-titlebar.nav-collapsed,
 		.cleanSlate-agent-manager-surface.integrated-titlebar.terminal-mode {
-			--cleanSlate-agent-manager-titlebar-content-left: 128px;
+			--cleanSlate-agent-manager-titlebar-content-left: var(--cleanSlate-agent-manager-compact-titlebar-left);
 		}
 
 		.terminal-mode > .cleanSlate-agent-manager-integrated-titlebar-nav {
@@ -304,6 +309,55 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-nav-toggle-inline:hover {
 			background: var(--vscode-toolbar-hoverBackground);
 			color: var(--vscode-foreground);
+		}
+
+		.cleanSlate-agent-manager-history-nav {
+			display: flex;
+			flex: none;
+			align-items: center;
+			gap: 4px;
+		}
+
+		.cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav {
+			position: absolute;
+			top: 3px;
+			right: 10px;
+		}
+
+		.nav-collapsed > .cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav,
+		.terminal-mode > .cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav {
+			right: auto;
+			left: 116px;
+		}
+
+		.cleanSlate-agent-manager-history-button {
+			display: grid;
+			place-items: center;
+			width: 28px;
+			height: 28px;
+			padding: 0;
+			border: 0;
+			border-radius: 6px;
+			background: transparent;
+			color: var(--vscode-descriptionForeground);
+			cursor: pointer;
+			-webkit-app-region: no-drag;
+		}
+
+		.cleanSlate-agent-manager-history-button:hover:not(:disabled) {
+			background: var(--vscode-toolbar-hoverBackground);
+			color: var(--vscode-foreground);
+		}
+
+		.cleanSlate-agent-manager-history-button:disabled {
+			opacity: .45;
+			cursor: default;
+		}
+
+		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-history-button:focus-visible,
+		.cleanSlate-agent-manager-host-active .cleanSlate-agent-manager-history-button:focus-visible {
+			outline: 1px solid var(--vscode-focusBorder) !important;
+			outline-offset: -2px;
 		}
 
 		.cleanSlate-agent-manager-surface ::-webkit-scrollbar {
@@ -4020,7 +4074,12 @@ registerThemingParticipant((_theme, collector) => {
 
 		@media (max-width: 760px) {
 			.cleanSlate-agent-manager-surface.integrated-titlebar {
-				--cleanSlate-agent-manager-titlebar-content-left: 128px;
+				--cleanSlate-agent-manager-titlebar-content-left: var(--cleanSlate-agent-manager-compact-titlebar-left);
+			}
+
+			.cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav {
+				right: auto;
+				left: 116px;
 			}
 
 			.cleanSlate-agent-manager-surface,

@@ -117,7 +117,7 @@ import { CleanSlateAgentManagerComposerDraftController } from './cleanSlateAgent
 import { CleanSlateAgentManagerProjectProvider } from './cleanSlateAgentManagerProjectProvider.js';
 import { CleanSlateAgentManagerRightPaneView } from './cleanSlateAgentManagerRightPaneView.js';
 import { CleanSlateAgentManagerSessionMapper } from './cleanSlateAgentManagerSessionMapper.js';
-import { CleanSlateAgentManagerShellView } from './cleanSlateAgentManagerShellView.js';
+import { CleanSlateAgentManagerShellView, type ICleanSlateAgentManagerShellParts } from './cleanSlateAgentManagerShellView.js';
 import { CleanSlateAgentManagerThreadTabsView } from './cleanSlateAgentManagerThreadTabsView.js';
 import { CleanSlateBrowserImportDialog } from '../settings/cleanSlateBrowserImportDialog.js';
 import { CleanSlateWorkspaceBrowser } from './cleanSlateWorkspaceBrowser.js';
@@ -138,6 +138,10 @@ interface ICleanSlateAgentWorkspaceMountOptions {
 	readonly onExit?: () => void;
 	readonly workbenchMode?: boolean;
 }
+
+type CleanSlateWorkspaceHistoryEntry =
+	| { readonly kind: 'chat' | 'browser' | 'plugins'; readonly id: string }
+	| { readonly kind: 'terminal'; readonly id: string; readonly workspace: ICleanSlateWorkspaceEntry };
 
 interface ICleanSlateAgentManagerRightPaneSessionState {
 	readonly visible: boolean;
@@ -160,6 +164,7 @@ const CLEANSLATE_AGENT_MANAGER_NAV_WIDTH_DEFAULT = 320;
 const CLEANSLATE_AGENT_MANAGER_NAV_WIDTH_MIN = 240;
 const CLEANSLATE_AGENT_MANAGER_NAV_WIDTH_MAX = 360;
 const CLEANSLATE_AGENT_MANAGER_MAIN_WIDTH_MIN = 560;
+const CLEANSLATE_WORKSPACE_HISTORY_LIMIT = 50;
 const CLEANSLATE_AGENT_MANAGER_RIGHT_WIDTH_STORAGE_KEY = 'cleanSlate.agentManager.rightWidth.v2';
 const CLEANSLATE_BROWSER_CHAT_WIDTH_STORAGE_KEY = 'cleanSlate.browserChat.width';
 const CLEANSLATE_BROWSER_CHAT_VISIBLE_STORAGE_KEY = 'cleanSlate.browserChat.visible';
@@ -209,6 +214,10 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private projectSidebarView: CleanSlateAgentManagerSidebarView | undefined;
 	private searchInput!: HTMLInputElement;
 	private threadTabsElement: HTMLElement | undefined;
+	private historyNavigation: ICleanSlateAgentManagerShellParts['historyNavigation'];
+	private readonly workspaceHistory: CleanSlateWorkspaceHistoryEntry[] = [];
+	private workspaceHistoryIndex = -1;
+	private pendingWorkspaceHistoryEntry: CleanSlateWorkspaceHistoryEntry | undefined;
 	private openWorkspaceTabIds: string[] = [];
 	private activeWorkspaceBrowserTabId: string | undefined;
 	private readonly workspaceBrowser: CleanSlateWorkspaceBrowser;
@@ -402,8 +411,11 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			}
 		}));
 		this._register(this.workspaceBrowser.onDidRequestShowThread(() => {
+			this.workspaceSelectionRequest++;
+			this.projectSidebarView?.setLoadingSession(undefined);
 			this.showThreadContent();
 			this.renderThreadTabs();
+			this.recordWorkspaceLocation();
 			this.composerView?.focus();
 		}));
 		this.sessionRepository = new CleanSlateAgentManagerSessionRepository(cleanSlateMainService, this.sessionMapper, this.projectProvider);
@@ -753,6 +765,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.transcriptRenderer.disposeMarkdownRenders();
 		this.hideStartupLoadingState();
 		this.startupHydrationRequest++;
+		this.workspaceSelectionRequest++;
 		this.cancelBrowserPaneLayout();
 		this.deactivateRightPaneTerminal();
 		this.browserPaneActive = false;
@@ -784,6 +797,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.transcriptRenderer.disposeMarkdownRenders();
 		this.hideStartupLoadingState();
 		this.startupHydrationRequest++;
+		this.workspaceSelectionRequest++;
 		this.cancelBrowserPaneLayout();
 		this.deactivateRightPaneTerminal();
 		for (const terminal of this.rightPaneTerminalsBySession.values()) {
@@ -852,6 +866,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			disposables: this.shellDisposables,
 			isLeftNavVisible: () => this.leftNavVisible,
 			onToggleLeftNav: () => this.setLeftNavVisible(!this.leftNavVisible),
+			onNavigateHistory: direction => void this.navigateWorkspaceHistory(direction).catch(error => this.notificationService.error(String(error))),
 			onNewChat: () => {
 				this.startNewChat();
 				void this.showNewChatAgentPicker();
@@ -878,6 +893,8 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.leftNav = shell.leftNav;
 		this.newChatButton = shell.newChatButton;
 		this.leftNavToggleButton = shell.leftNavToggleButton;
+		this.historyNavigation = shell.historyNavigation;
+		this.shellDisposables.add(toDisposable(() => { this.historyNavigation = undefined; }));
 		this.searchInput = shell.searchInput;
 		this.workspaceList = shell.workspaceList;
 		this.projectSidebarView = new CleanSlateAgentManagerSidebarView(this.workspaceList);
@@ -1685,6 +1702,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		if (this.customizePage) { this.closeSettingsPanel(); this.showSettingsPanel(); return; }
 		if (this.settingsPanelVisible) {
 			this.closeSettingsPanel();
+			this.recordWorkspaceLocation();
 		} else {
 			this.showSettingsPanel();
 		}
@@ -1726,6 +1744,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 				...(snapshot.externalAgent?.dataHome && (agentId === 'claude' || agentId === 'codex') ? { accounts: [{ source: agentId, dataHome: snapshot.externalAgent.dataHome }] } : {}) };
 		}, () => this.closeSettingsPanel());
 		this.customizePage = new CleanSlatePluginsView(this.customizeHost, query => this.cleanSlateMainService.discoverExternalAgentPlugins(query), services);
+		this.recordWorkspaceLocation();
 	}
 
 	private showSettingsPanel(section: 'general' | 'browser' = 'general', openBrowserImport = false): void {
@@ -1761,7 +1780,10 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 				back.setAttribute('aria-label', localize('cleanSlate.agentManager.settingsBackToApp', 'Back to app'));
 				dom.append(back, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.arrowLeft)}`));
 				dom.append(back, dom.$('span')).textContent = localize('cleanSlate.agentManager.settingsBackToApp', 'Back to app');
-				back.onclick = () => this.closeSettingsPanel();
+				back.onclick = () => {
+					this.closeSettingsPanel();
+					this.recordWorkspaceLocation();
+				};
 			}
 		});
 	}
@@ -3400,6 +3422,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.updateComposerWorkspaceLabel();
 		this.syncComposerWithCurrentSession();
 		this.refreshChrome();
+		this.recordWorkspaceLocation();
 		this.renderSessions();
 		this.composerView.focus();
 	}
@@ -3527,19 +3550,26 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.updateComposerWorkspaceLabel();
 		this.syncComposerWithCurrentSession();
 		this.refreshChrome();
+		this.recordWorkspaceLocation();
 		this.renderSessions();
 		this.composerView.focus();
 	}
 
-	private async restoreSession(session: ICleanSlateSessionSnapshot, entry?: ICleanSlateWorkspaceEntry, fromNavigation = false): Promise<void> {
-		const openChat = !this.workspaceTerminalsActive || fromNavigation;
-		if (openChat) { this.showThreadContent(); }
+	private async restoreSession(session: ICleanSlateSessionSnapshot, entry?: ICleanSlateWorkspaceEntry, navigation?: 'selection' | 'history'): Promise<void> {
+		const openChat = !this.workspaceTerminalsActive || navigation !== undefined;
+		const showDestination = () => {
+			if (this.customizePage) { this.closeSettingsPanel(); }
+			if (openChat) { this.showThreadContent(); }
+		};
+		if (navigation !== 'history') { showDestination(); }
 		const terminalProject = openChat ? undefined : this.selectedWorkspaceEntry;
 		const request = ++this.workspaceSelectionRequest;
-		if (fromNavigation && session.id === this.sidebarViewModel.getActiveSessionId()) {
+		if (navigation && session.id === this.sidebarViewModel.getActiveSessionId()) {
+			if (navigation === 'history') { showDestination(); }
 			this.selectedWorkspaceEntry = this.projectProvider.getWorkspaceEntryForSession(session, this.workspaceEntries, entry);
 			this.rememberActiveSessionForWorkspace(this.selectedWorkspaceEntry, session.id);
 			this.refreshChrome();
+			this.recordWorkspaceLocation();
 			this.updateProjectTreeActiveState();
 			this.updateComposerWorkspaceLabel();
 			this.composerView.focus();
@@ -3554,15 +3584,17 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			: Promise.resolve();
 		const provisionalEntry = terminalProject ?? this.projectProvider.getWorkspaceEntryForSession(session, this.workspaceEntries, entry);
 		const previousEntry = this.selectedWorkspaceEntry;
-		this.selectedWorkspaceEntry = provisionalEntry;
-		this.rememberActiveSessionForWorkspace(provisionalEntry, session.id);
-		this.projectSidebarView?.updateActiveState(
-			session.id,
-			terminalProject ? this.getTerminalProjectKey(terminalProject) : this.projectProvider.getWorkspaceEntryKey(provisionalEntry),
-			sessionId => sessionId === session.id
-				? this.isRunningSession(session)
-				: this.sidebarViewModel.isSessionRunning(sessionId)
-		);
+		if (navigation !== 'history') {
+			this.selectedWorkspaceEntry = provisionalEntry;
+			this.rememberActiveSessionForWorkspace(provisionalEntry, session.id);
+			this.projectSidebarView?.updateActiveState(
+				session.id,
+				terminalProject ? this.getTerminalProjectKey(terminalProject) : this.projectProvider.getWorkspaceEntryKey(provisionalEntry),
+				sessionId => sessionId === session.id
+					? this.isRunningSession(session)
+					: this.sidebarViewModel.isSessionRunning(sessionId)
+			);
+		}
 		const hydration = this.hydrateSession(session);
 		this.projectSidebarView?.setLoadingSession(session.id);
 		try {
@@ -3586,6 +3618,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		if (this.deletedSessionIds.has(session.id)) {
 			return;
 		}
+		if (navigation === 'history') { showDestination(); }
 		this.invalidateWorkspaceDataCache();
 		this.saveRightPaneStateForActiveSession();
 		this.composerDraftController.persistDraft();
@@ -3614,6 +3647,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.adoptVisibleIdeBrowserForActiveSessionIfNeeded();
 		this.updateComposerWorkspaceLabel();
 		this.refreshChrome();
+		this.recordWorkspaceLocation();
 		this.updateProjectTreeActiveState();
 		if (!this.workspaceTerminalsActive) { this.composerView.focus(); }
 	}
@@ -3778,11 +3812,96 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 				running: this.sidebarViewModel.isSessionRunning(id)
 			}] : [];
 		});
-		this.threadTabsView.render(this.threadTabsElement, tabs, this.activeWorkspaceBrowserTabId ?? this.sidebarViewModel.getActiveSessionId(), {
+		this.threadTabsView.render(this.threadTabsElement, tabs, this.getActiveWorkspaceTabId(), {
 			contentId: this.threadContentId,
 			onSelect: id => this.selectThreadTab(id),
 			onClose: id => void this.closeThreadTab(id)
 		});
+		this.updateWorkspaceHistoryButtons();
+	}
+
+	private getActiveWorkspaceTabId(): string {
+		return this.activeWorkspaceBrowserTabId ?? this.sidebarViewModel.getActiveSessionId();
+	}
+
+	private getWorkspaceHistoryEntry(): CleanSlateWorkspaceHistoryEntry {
+		if (this.customizePage) {
+			return { kind: 'plugins', id: 'plugins' };
+		}
+		if (this.workspaceTerminalsActive) {
+			const workspace = this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry();
+			return { kind: 'terminal', id: this.getTerminalProjectKey(workspace), workspace };
+		}
+		if (this.activeWorkspaceBrowserTabId) {
+			return { kind: 'browser', id: this.activeWorkspaceBrowserTabId };
+		}
+		return { kind: 'chat', id: this.sidebarViewModel.getActiveSessionId() };
+	}
+
+	private recordWorkspaceLocation(): void {
+		if (!this.historyNavigation || this.startupLoadingVisible || (this.settingsPanelVisible && !this.customizePage)) {
+			return;
+		}
+		const entry = this.getWorkspaceHistoryEntry();
+		const pending = this.pendingWorkspaceHistoryEntry;
+		const pendingIndex = pending?.kind === entry.kind && pending.id === entry.id ? this.workspaceHistory.indexOf(pending) : -1;
+		const current = this.workspaceHistory[this.workspaceHistoryIndex];
+		if (pendingIndex >= 0) {
+			this.workspaceHistoryIndex = pendingIndex;
+		} else if (current?.kind !== entry.kind || current.id !== entry.id) {
+			this.workspaceHistory.splice(this.workspaceHistoryIndex + 1, this.workspaceHistory.length, entry);
+			if (this.workspaceHistory.length > CLEANSLATE_WORKSPACE_HISTORY_LIMIT) {
+				this.workspaceHistory.shift();
+			}
+			this.workspaceHistoryIndex = this.workspaceHistory.length - 1;
+		}
+		this.updateWorkspaceHistoryButtons();
+	}
+
+	private getWorkspaceHistoryTarget(direction: -1 | 1): CleanSlateWorkspaceHistoryEntry | undefined {
+		const current = this.workspaceHistory[this.workspaceHistoryIndex];
+		for (let index = this.workspaceHistoryIndex + direction; index >= 0 && index < this.workspaceHistory.length; index += direction) {
+			const entry = this.workspaceHistory[index];
+			if (entry.kind === current?.kind && entry.id === current.id) { continue; }
+			if (entry.kind === 'chat') {
+				const session = this.sessionCache.get(entry.id);
+				if (!session || this.isDeletedSession(session)) { continue; }
+			}
+			if (entry.kind === 'browser' && !this.workspaceBrowser.hasTab(entry.id)) { continue; }
+			return entry;
+		}
+		return undefined;
+	}
+
+	private updateWorkspaceHistoryButtons(): void {
+		if (this.historyNavigation) {
+			const pending = Boolean(this.pendingWorkspaceHistoryEntry);
+			this.historyNavigation.back.disabled = pending || !this.getWorkspaceHistoryTarget(-1);
+			this.historyNavigation.forward.disabled = pending || !this.getWorkspaceHistoryTarget(1);
+		}
+	}
+
+	private async navigateWorkspaceHistory(direction: -1 | 1): Promise<void> {
+		if (this.pendingWorkspaceHistoryEntry) { return; }
+		const entry = this.getWorkspaceHistoryTarget(direction);
+		if (!entry) { return; }
+		this.pendingWorkspaceHistoryEntry = entry;
+		this.updateWorkspaceHistoryButtons();
+		try {
+			switch (entry.kind) {
+				case 'chat': {
+					const session = this.sessionCache.get(entry.id);
+					if (session) { await this.restoreSession(session, undefined, 'history'); }
+					break;
+				}
+				case 'browser': await this.selectThreadTab(entry.id); break;
+				case 'terminal': await this.selectWorkspace(entry.workspace, undefined, true); break;
+				case 'plugins': this.showCustomizePage(); break;
+			}
+		} finally {
+			this.pendingWorkspaceHistoryEntry = undefined;
+			this.updateWorkspaceHistoryButtons();
+		}
 	}
 
 	private async selectThreadTab(id: string): Promise<void> {
@@ -3791,7 +3910,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		const session = this.sessionCache.get(id);
 		if (session && this.openWorkspaceTabIds.includes(id)) {
 			this.dismissAgentPicker();
-			await this.restoreSession(session, undefined, true);
+			await this.restoreSession(session, undefined, 'selection');
 		}
 	}
 
@@ -3801,7 +3920,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			if (this.workspaceBrowser.hasTab(id)) { this.workspaceBrowser.closeTab(id); this.renderThreadTabs(); }
 			return;
 		}
-		const active = id === (this.activeWorkspaceBrowserTabId ?? this.sidebarViewModel.getActiveSessionId());
+		const active = id === this.getActiveWorkspaceTabId();
 		if (active) {
 			const fallback = this.openWorkspaceTabIds[index + 1] ?? this.openWorkspaceTabIds[index - 1];
 			if (fallback) {
@@ -3809,7 +3928,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			} else {
 				this.startNewChat();
 			}
-			if (id === (this.activeWorkspaceBrowserTabId ?? this.sidebarViewModel.getActiveSessionId())) {
+			if (id === this.getActiveWorkspaceTabId()) {
 				return;
 			}
 		}
@@ -3822,15 +3941,20 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		}
 	}
 
-	private showWorkspaceTerminalTab(): void {
+	private showWorkspaceTerminalTab(entry?: ICleanSlateWorkspaceEntry): void {
 		if (this.settingsPanelVisible) { this.closeSettingsPanel(); }
 		if (this.activeWorkspaceBrowserTabId) { this.showThreadContent(); }
 		this.dismissAgentPicker();
 		this.composerDraftController.persistDraft();
 		if (!this.workspaceTerminalsActive) { this.workspaceSelectionRequest++; }
+		if (entry) {
+			this.selectedWorkspaceEntry = entry;
+			this.updateComposerWorkspaceLabel();
+		}
 		this.workspaceTerminalsActive = true;
 		this.updateWorkspaceChrome();
 		this.updateWorkspaceTerminalView();
+		this.recordWorkspaceLocation();
 		this.workspaceTerminals.focus();
 	}
 
@@ -3857,6 +3981,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.showThreadContent();
 		await this.selectWorkspace(entry);
 		if (!this.workspaceTerminalsActive && !this.activeWorkspaceBrowserTabId && !this.settingsPanelVisible) {
+			this.recordWorkspaceLocation();
 			this.composerView?.focus();
 		}
 	}
@@ -3921,6 +4046,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.workspaceBrowser.activate(id);
 		this.workspaceBrowser.setVisible(!!this.root && !this.settingsPanelVisible);
 		this.renderThreadTabs();
+		this.recordWorkspaceLocation();
 	}
 
 	private showThreadContent(): void {
@@ -4040,6 +4166,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		} finally {
 			if (request === this.startupHydrationRequest) {
 				this.hideStartupLoadingState();
+				this.recordWorkspaceLocation();
 			}
 		}
 	}
@@ -4148,7 +4275,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			onSelectWorkspace: entry => void this.selectWorkspace(entry),
 			onNewChatForWorkspace: entry => void this.startNewChatInProject(entry),
 			onPrefetchSessions: sessions => this.prefetchSessions(sessions),
-			onRestoreSession: (session, entry) => void this.restoreSession(session, entry, true),
+			onRestoreSession: (session, entry) => void this.restoreSession(session, entry, 'selection'),
 			onDeleteSession: session => this.deleteSession(session),
 			onShowProjectActions: (group, anchor) => this.showProjectActions(group, anchor),
 			terminals: terminalNavigation ? {
@@ -4542,12 +4669,13 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.startNewChat(entry);
 	}
 
-	private async selectWorkspace(entry: ICleanSlateWorkspaceEntry, terminalTabId?: string): Promise<void> {
-		if (this.customizePage) { this.closeSettingsPanel(); }
+	private async selectWorkspace(entry: ICleanSlateWorkspaceEntry, terminalTabId?: string, openTerminals = false): Promise<void> {
+		if (this.customizePage && !openTerminals) { this.closeSettingsPanel(); }
 		this.hideWorkspaceSelector();
 		const request = ++this.workspaceSelectionRequest;
 		if (entry.folderUri && !await this.instantiationService.invokeFunction(prepareCleanSlateProject, entry.folderUri)) { return; }
 		if (request !== this.workspaceSelectionRequest) { return; }
+		if (openTerminals) { this.showWorkspaceTerminalTab(entry); return; }
 		this.hideWorkspaceSelector();
 		this.composerDraftController.persistDraft();
 		this.selectedWorkspaceEntry = entry;
@@ -4555,6 +4683,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.updateProjectTreeActiveState();
 		if (this.workspaceTerminalsActive) {
 			this.updateWorkspaceTerminalView(terminalTabId);
+			this.recordWorkspaceLocation();
 			this.workspaceTerminals.focus();
 			this.renderSessions();
 			return;
@@ -4739,6 +4868,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.renderImagePreviews();
 		this.renderSelectionReferences();
 		this.refreshChrome();
+		this.recordWorkspaceLocation();
 		this.composerView.focus();
 	}
 

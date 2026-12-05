@@ -19,6 +19,7 @@ export interface ICleanSlateAgentManagerShellBuildOptions {
 	readonly disposables: DisposableStore;
 	readonly isLeftNavVisible: () => boolean;
 	readonly onToggleLeftNav: () => void;
+	readonly onNavigateHistory?: (direction: -1 | 1) => void;
 	readonly onNewChat: () => void;
 	readonly onNewThread: () => void;
 	readonly onNewBrowserTab: () => void;
@@ -36,6 +37,7 @@ export interface ICleanSlateAgentManagerShellParts {
 	readonly leftNav: HTMLElement;
 	readonly newChatButton: HTMLButtonElement;
 	readonly leftNavToggleButton?: HTMLButtonElement;
+	readonly historyNavigation?: { readonly back: HTMLButtonElement; readonly forward: HTMLButtonElement };
 	readonly searchInput: HTMLInputElement;
 	readonly workspaceList: HTMLElement;
 	readonly navResizeHandle: HTMLElement;
@@ -69,11 +71,15 @@ export class CleanSlateAgentManagerShellView {
 		let terminalToolbarHost!: HTMLElement;
 		let updateButton!: HTMLButtonElement;
 		let rightPaneToggleButton!: HTMLButtonElement;
+		const historyNavigation = options.onNavigateHistory && this.buildHistoryNavigation(options.onNavigateHistory);
 
 		if (options.integratedTitlebar) {
 			const titlebarNav = dom.append(root, dom.$('.cleanSlate-agent-manager-integrated-titlebar-nav'));
 			const titlebarMain = dom.append(root, dom.$('.cleanSlate-agent-manager-integrated-titlebar-main'));
 			leftNavToggleButton = this.buildTitlebarToggle(titlebarNav, options);
+			if (historyNavigation) {
+				titlebarNav.appendChild(historyNavigation.element);
+			}
 			const header = this.buildHeader(titlebarMain, true, options);
 			threadTabs = header.threadTabs;
 			terminalToolbarHost = header.terminalToolbarHost;
@@ -89,7 +95,7 @@ export class CleanSlateAgentManagerShellView {
 		const main = dom.append(root, dom.$('main.cleanSlate-agent-manager-main'));
 
 		if (!options.integratedTitlebar) {
-			const header = this.buildHeader(options.titlebarHeaderHost ?? main, Boolean(options.titlebarHeaderHost), options);
+			const header = this.buildHeader(options.titlebarHeaderHost ?? main, Boolean(options.titlebarHeaderHost), options, historyNavigation?.element);
 			threadTabs = header.threadTabs;
 			terminalToolbarHost = header.terminalToolbarHost;
 			updateButton = header.updateButton;
@@ -105,6 +111,7 @@ export class CleanSlateAgentManagerShellView {
 			leftNav,
 			newChatButton: navParts.newChatButton,
 			leftNavToggleButton,
+			historyNavigation,
 			searchInput: navParts.searchInput,
 			workspaceList: navParts.workspaceList,
 			navResizeHandle,
@@ -191,6 +198,25 @@ export class CleanSlateAgentManagerShellView {
 		navToggle.onclick = options.onToggleLeftNav;
 		options.disposables.add(toDisposable(() => navToggle.remove()));
 		return navToggle;
+	}
+
+	private buildHistoryNavigation(onNavigate: (direction: -1 | 1) => void) {
+		const element = dom.$('.cleanSlate-agent-manager-history-nav', {
+			role: 'group', 'aria-label': localize('cleanSlate.agentManager.workspaceHistory', 'Workspace history')
+		});
+		const addButton = (label: string, icon: ThemeIcon, direction: -1 | 1) => {
+			const button = dom.append(element, dom.$<HTMLButtonElement>('button.cleanSlate-agent-manager-history-button'));
+			button.type = 'button';
+			button.disabled = true;
+			button.title = label;
+			button.setAttribute('aria-label', label);
+			dom.append(button, dom.$(`span${ThemeIcon.asCSSSelector(icon)}`, { 'aria-hidden': 'true' }));
+			button.onclick = () => onNavigate(direction);
+			return button;
+		};
+		const back = addButton(localize('cleanSlate.agentManager.historyBack', 'Back'), Codicon.chevronLeft, -1);
+		const forward = addButton(localize('cleanSlate.agentManager.historyForward', 'Forward'), Codicon.chevronRight, 1);
+		return { element, back, forward };
 	}
 
 	private buildLeftNav(leftNav: HTMLElement, options: ICleanSlateAgentManagerShellBuildOptions): { readonly newChatButton: HTMLButtonElement; readonly searchInput: HTMLInputElement; readonly workspaceList: HTMLElement; readonly accountButton: HTMLButtonElement; readonly accountAvatar: HTMLElement; readonly accountName: HTMLElement; readonly accountPopover: HTMLElement; readonly accountPopoverAvatar: HTMLElement; readonly accountPopoverName: HTMLElement; readonly accountPopoverEmail: HTMLElement; readonly accountSignedIn: HTMLElement; readonly accountSignedOut: HTMLElement; readonly updateMenuItem: HTMLButtonElement; readonly updateBadge: HTMLElement } {
@@ -368,10 +394,14 @@ export class CleanSlateAgentManagerShellView {
 	private buildHeader(
 		parent: HTMLElement,
 		inWindowTitlebar: boolean,
-		options: ICleanSlateAgentManagerShellBuildOptions
+		options: ICleanSlateAgentManagerShellBuildOptions,
+		historyNavigation?: HTMLElement
 	): { readonly threadTabs: HTMLElement; readonly terminalToolbarHost: HTMLElement; readonly updateButton: HTMLButtonElement; readonly rightPaneToggleButton: HTMLButtonElement } {
 		const header = dom.append(parent, dom.$('.cleanSlate-agent-manager-header'));
 		header.classList.toggle('in-window-titlebar', inWindowTitlebar);
+		if (historyNavigation) {
+			header.appendChild(historyNavigation);
+		}
 		const titlebar = dom.append(header, dom.$('.cleanSlate-agent-manager-titlebar'));
 		const threadTabs = dom.append(titlebar, dom.$('.cleanSlate-agent-manager-thread-tabs'));
 		threadTabs.setAttribute('role', 'tablist');
