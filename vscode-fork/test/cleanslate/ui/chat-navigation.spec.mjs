@@ -7,6 +7,7 @@ async function mountWorkspaceHistory(page) {
 		const { CleanSlateAgentWorkspaceOverlay } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateAgentWorkspaceOverlay.js');
 		const { CleanSlateAgentManagerShellView } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateAgentManagerShellView.js');
 		const { CleanSlateAgentManagerThreadTabsView } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateAgentManagerThreadTabsView.js');
+		const { CleanSlateWorkspaceTerminals } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateWorkspaceTerminals.js');
 		const root = document.getElementById('fixture');
 		root.className = 'cleanSlate-agent-manager-surface integrated-titlebar';
 		const projects = [{ id: 'app', label: 'App' }, { id: 'docs', label: 'Docs' }];
@@ -31,6 +32,9 @@ async function mountWorkspaceHistory(page) {
 			onNewChat() {}, onNewThread() {}, onSearchInput() {}, onOpenSettings() {},
 			onSignIn: async () => {}, onSignOut: async () => {}, onExitToEditor() {}, onToggleRightPane() {},
 		});
+		const workspaceTerminals = new CleanSlateWorkspaceTerminals({}, {}, {}, () => {}, () => {});
+		const pendingCwd = new Promise(() => {});
+		workspaceTerminals.mount(shell.main, shell.terminalToolbarHost);
 		Object.assign(manager, {
 			root, targetWindow: window, historyNavigation: shell.historyNavigation, workspaceHistory: [], workspaceHistoryIndex: -1,
 			workspaceSelectionRequest: 0, projectTreeRenderRequest: 0, workspaceTerminalsActive: false, threadTabsElement: shell.threadTabs,
@@ -47,7 +51,7 @@ async function mountWorkspaceHistory(page) {
 			browserAutomationService: { setOpenBrowserVisible: async () => {} },
 			instantiationService: { invokeFunction: () => undefined }, cleanSlateMainService: { discoverExternalAgentPlugins: async () => ({ entries: [], warnings: [] }) },
 			storageService: { getBoolean: (_key, _scope, fallback) => fallback, getNumber: (_key, _scope, fallback) => fallback },
-			workspaceTerminals: { hide() {}, focus() {} }, composerView: { focus() {} },
+			workspaceTerminals, composerView: { focus() {} },
 			composerDraftController: { persistDraft() {}, switchToActiveSession() {} }, historyProvider: { archiveSessionIfChanged() {} },
 			notificationService: { error: message => errors.push(message) }, hydrateSession: async session => session,
 			isDeletedSession: session => manager.deletedSessionIds.has(session.id), rememberActiveThread: () => current,
@@ -56,7 +60,12 @@ async function mountWorkspaceHistory(page) {
 			restoreRightPaneStateForActiveSession() {}, restoreCurrentSessionView() {}, adoptVisibleIdeBrowserForActiveSessionIfNeeded() {},
 			updateComposerWorkspaceLabel() {}, updateProjectTreeActiveState() {}, updateRightPaneChrome() {}, layoutRightPane() {}, renderSessions() {},
 			setRightPaneWidth() {}, hideBrowserChatPopups() {}, maybeShowBrowserImport: async () => {},
-			updateWorkspaceTerminalView: () => { shell.main.dataset.terminalProject = manager.selectedWorkspaceEntry.id; },
+			updateWorkspaceTerminalView: () => {
+				if (!manager.workspaceTerminalsActive) { return; }
+				const project = manager.selectedWorkspaceEntry;
+				shell.main.dataset.terminalProject = project.id;
+				workspaceTerminals.show({ key: project.id, label: project.label, resolveCwd: () => pendingCwd });
+			},
 			refreshChrome: () => manager.renderThreadTabs()
 		});
 		manager.renderThreadTabs();
@@ -72,6 +81,8 @@ test('titlebar arrows revisit chats and terminal projects through workspace hist
 	const forward = history.getByRole('button', { name: 'Forward', exact: true });
 	const firstChat = page.getByRole('tab', { name: 'First chat' });
 	const secondChat = page.getByRole('tab', { name: 'Second chat' });
+	const terminalLauncher = page.getByRole('button', { name: 'Open project terminals' });
+	const projectPicker = page.getByRole('button', { name: /^Switch project from / });
 	await expect(back).toBeDisabled();
 	await expect(forward).toBeDisabled();
 	const sidebar = await page.locator('.cleanSlate-agent-manager-nav').boundingBox();
@@ -87,9 +98,12 @@ test('titlebar arrows revisit chats and terminal projects through workspace hist
 	await forward.click();
 	await expect(secondChat).toHaveAttribute('aria-selected', 'true');
 
-	await page.getByRole('button', { name: 'Open project terminals' }).click();
+	await terminalLauncher.click();
 	const main = page.locator('.cleanSlate-agent-manager-main');
 	await expect(main).toHaveAttribute('data-terminal-project', 'docs');
+	expect(await history.boundingBox()).toEqual(group);
+	await expectUsable(projectPicker);
+	expect((await projectPicker.boundingBox()).x).toBeGreaterThan(group.x + group.width);
 	await page.evaluate(() => workspaceHistoryQA.manager.selectWorkspace(workspaceHistoryQA.projects[0]));
 	await expect(main).toHaveAttribute('data-terminal-project', 'app');
 	await back.click();
@@ -97,6 +111,7 @@ test('titlebar arrows revisit chats and terminal projects through workspace hist
 	await back.click();
 	await expect(secondChat).toHaveAttribute('aria-selected', 'true');
 	await expect(page.locator('.cleanSlate-agent-manager-surface')).not.toHaveClass(/terminal-mode/);
+	expect(await history.boundingBox()).toEqual(group);
 
 	await page.getByRole('tab', { name: 'Third chat' }).click();
 	await expect(forward).toBeDisabled();
@@ -105,6 +120,10 @@ test('titlebar arrows revisit chats and terminal projects through workspace hist
 	const compactGroup = await history.boundingBox();
 	const tabs = await page.getByRole('tablist', { name: 'Threads' }).boundingBox();
 	expect(compactGroup.x + compactGroup.width).toBeLessThan(tabs.x);
+	await terminalLauncher.click();
+	await expectUsable(projectPicker);
+	expect(await history.boundingBox()).toEqual(compactGroup);
+	expect((await projectPicker.boundingBox()).x).toBeGreaterThan(compactGroup.x + compactGroup.width);
 });
 
 test('failed history restoration keeps the current view and deleted chats are skipped', async ({ page }) => {

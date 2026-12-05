@@ -168,13 +168,8 @@ registerThemingParticipant((_theme, collector) => {
 			--cleanSlate-agent-manager-compact-titlebar-left: 188px;
 		}
 
-		.cleanSlate-agent-manager-surface.integrated-titlebar.nav-collapsed,
-		.cleanSlate-agent-manager-surface.integrated-titlebar.terminal-mode {
+		.cleanSlate-agent-manager-surface.integrated-titlebar.nav-collapsed {
 			--cleanSlate-agent-manager-titlebar-content-left: var(--cleanSlate-agent-manager-compact-titlebar-left);
-		}
-
-		.terminal-mode > .cleanSlate-agent-manager-integrated-titlebar-nav {
-			width: 116px;
 		}
 
 		.cleanSlate-browser-chrome-reveal {
@@ -321,8 +316,7 @@ registerThemingParticipant((_theme, collector) => {
 			right: 10px;
 		}
 
-		.nav-collapsed > .cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav,
-		.terminal-mode > .cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav {
+		.nav-collapsed > .cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav {
 			right: auto;
 			left: 116px;
 		}
@@ -4096,6 +4090,10 @@ registerThemingParticipant((_theme, collector) => {
 		@media (max-width: 760px) {
 			.cleanSlate-agent-manager-surface.integrated-titlebar {
 				--cleanSlate-agent-manager-titlebar-content-left: var(--cleanSlate-agent-manager-compact-titlebar-left);
+			}
+
+			.cleanSlate-agent-manager-integrated-titlebar-nav {
+				width: var(--cleanSlate-agent-manager-compact-titlebar-left);
 			}
 
 			.cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav {
