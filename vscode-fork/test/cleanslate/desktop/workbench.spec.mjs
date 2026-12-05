@@ -982,6 +982,7 @@ test('search, empty results, window resize and navigation toggles keep core cont
 });
 
 test('provider setup, streaming, cancellation and provider error recovery work together', async ({ page }) => {
+	const model = 'gpt-4o-mini';
 	let hold = false;
 	let reject = false;
 	let requests = 0;
@@ -989,7 +990,7 @@ test('provider setup, streaming, cancellation and provider error recovery work t
 		for await (const _chunk of request) { /* Drain the request body. */ }
 		if (!request.url.endsWith('/chat/completions')) {
 			response.writeHead(200, { 'Content-Type': 'application/json' });
-			response.end(JSON.stringify({ data: [{ id: 'qa-canary', object: 'model' }] }));
+			response.end(JSON.stringify({ data: [{ id: model, object: 'model' }] }));
 			return;
 		}
 		requests++;
@@ -999,7 +1000,7 @@ test('provider setup, streaming, cancellation and provider error recovery work t
 			return;
 		}
 		response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-		const chunk = (content, finish_reason = null) => `data: ${JSON.stringify({ id: 'qa-turn', object: 'chat.completion.chunk', model: 'qa-canary', choices: [{ index: 0, delta: { content }, finish_reason }] })}\n\n`;
+		const chunk = (content, finish_reason = null) => `data: ${JSON.stringify({ id: 'qa-turn', object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { content }, finish_reason }] })}\n\n`;
 		response.write(chunk(hold ? 'QA cancellable turn.' : 'QA canary response.'));
 		if (!hold) { response.end(chunk('', 'stop') + 'data: [DONE]\n\n'); }
 	});
@@ -1010,15 +1011,16 @@ test('provider setup, streaming, cancellation and provider error recovery work t
 		await page.locator('.cleanSlate-settings-nav-item[data-section="models"]').click();
 		await page.locator('.cleanSlate-settings-row').filter({ hasText: /^Provider/ }).locator('.cleanSlate-select').click();
 		await page.locator('.cleanSlate-select-option').filter({ hasText: 'Custom API' }).click();
-		const saveSetting = async (input, value) => {
-			await input.fill(value);
-			await input.evaluate(async input => { await input.onchange(new Event('change')); });
-		};
-		const rows = page.locator('.cleanSlate-settings-row');
-		await saveSetting(rows.filter({ hasText: /^Model/ }).locator('input'), 'qa-canary');
-		await saveSetting(rows.filter({ hasText: 'Base URL' }).locator('input'), `http://127.0.0.1:${server.address().port}/v1`);
+		const saveSetting = (input, value) => input.evaluate(async (element, setting) => {
+			element.value = setting;
+			await element.onchange(new Event('change'));
+		}, value);
+		await saveSetting(page.getByPlaceholder('model-name', { exact: true }), model);
+		await saveSetting(page.getByPlaceholder('http://localhost:11434/v1', { exact: true }), `http://127.0.0.1:${server.address().port}/v1`);
 		await page.locator('.cleanSlate-settings-nav-item[data-section="apiKeys"]').click();
 		await saveSetting(page.getByPlaceholder('Optional API key', { exact: true }), 'qa-fake-key');
+		await page.locator('.cleanSlate-settings-nav-item[data-section="models"]').click();
+		await expect(page.getByPlaceholder('model-name', { exact: true })).toHaveValue(model);
 		await page.getByRole('button', { name: 'Back to app', exact: true }).click();
 		const input = manager.locator('textarea.cleanSlate-chat-input').first();
 		const sidebarThreads = manager.locator('button.cleanSlate-agent-manager-session');
