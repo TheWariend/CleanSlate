@@ -156,3 +156,5 @@ export { Disposable, DisposableStore, toDisposable } from './core/lifecycle.js';
 export type { IDisposable } from './core/lifecycle.js';
 
 //#endregion
+
+export type { CleanSlateInteractionMode } from './agent/cleanSlateChatMode.js';

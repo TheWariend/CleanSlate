@@ -20,7 +20,7 @@ import type { AgentDefinition } from '../composer/registry/agentSchema.js';
 import type { ICleanSlateChildAgentEvent } from '../services/cleanSlateAgentCoordinator.js';
 
 export type HostedAgentRuntime = Pick<CleanSlateNodeAgentRuntime,
-	'run' | 'plan' | 'approvePlan' | 'rejectPlan' | 'resumePendingQuestion' | 'getPendingQuestion' |
+	'run' | 'chat' | 'plan' | 'approvePlan' | 'rejectPlan' | 'resumePendingQuestion' | 'getPendingQuestion' |
 	'getSessionSnapshot' | 'restoreSessionSnapshot' | 'configureRun' | 'dispose'> & Partial<Pick<CleanSlateNodeAgentRuntime, 'cancelChildAgent'>>;
 
 export interface IHostedAgentHooks {
@@ -59,6 +59,12 @@ export class CleanSlateHostedAgentRuntime {
 		private readonly createRuntime: (request: ICleanSlateHostedAgentRunRequest, hooks: IHostedAgentHooks) => HostedAgentRuntime,
 		private readonly onUpdate: (update: ICleanSlateThreadSessionUpdate) => void
 	) { }
+
+	/** Separate host entry point so a stale process cannot silently execute Chat as an agent. */
+	startChat(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
+		return this.start({ ...request, session: { ...request.session, planMode: false },
+			configuration: { ...request.configuration, interactionMode: 'chat', planMode: false } });
+	}
 
 	async start(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
 		if (this.disposed) {
@@ -201,7 +207,12 @@ export class CleanSlateHostedAgentRuntime {
 			await entry.runtime.configureRun(entry.request.configuration, entry.session.agent as AgentDefinition | undefined);
 			const signal = entry.controller.signal;
 			signal.throwIfAborted();
-			const stream = entry.request.action === 'approvePlan' ? entry.runtime.approvePlan(signal)
+			const chatMode = entry.request.configuration.interactionMode === 'chat';
+			if (chatMode && entry.request.action === 'approvePlan') {
+				throw new Error('Select Agent mode to approve and execute a plan.');
+			}
+			const stream = chatMode ? entry.runtime.chat(entry.request.text, signal)
+				: entry.request.action === 'approvePlan' ? entry.runtime.approvePlan(signal)
 				: entry.runtime.getPendingQuestion() ? entry.runtime.resumePendingQuestion(entry.request.text, signal)
 					: entry.session.planMode ? entry.runtime.plan(entry.request.text, signal)
 						: entry.runtime.run(entry.request.text, signal);

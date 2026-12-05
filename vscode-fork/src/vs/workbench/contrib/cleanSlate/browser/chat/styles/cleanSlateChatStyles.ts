@@ -1439,6 +1439,140 @@ export const CLEANSLATE_CHAT_STYLES = `
 				flex: 0 1 auto;
 			}
 
+			.cleanSlate-interaction-mode {
+				position: relative;
+				display: inline-flex;
+				flex: 0 0 auto;
+				margin: 0 4px 0 0;
+				font-family: var(--vscode-font-family, inherit);
+				font-size: 12px;
+			}
+
+			.interaction-mode-trigger {
+				appearance: none;
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				gap: 6px;
+				min-height: 28px;
+				padding: 0 8px;
+				border: 1px solid var(--vscode-contrastBorder, transparent);
+				border-radius: 8px;
+				background: transparent;
+				color: var(--vscode-descriptionForeground);
+				font: inherit;
+				font-weight: 500;
+				line-height: 1.4;
+				white-space: nowrap;
+				cursor: pointer;
+				transition: background-color 120ms ease, color 120ms ease;
+			}
+
+			.interaction-mode-trigger > .codicon { font-size: 14px; }
+			.interaction-mode-trigger > .codicon-chevron-down { font-size: 10px; opacity: 0.65; transition: transform 120ms ease; }
+			.cleanSlate-interaction-mode.is-open .interaction-mode-trigger > .codicon-chevron-down { transform: rotate(180deg); }
+
+			.interaction-mode-trigger:hover:not(:disabled),
+			.cleanSlate-interaction-mode.is-open .interaction-mode-trigger {
+				background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
+				color: var(--vscode-foreground);
+			}
+
+			.interaction-mode-trigger:focus-visible {
+				border-color: var(--vscode-focusBorder);
+				box-shadow: 0 0 0 1px var(--vscode-focusBorder);
+			}
+
+			.interaction-mode-trigger:disabled { opacity: 0.5; cursor: default; }
+
+			.interaction-mode-menu {
+				position: fixed;
+				inset: auto;
+				margin: 0;
+				width: 268px;
+				max-width: calc(100vw - 24px);
+				max-height: calc(100vh - 24px);
+				overflow-y: auto;
+				box-sizing: border-box;
+				padding: 6px;
+				border: 1px solid var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-foreground) 10%, transparent));
+				border-radius: 14px;
+				background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+				color: var(--vscode-foreground);
+				box-shadow: 0 12px 36px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
+				font: inherit;
+				text-align: left;
+			}
+
+			.interaction-mode-menu::backdrop { background: transparent; }
+			.interaction-mode-menu:popover-open { animation: cleanSlate-mode-menu-in 120ms ease-out; }
+			@keyframes cleanSlate-mode-menu-in {
+				from { opacity: 0; transform: translateY(4px); }
+				to { opacity: 1; transform: translateY(0); }
+			}
+
+			.interaction-mode-heading {
+				padding: 6px 10px 8px;
+				color: var(--vscode-descriptionForeground);
+				font-size: 11px;
+				font-weight: 500;
+				line-height: 16px;
+			}
+
+			.interaction-mode-option {
+				appearance: none;
+				display: grid;
+				grid-template-columns: 18px minmax(0, 1fr) 14px;
+				align-items: start;
+				gap: 10px;
+				width: 100%;
+				padding: 10px;
+				border: 1px solid var(--vscode-contrastBorder, transparent);
+				border-radius: 9px;
+				background: transparent;
+				color: inherit;
+				font: inherit;
+				text-align: left;
+				cursor: pointer;
+				transition: background-color 100ms ease;
+			}
+
+			.interaction-mode-option + .interaction-mode-option { margin-top: 2px; }
+			.interaction-mode-option[aria-checked="true"] { background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent); }
+			.interaction-mode-option:hover { background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent); }
+			.interaction-mode-option:focus-visible { border-color: var(--vscode-focusBorder); background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent); }
+			.interaction-mode-option-icon { margin-top: 1px; font-size: 16px; }
+			.interaction-mode-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+			.interaction-mode-name { font-size: 12px; font-weight: 500; line-height: 16px; }
+			.interaction-mode-description { font-size: 11px; font-weight: 400; line-height: 16px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+			.interaction-mode-check { margin-top: 2px; font-size: 13px; visibility: hidden; }
+			.interaction-mode-option[aria-checked="true"] .interaction-mode-check { visibility: visible; }
+
+			@media (prefers-reduced-motion: reduce) {
+				.interaction-mode-trigger, .interaction-mode-trigger > .codicon-chevron-down, .interaction-mode-option { transition: none; }
+				.interaction-mode-menu:popover-open { animation: none; }
+			}
+
+			.interaction-mode-error:not(:empty) {
+				position: absolute;
+				inset-inline-end: 0;
+				bottom: calc(100% + 8px);
+				z-index: 1;
+				width: max-content;
+				max-width: min(240px, calc(100vw - 24px));
+				padding: 6px 8px;
+				border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-panel-border));
+				border-radius: 6px;
+				background-color: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+				color: var(--vscode-errorForeground, var(--vscode-foreground));
+				font-weight: 400;
+				line-height: 1.4;
+				white-space: normal;
+				overflow-wrap: anywhere;
+			}
+
+			.interaction-mode-error:empty { position: absolute; }
+
 			.cleanSlate-dropdown .dropdown-label {
 				white-space: nowrap;
 				min-width: 0;

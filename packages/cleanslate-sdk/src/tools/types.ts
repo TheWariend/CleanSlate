@@ -105,6 +105,8 @@ export interface CleanSlateReadRangeEvidence {
 export interface CleanSlateTool {
     name: string;
     description: string;
+    /** Host assertion that a custom tool only reads data. Required for custom tools in Chat mode. */
+    readOnly?: boolean;
     parametersSchema?: Record<string, any>;
     planningHint?: string;
     category?: string;

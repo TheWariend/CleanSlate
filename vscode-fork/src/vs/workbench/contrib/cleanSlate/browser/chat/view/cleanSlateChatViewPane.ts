@@ -486,6 +486,7 @@ export class CleanSlateChatViewPane extends ViewPane implements IResponseRendere
             onReasoningSelector: (anchor) => {
                 void this.reasoningSelectorRenderer.toggle(this.container, anchor);
             },
+            onInteractionModeChange: mode => this.sidebarViewModel.updateInteractionMode(mode),
             onPlanModeCommand: () => {
                 void this.sidebarViewModel.updatePlanMode(true);
             },
@@ -802,6 +803,7 @@ export class CleanSlateChatViewPane extends ViewPane implements IResponseRendere
     }
 
     private updatePlanModeState(): void {
+        this.composerView?.updateInteractionMode(this.sidebarViewModel.getState().settings.interactionMode);
         this.composerView?.updatePlanMode(this.sidebarViewModel.getState().settings.planMode);
     }
 

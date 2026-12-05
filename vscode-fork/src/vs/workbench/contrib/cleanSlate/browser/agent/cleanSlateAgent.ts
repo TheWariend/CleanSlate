@@ -509,6 +509,9 @@ export class CleanSlateAgent {
                 'CleanSlate is disabled while this workspace is in Restricted Mode. Trust the workspace before allowing the agent to read project instructions, edit files, start MCP servers, or execute commands.'
             );
         }
+        if (this.configService.getConfiguration().interactionMode === 'chat') {
+            return this.sendChatMessage(userMessage, signal, images);
+        }
         const baseExecutionSettings = this.parsingSupport.getExecutionLoopSettings();
 		const executionBudget = new CleanSlateExecutionBudget(baseExecutionSettings.maxTurns);
 		this.ensureMcpToolsLoading();
@@ -639,6 +642,26 @@ export class CleanSlateAgent {
 		return this.streamWithToolExecution(messages, phaseObjective, mode, context, turnContextAddendum, activeThreadService, activeTaskSessionService, executionSettings, executionBudget, signal, this.agentSession, deferredSemanticContext);
     }
 
+    private async sendChatMessage(userMessage: string, signal?: AbortSignal, images?: string[]): Promise<AsyncIterable<CleanSlateStreamPart>> {
+        const context = await this.cleanSlateContextService.getContext();
+        const mentionedFiles = await this.resolveMentionedFiles(userMessage, context, signal);
+        const { systemInstruction } = parseSlashCommand(userMessage, 'Chat', this.currentAgentDef);
+        const seed: IChatMessage[] = [
+            { role: 'system', content: systemInstruction },
+            this.buildRuntimeUserTurn(userMessage, images)
+        ];
+        const metadata = { objective: userMessage, mode: 'Chat', phase: AgentPhase.EXECUTION };
+        const messages = this.agentSession.hasMessages()
+            ? this.agentSession.continueWithTurn(seed, metadata)
+            : this.agentSession.start(seed, metadata);
+        this.threadService.addMessage('user', userMessage, false, images);
+        this.taskSessionService.recordUserTurn(userMessage);
+        this.taskSessionService.setPhase(AgentPhase.EXECUTION);
+        const settings = { ...this.parsingSupport.getExecutionLoopSettings(), planMode: false, executionFlow: 'normal' as const };
+        return this.streamWithToolExecution(messages, userMessage, 'Chat', context, mentionedFiles,
+            this.threadService, this.taskSessionService, settings, new CleanSlateExecutionBudget(settings.maxTurns), signal);
+    }
+
     private async sendBrowserChatMessage(userMessage: string, signal?: AbortSignal, images?: string[], preparedPageContext?: string): Promise<AsyncIterable<CleanSlateStreamPart>> {
         // No editor context, instruction discovery, semantic retrieval, project
         // memory, slash commands or task handoff belongs in this conversation.
@@ -730,7 +753,7 @@ export class CleanSlateAgent {
 				activeTaskSessionService.setPhase(phase);
 			}
 
-			const runnerMessages = phase === AgentPhase.EXECUTION
+			const runnerMessages = uiMode === 'Chat' ? messages : phase === AgentPhase.EXECUTION
 				? this.buildExecutionMessages(messages, runtimeSession)
 				: messages === runtimeSession.getMutableMessages()
 					? messages
@@ -758,7 +781,7 @@ export class CleanSlateAgent {
 				activeThreadService,
 				activeTaskSessionService,
 				signal,
-				{ executionFlow: executionSettings.executionFlow, executionBudget, deferredSemanticContext }
+				{ interactionMode: uiMode === 'Chat' ? 'chat' : 'agent', executionFlow: executionSettings.executionFlow, executionBudget, deferredSemanticContext }
 			);
 		} finally {
 			this.activeExecutionBudget = previousExecutionBudget;

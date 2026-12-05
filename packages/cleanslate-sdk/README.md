@@ -17,6 +17,43 @@ npm install @cleanslate/sdk
 
 Node 20 or later.
 
+## Chat mode
+
+`CleanSlateNodeAgentRuntime.chat(message, signal?)` runs a conversational turn
+through the shared streaming loop. It keeps conversation history, attachments,
+provider configuration, cancellation, context compaction, and extension hooks.
+Use `run()` for the existing agent behavior and `plan()` for planning.
+
+```ts
+for await (const part of runtime.chat('Explain this project.')) {
+  if (part.type === 'chat_text') process.stdout.write(part.content);
+}
+
+// The host explicitly selects agent behavior when the user wants work done.
+for await (const part of runtime.run('Implement the change we discussed.')) {
+  // Render the same stream contract.
+}
+```
+
+Chat answers and asks questions in ordinary assistant text. It exposes only the
+configured native read/search tools, including web search and retrieval; edits,
+commands, browser operations, connected-service actions, delegation, and plan or
+artifact submission are blocked before execution, even if a model calls them.
+Pass `tools: []` when constructing the runtime for conversation without tools.
+Custom tools are excluded unless the host marks them `readOnly: true`; this is a
+trusted host assertion, not a sandbox for custom code. Native action tools cannot
+be opted in by setting that flag. Host permission checks still apply.
+
+Chat streams assistant turns with `phase: 'CHAT'` and emits `task_complete` after
+a non-empty assistant reply, without claiming implementation or verification.
+Snapshots retain the transcript and `agent.mode: 'Chat'`; the host selects
+`chat()`, `run()`, or `plan()` on every turn. Chat never switches itself into agent
+mode. Extensions observe Chat through the `chat` entry point.
+
+Hosts using `CleanSlateQueryRunner` or `CleanSlateExecutionQueryEngine` directly
+select Chat with `runOptions.interactionMode: 'chat'` and compose its prompt using
+`composePrompt({ mode: 'Chat' })`. The default interaction mode remains `agent`.
+
 ## Agent extensions
 
 Hosts can register trusted, in-process extensions without rebuilding CleanSlate. The stable v1 contract supports task-context contribution and ordered observation of runtime stream parts.

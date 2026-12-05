@@ -1898,6 +1898,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			onImageAdded: imageDataUrl => this.sidebarViewModel.addPendingImage(imageDataUrl),
 			onImageRemoved: index => this.sidebarViewModel.removePendingImage(index),
 			onReasoningSelector: anchor => void this.reasoningSelectorRenderer.toggle(this.root ?? this.chatSurface, anchor),
+			onInteractionModeChange: mode => this.sidebarViewModel.updateInteractionMode(mode),
 			onPlanModeCommand: () => void this.sidebarViewModel.updatePlanMode(true),
 			onPlanModeDisabled: () => void this.sidebarViewModel.updatePlanMode(false),
 			onEditModeSelector: anchor => this.editModeSelectorRenderer.toggle(this.root ?? this.chatSurface, anchor),
@@ -5070,6 +5071,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	}
 
 	private updatePlanModeState(): void {
+		this.composerView?.updateInteractionMode(this.sidebarViewModel.getState().settings.interactionMode);
 		this.composerView?.updatePlanMode(this.sidebarViewModel.getState().settings.planMode);
 	}
 

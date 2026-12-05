@@ -12,6 +12,7 @@ import { PLANNING_MODE_INSTRUCTION } from './modes/planning.mode.js';
 import { EXECUTION_MODE_INSTRUCTION } from './modes/execution.mode.js';
 import { AgentDefinition } from './registry/agentSchema.js';
 import { SLASH_COMMANDS } from './commands/slashCommands.js';
+import { CHAT_BASE_INSTRUCTIONS, CHAT_CORE_IDENTITY, CLEANSLATE_CHAT_INSTRUCTION } from './modes/chat.mode.js';
 import {
 	GENERAL_BASE_INSTRUCTIONS,
 	GENERAL_CORE_IDENTITY,
@@ -22,7 +23,7 @@ import {
 export interface ComposePromptOptions {
 	domainProfileId?: string;
 	agentDefinition?: AgentDefinition;
-	mode?: 'Planning' | 'Execution' | 'Verification' | 'Plan';
+	mode?: 'Chat' | 'Planning' | 'Execution' | 'Verification' | 'Plan';
 	command?: string;
 	languageId?: string;
 	userMessage?: string;
@@ -35,6 +36,7 @@ export interface ComposePromptOptions {
 
 /** Dynamic mode/command context appended after the stable cached prefix. */
 export function composeTurnReminder(options: Pick<ComposePromptOptions, 'mode' | 'command' | 'domainProfileId'>): string {
+	if (options.mode === 'Chat') return `[MODE REMINDER]\n${CLEANSLATE_CHAT_INSTRUCTION}`;
 	const generalPurpose = options.domainProfileId !== undefined && options.domainProfileId !== 'coding';
 	const modeInstruction = options.mode === 'Execution' || options.mode === 'Verification'
 		? (generalPurpose ? GENERAL_EXECUTION_MODE_INSTRUCTION : EXECUTION_MODE_INSTRUCTION)
@@ -56,13 +58,16 @@ export function composeTurnReminder(options: Pick<ComposePromptOptions, 'mode' |
  * User/task context belongs in conversation messages, never in the prefix.
  */
 export function composePrompt(options: ComposePromptOptions): IChatMessagePart[] {
+	const chatMode = options.mode === 'Chat';
 	const generalPurpose = options.domainProfileId !== undefined && options.domainProfileId !== 'coding';
 	const configuredName = options.agentDefinition?.name.trim();
 	const configuredTitle = options.agentDefinition?.title?.trim();
 	const coreIdentity = configuredName
 		? `You are ${configuredName}${configuredTitle ? `, ${configuredTitle}` : ''}, a user-configured agent working toward the user's goal using the capabilities exposed by the host. Use this configured name whenever you identify yourself; do not replace it with the platform's default agent name. Follow the standing role below in every turn while preserving unrelated user work and preferring evidence over assumptions.`
-		: generalPurpose ? GENERAL_CORE_IDENTITY : CORE_IDENTITY;
-	const staticParts = generalPurpose
+		: chatMode ? CHAT_CORE_IDENTITY : generalPurpose ? GENERAL_CORE_IDENTITY : CORE_IDENTITY;
+	const staticParts = chatMode
+		? [coreIdentity, CHAT_BASE_INSTRUCTIONS]
+		: generalPurpose
 		? [coreIdentity, GENERAL_BASE_INSTRUCTIONS, TOOL_PROTOCOLS]
 		: [coreIdentity, baseInstructions, TOOL_PROTOCOLS, CODING_STANDARDS, EXACT_EDIT_PRECISION_GUIDELINES];
 	const agentDefinition = options.agentDefinition;

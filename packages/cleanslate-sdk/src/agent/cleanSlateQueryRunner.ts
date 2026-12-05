@@ -15,6 +15,7 @@ import { CleanSlateExecutionQueryEngine, ICleanSlateExecutionQueryCompletionStat
 import { CleanSlateFilesModifiedService, ICleanSlateFileChange } from './cleanSlateFilesModifiedService.js';
 import { CleanSlateExecutionBudget, ICleanSlateExecutionBudget } from './cleanSlateExecutionBudget.js';
 import { ICleanSlateDomainProfile } from './cleanSlateDomainProfile.js';
+import type { CleanSlateInteractionMode } from './cleanSlateChatMode.js';
 
 export interface IExecutionRunnerOptions {
 	/** Optional domain-specific directive; undefined retains the workspace policy. */
@@ -53,6 +54,8 @@ export interface ICleanSlateDeferredContext {
 }
 
 export interface IExecutionRunOptions {
+	/** Chat uses conversational stopping rules and only exposes read tools. Defaults to agent. */
+	interactionMode?: CleanSlateInteractionMode;
 	stopOnPhaseTransition?: boolean;
 	executionFlow?: CleanSlateExecutionFlow;
 	executionBudget?: ICleanSlateExecutionBudget;

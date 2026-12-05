@@ -1776,7 +1776,11 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
     }
 
     startHostedAgentRun(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
-        return this.agentHost.start(request);
+        return request.configuration.interactionMode === 'chat' ? this.agentHost.startChat(request) : this.agentHost.start(request);
+    }
+
+    startHostedChatRun(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
+        return this.agentHost.startChat(request);
     }
 
     publishThreadSession(update: ICleanSlateThreadSessionUpdate): Promise<void> {

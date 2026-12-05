@@ -444,3 +444,19 @@ test('restores legacy conversation context before a short follow-up', async () =
 		await f.host.whenSettled('task');
 	} finally { await f.cleanup(); }
 });
+
+
+test('explicit hosted Chat blocks action tools even when the saved session is in plan mode', async () => {
+    const f = await fixture();
+    try {
+        await f.host.startChat({ ...f.request, session: { ...f.request.session, planMode: true },
+            configuration: { ...f.request.configuration, interactionMode: 'agent' } });
+        await f.host.whenSettled('task');
+        const snapshot = f.host.getSnapshot('task')!;
+        assert.equal(snapshot.session.agentRuntimeState?.mode, 'Chat');
+        assert.equal(snapshot.live?.isRunning, false);
+        assert.match(JSON.stringify(snapshot.session.agentRuntimeState), /chat_mode_tool_blocked/);
+        assert.equal(f.counts().providerCalls, 2);
+        await assert.rejects(readFile(join(f.root, 'result.txt')), { code: 'ENOENT' });
+    } finally { await f.cleanup(); }
+});

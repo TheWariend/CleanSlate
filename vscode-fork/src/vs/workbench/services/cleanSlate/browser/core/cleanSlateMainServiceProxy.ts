@@ -252,6 +252,14 @@ export class CleanSlateMainServiceProxy extends Disposable implements ICleanSlat
     }
 
     startHostedAgentRun(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
+        if (request.configuration.interactionMode === 'chat') {
+            return (this.channel.call('startHostedChatRun', [request]) as Promise<ICleanSlateThreadSessionUpdate>).catch((error: unknown) => {
+                if (/Call not found: startHostedChatRun|Chat hosting is unavailable/i.test(error instanceof Error ? error.message : String(error))) {
+                    throw new Error('Quit and reopen CleanSlate to enable Chat in the agent host. Your message was not sent to Agent mode.');
+                }
+                throw error;
+            });
+        }
         return this.channel.call('startHostedAgentRun', [request]);
     }
 

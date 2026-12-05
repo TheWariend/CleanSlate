@@ -394,6 +394,8 @@ export interface ICleanSlateHostedAgentRunRequest {
 }
 
 export interface ICleanSlateConfiguration {
+    /** Interaction selected by the host. Defaults to the existing agent behavior. */
+    interactionMode?: 'agent' | 'chat';
     provider: AIProvider;
     providers?: ICleanSlateProviderConfigurations;
     model?: string;
@@ -1081,6 +1083,8 @@ export interface ICleanSlateMainService {
 
     /** Accept a run owned by the application process, independently of IPC clients. */
     startHostedAgentRun?(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate>;
+    /** Explicit Chat capability. Older agent hosts must reject this request. */
+    startHostedChatRun?(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate>;
 
     /**
      * Perform a standard (buffered) request from the Node process to bypass CORS.

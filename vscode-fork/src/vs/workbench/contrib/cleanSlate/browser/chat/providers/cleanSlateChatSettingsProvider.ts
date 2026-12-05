@@ -13,6 +13,7 @@ export interface ICleanSlateChatSettingsState {
     contextWindow: number;
     fileTruncation: number;
     planMode: boolean;
+    interactionMode: 'agent' | 'chat';
     reasoningLevel: CleanSlateReasoningLevel;
     editMode: CleanSlateEditMode;
 }
@@ -48,10 +49,15 @@ export class CleanSlateChatSettingsProvider extends Disposable {
         this.refresh();
     }
 
+    async updateInteractionMode(interactionMode: 'agent' | 'chat'): Promise<void> {
+        await this.configService.updateConfiguration({ interactionMode, ...(interactionMode === 'chat' ? { planMode: false } : {}) });
+        this.refresh();
+    }
+
     async updatePlanMode(planMode: boolean): Promise<void> {
         this.state = { ...this.state, planMode };
         this._onDidChangeState.fire(this.state);
-        await this.configService.updateConfiguration({ planMode });
+        await this.configService.updateConfiguration({ planMode, ...(planMode ? { interactionMode: 'agent' as const } : {}) });
         this.refresh();
     }
 
@@ -79,6 +85,7 @@ export class CleanSlateChatSettingsProvider extends Disposable {
             contextWindow: config.contextWindow || CLEANSLATE_FALLBACK_CONTEXT_WINDOW_TOKENS,
             fileTruncation: config.fileTruncation || 4000,
             planMode: executionState.planMode,
+            interactionMode: config.interactionMode === 'chat' ? 'chat' : 'agent',
             reasoningLevel: executionState.reasoningLevel,
             editMode: isCleanSlateEditMode(config.editMode) ? config.editMode : 'manual'
         };

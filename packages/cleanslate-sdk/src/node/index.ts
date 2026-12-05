@@ -74,3 +74,5 @@ export type { ICleanSlatePullRequestMetadata } from '../tools/PreparePullRequest
 export function createNodeHost(options: ICleanSlateNodeRuntimeOptions) {
 	return createCleanSlateNodeToolContext(options);
 }
+
+export type { CleanSlateInteractionMode } from '../agent/cleanSlateChatMode.js';

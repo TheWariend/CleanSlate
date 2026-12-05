@@ -536,9 +536,8 @@ registerThemingParticipant((_theme, collector) => {
 			overflow: hidden;
 			visibility: hidden;
 			opacity: 0;
-			transform: translateX(12px);
 			pointer-events: none;
-			will-change: opacity, transform;
+			will-change: opacity;
 		}
 
 		.cleanSlate-agent-manager-surface.integrated-titlebar .cleanSlate-agent-manager-right-pane {
@@ -548,9 +547,6 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-agent-manager-surface.right-pane-visible .cleanSlate-agent-manager-right-pane {
 			visibility: visible;
 			opacity: 1;
-			/* Editor pickers use viewport coordinates. A transform, even zero,
-			 * makes fixed descendants relative to this pane and clips them. */
-			transform: none;
 			will-change: auto;
 			pointer-events: auto;
 		}
@@ -3995,6 +3991,11 @@ registerThemingParticipant((_theme, collector) => {
 			}
 		}
 
+		@keyframes cleanSlateAgentManagerFadeIn {
+			from { opacity: 0; }
+			to { opacity: 1; }
+		}
+
 		@media (prefers-reduced-motion: no-preference) {
 			.returning-to-thread:not(.browser-mode) .cleanSlate-agent-manager-nav {
 				animation: cleanSlateThreadSidebarEnter 280ms var(--cleanSlate-agent-manager-ease) backwards;
@@ -4010,7 +4011,8 @@ registerThemingParticipant((_theme, collector) => {
 			}
 
 			.cleanSlate-agent-manager-surface {
-				animation: cleanSlateAgentManagerSurfaceEnter 180ms var(--cleanSlate-agent-manager-ease);
+				/* Fixed-position pickers use viewport coordinates while the surface opens. */
+				animation: cleanSlateAgentManagerFadeIn 180ms var(--cleanSlate-agent-manager-ease);
 			}
 
 			.cleanSlate-agent-manager-nav,

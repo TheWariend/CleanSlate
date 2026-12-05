@@ -129,6 +129,9 @@ export class CleanSlateMainChannel implements IServerChannel {
 				return this.service.saveActiveThreadSession(arg[0], arg[1]);
             case 'publishThreadSession':
                 return this.service.publishThreadSession(arg[0]);
+            case 'startHostedChatRun':
+                if (!this.service.startHostedChatRun) { throw new Error('Chat hosting is unavailable. Quit and reopen CleanSlate.'); }
+                return this.service.startHostedChatRun(arg[0]);
             case 'startHostedAgentRun':
                 if (!this.service.startHostedAgentRun) { throw new Error('Agent hosting is unavailable.'); }
                 return this.service.startHostedAgentRun(arg[0]);
@@ -396,6 +399,14 @@ export class CleanSlateMainChannelClient implements ICleanSlateMainService {
     }
 
     startHostedAgentRun(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
+        if (request.configuration.interactionMode === 'chat') {
+            return (this.channel.call('startHostedChatRun', [request]) as Promise<ICleanSlateThreadSessionUpdate>).catch((error: unknown) => {
+                if (/Call not found: startHostedChatRun|Chat hosting is unavailable/i.test(error instanceof Error ? error.message : String(error))) {
+                    throw new Error('Quit and reopen CleanSlate to enable Chat in the agent host. Your message was not sent to Agent mode.');
+                }
+                throw error;
+            });
+        }
         return this.channel.call('startHostedAgentRun', [request]);
     }
 

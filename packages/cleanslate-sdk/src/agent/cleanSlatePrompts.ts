@@ -28,7 +28,7 @@ export const SLASH_COMMANDS = COMMAND_REGISTRY;
  */
 export function buildSystemPrompt(userMessage?: string, mode: string = 'Plan', agentDef?: AgentDefinition, languageId?: string, command?: string, discoveredContext?: any, domainProfileId?: string): IChatMessagePart[] {
   // Map old mode strings to composer valid modes if necessary
-  const composerMode = (mode === 'Plan' || mode === 'Planning' || mode === 'Execution' || mode === 'Verification')
+  const composerMode = (mode === 'Chat' || mode === 'Plan' || mode === 'Planning' || mode === 'Execution' || mode === 'Verification')
     ? mode as any
     : 'Plan';
 
@@ -47,7 +47,7 @@ export function buildSystemPrompt(userMessage?: string, mode: string = 'Plan', a
  * Parse user message for slash commands
  */
 export function parseSlashCommand(text: string, mode: string = 'Plan', agentDef?: AgentDefinition, languageId?: string, discoveredContext?: any, domainProfileId?: string): { command: string | null; systemInstruction: IChatMessagePart[]; userMessage: string } {
-  if (!text.startsWith('/')) {
+  if (mode === 'Chat' || !text.startsWith('/')) {
     return {
       command: null,
       systemInstruction: buildSystemPrompt(text, mode, agentDef, languageId, undefined, discoveredContext, domainProfileId),
