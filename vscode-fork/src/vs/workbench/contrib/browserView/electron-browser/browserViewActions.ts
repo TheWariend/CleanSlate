@@ -332,6 +332,17 @@ class OpenInExternalBrowserAction extends Action2 {
 	}
 }
 
+class BrowserPasswordsAction extends Action2 {
+	constructor() {
+		super({ id: 'workbench.action.browser.passwords', title: localize2('browser.passwords', 'Manage Saved Passwords'), category: BrowserCategory,
+			f1: true, precondition: BROWSER_EDITOR_ACTIVE });
+	}
+
+	async run(accessor: ServicesAccessor, browserEditor = accessor.get(IEditorService).activeEditorPane): Promise<void> {
+		if (browserEditor instanceof BrowserEditor) { await browserEditor.showPasswords(); }
+	}
+}
+
 class ClearGlobalBrowserStorageAction extends Action2 {
 	static readonly ID = 'workbench.action.browser.clearGlobalStorage';
 
@@ -562,6 +573,7 @@ registerAction2(AddElementToChatAction);
 registerAction2(ToggleAnnotationModeAction);
 registerAction2(ToggleDevToolsAction);
 registerAction2(OpenInExternalBrowserAction);
+registerAction2(BrowserPasswordsAction);
 registerAction2(ClearGlobalBrowserStorageAction);
 registerAction2(ClearWorkspaceBrowserStorageAction);
 registerAction2(ClearEphemeralBrowserStorageAction);

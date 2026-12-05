@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { sign, type SignOptions } from '@electron/osx-sign';
 import { spawn } from '@malept/cross-spawn-promise';
+import { execFileSync } from 'child_process';
 
 const root = path.dirname(path.dirname(import.meta.dirname));
 const baseDir = path.dirname(import.meta.dirname);
@@ -36,6 +37,26 @@ function getEntitlementsForFile(filePath: string): string {
 function shouldSkipSigning(filePath: string): boolean {
 	const extension = path.extname(filePath).toLowerCase();
 	return ['.gif', '.icns', '.ico', '.jpg', '.jpeg', '.png', '.svg', '.webp'].includes(extension);
+}
+
+/** Rebranding invalidates Electron's original signature, including its app identity. */
+export async function signDevelopmentApp(appPath: string): Promise<void> {
+	await sign({
+		app: appPath,
+		platform: 'darwin',
+		identity: '-',
+		identityValidation: false,
+		preAutoEntitlements: false,
+		preEmbedProvisioningProfile: false,
+		version: getElectronVersion(),
+		ignore: shouldSkipSigning,
+		optionsForFile: filePath => ({
+			entitlements: getEntitlementsForFile(filePath),
+			hardenedRuntime: false,
+			timestamp: 'none',
+			additionalArguments: filePath.endsWith('.app') ? ['--identifier', execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', path.join(filePath, 'Contents', 'Info.plist')], { encoding: 'utf8' }).trim()] : []
+		})
+	});
 }
 
 async function retrySignOnKeychainError<T>(fn: () => Promise<T>, maxRetries: number = 3): Promise<T> {

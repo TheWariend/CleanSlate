@@ -416,8 +416,7 @@ test('hides page chat on the new-tab screen and restores the editor layout after
 		expect((await input.boundingBox()).height).toBeLessThan(40);
 	}
 	expect(await page.evaluate(() => qa.manager.sessionProvider.getBrowserChatId())).toBe(first.chat);
-	const fadeMatchesSurface = await chat.evaluate(element => getComputedStyle(element.querySelector('.cleanSlate-transcript-bottom-fade')).backgroundImage.includes(getComputedStyle(element).backgroundColor));
-	expect(fadeMatchesSurface).toBe(true);
+	await expect(chat.locator('.cleanSlate-transcript-bottom-fade')).toHaveCount(0);
 	await page.evaluate(() => qa.disposeBrowserChat());
 });
 

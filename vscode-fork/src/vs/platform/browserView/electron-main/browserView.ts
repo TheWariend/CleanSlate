@@ -95,7 +95,7 @@ export class BrowserView extends Disposable {
 	private readonly _onDidChangeFavicon = this._register(new Emitter<IBrowserViewFaviconChangeEvent>());
 	readonly onDidChangeFavicon: Event<IBrowserViewFaviconChangeEvent> = this._onDidChangeFavicon.event;
 	private readonly _onDidChangeBackgroundColor = this._register(new Emitter<IBrowserViewBackgroundColorChangeEvent>());
-	readonly onDidChangeBackgroundColor: Event<IBrowserViewBackgroundColorChangeEvent> = this._onDidChangeBackgroundColor.event;
+	readonly onDidChangeBackgroundColor = this._onDidChangeBackgroundColor.event;
 
 	private readonly _onDidRequestNewPage = this._register(new Emitter<IBrowserViewNewPageRequest>());
 	readonly onDidRequestNewPage: Event<IBrowserViewNewPageRequest> = this._onDidRequestNewPage.event;
@@ -105,6 +105,8 @@ export class BrowserView extends Disposable {
 
 	private readonly _onDidClose = this._register(new Emitter<void>());
 	readonly onDidClose: Event<void> = this._onDidClose.event;
+	private readonly _onDidRequestPassword = this._register(new Emitter<{ kind: 'fill' | 'save'; login?: { origin: string; username: string; password: string } }>());
+	readonly onDidRequestPassword = this._onDidRequestPassword.event;
 
 	constructor(
 		public readonly id: string,
@@ -199,11 +201,23 @@ export class BrowserView extends Disposable {
 
 	private setupEventListeners(): void {
 		const webContents = this._view.webContents;
-		webContents.on('ipc-message', (event, channel, color) => {
+		webContents.on('ipc-message', (event, channel, kind, candidate) => {
 			if (channel === 'vscode:browser-background' && event.senderFrame === webContents.mainFrame
-				&& typeof color === 'string' && /^#[\da-f]{6}$/i.test(color) && color !== this._pageBackgroundColor) {
-				this._pageBackgroundColor = color;
-				this._onDidChangeBackgroundColor.fire({ color });
+				&& typeof kind === 'string' && /^#[\da-f]{6}$/i.test(kind) && kind !== this._pageBackgroundColor) {
+				this._pageBackgroundColor = kind;
+				this._onDidChangeBackgroundColor.fire({ color: kind });
+			}
+			if (channel === 'vscode:browser-password' && (kind === 'fill' || kind === 'save')
+				&& event.senderFrame === webContents.mainFrame && this.storageScope !== BrowserViewStorageScope.Ephemeral
+				&& this._view.getVisible() && this._lastUserGestureTimestamp > Date.now() - 5000) {
+				if (kind === 'fill') { this._onDidRequestPassword.fire({ kind }); }
+				else if (candidate && typeof candidate === 'object' && typeof candidate.origin === 'string' && typeof candidate.username === 'string' && typeof candidate.password === 'string'
+					&& candidate.username.length <= 4096 && candidate.password.length <= 16_384 && candidate.password.length > 0) {
+					try {
+						const source = new URL(event.senderFrame.url);
+						if (source.protocol === 'https:' && source.origin === candidate.origin) { this._onDidRequestPassword.fire({ kind, login: candidate }); }
+					} catch { /* Ignore malformed or detached-frame requests. */ }
+				}
 			}
 		});
 
@@ -964,6 +978,8 @@ export class BrowserView extends Disposable {
 	getWebContentsView(): WebContentsView {
 		return this._view;
 	}
+
+	get ownerWindow(): Electron.BaseWindow | undefined { return this._window?.win ?? undefined; }
 
 	override dispose(): void {
 		// Remove from parent window

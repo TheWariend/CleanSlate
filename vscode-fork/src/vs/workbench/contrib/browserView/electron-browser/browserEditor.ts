@@ -633,6 +633,10 @@ export class BrowserEditor extends EditorPane {
 		return this._model?.reload();
 	}
 
+	async showPasswords(): Promise<void> {
+		return this._model?.showPasswords();
+	}
+
 	async toggleDevTools(): Promise<void> {
 		return this._model?.toggleDevTools();
 	}

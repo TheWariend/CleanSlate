@@ -116,6 +116,7 @@ export interface IBrowserViewModel extends IDisposable {
 	readonly onWillDispose: Event<void>;
 
 	initialize(): Promise<void>;
+	showPasswords(): Promise<void>;
 
 	layout(bounds: IBrowserViewBounds): Promise<void>;
 	setVisible(visible: boolean): Promise<void>;
@@ -368,6 +369,10 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 	async reload(): Promise<void> {
 		this.logNavigationTelemetry('reload', this._url);
 		return this.browserViewService.reload(this.id);
+	}
+
+	async showPasswords(): Promise<void> {
+		await this.browserViewService.showPasswords(this.id);
 	}
 
 	async toggleDevTools(): Promise<void> {

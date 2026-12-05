@@ -19,6 +19,7 @@ const categories: readonly { kind: BrowserImportKind; title: string; detail: str
 	{ kind: 'tabs', title: localize('browser.tabs', 'Open tabs'), detail: localize('browser.tabsDetail', 'Restore your saved tabs in the sidebar.'), icon: Codicon.browser },
 	{ kind: 'bookmarks', title: localize('browser.bookmarks', 'Bookmarks and folders'), detail: localize('browser.bookmarksDetail', 'Keep your saved pages and folders.'), icon: Codicon.bookmark },
 	{ kind: 'history', title: localize('browser.history', 'Browsing history'), detail: localize('browser.historyDetail', 'Find pages you’ve visited, up to 50,000 per profile.'), icon: Codicon.history },
+	{ kind: 'passwords', title: localize('browser.passwords', 'Saved passwords'), detail: localize('browser.passwordsDetail', 'Offer your saved accounts when you focus a login field.'), icon: Codicon.key },
 ];
 
 export class CleanSlateBrowserImportDialog extends Disposable {
@@ -34,9 +35,11 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 	private profileEditor: HTMLElement | undefined;
 	private busy = false;
 	private disposed = false;
+	private readonly onboarding: boolean;
 
-	constructor(parent: HTMLElement, private readonly services: ICleanSlateBrowserSettingsServices, private readonly onClose: () => void, initial?: { sources?: readonly IBrowserImportSource[]; browserId?: string; action?: 'file' | 'folder' }) {
+	constructor(parent: HTMLElement, private readonly services: ICleanSlateBrowserSettingsServices, private readonly onClose: () => void, initial?: { sources?: readonly IBrowserImportSource[]; browserId?: string; action?: 'file' | 'folder'; onboarding?: boolean }) {
 		super();
+		this.onboarding = !!initial?.onboarding;
 		this.previousFocus = parent.ownerDocument.activeElement as HTMLElement | null;
 		this.dialog = dom.append(parent, dom.$('dialog.cleanSlate-browser-import-dialog')) as HTMLDialogElement;
 		this.dialog.setAttribute('aria-label', localize('browser.importData', 'Import browser data'));
@@ -163,7 +166,7 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 		close.setAttribute('aria-label', localize('browser.closeImport', 'Close import')); dom.append(close, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.close)}`));
 		if (initial?.action === 'file') { void this.importHTML(); }
 		else if (initial?.action === 'folder') { void this.scan(true); }
-		else if (initial?.sources) { this.sources = initial.sources; if (initial.browserId) { this.selectBrowser(initial.browserId); this.renderData(); } else { this.renderBrowsers(); } }
+		else if (initial?.sources) { this.sources = initial.sources; if (initial.browserId) { this.selectBrowser(initial.browserId); if (this.profiles().length) { this.renderData(); } else { this.renderBrowsers(); } } else { this.renderBrowsers(); } }
 		else { void this.scan(); }
 		this.dialog.showModal();
 		this.focusHeading();
@@ -216,20 +219,39 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 	private async scan(folder = false): Promise<void> {
 		if (this.busy) { return; }
 		this.busy = true;
-		this.heading(localize('browser.bringTitle', 'Import browser data'), localize('browser.chooseSource', 'Choose a browser to bring your tabs, bookmarks and history into CleanSlate.'));
+		this.heading(localize('browser.bringTitle', 'Import browser data'), localize('browser.chooseSource', 'Choose a browser to bring your data into CleanSlate.'));
 		const loading = dom.append(this.content, dom.$('.cs-import-loading')); loading.setAttribute('role', 'status');
 		dom.append(loading, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.loading)}.codicon-modifier-spin`));
 		dom.append(loading, dom.$('span')).textContent = folder ? localize('browser.waitingFolder', 'Choose your browser’s profile folder in the file picker…') : localize('browser.scanning', 'Looking for browser profiles…');
 		try {
 			const sources = await (folder ? this.services.nativeHost.chooseBrowserImportFolder() : this.services.nativeHost.getBrowserImportSources());
-			if (sources) { this.sources = sources; }
+			if (sources) { this.sources = sources; this.selectBrowser(this.selectedBrowser); }
 			if (!this.disposed) { this.renderBrowsers(); }
 		} catch { if (!this.disposed) { this.renderBrowsers(); this.error(localize('browser.scanFailed', 'Browser profiles could not be scanned. Try again or choose a profile folder.')); } }
 		finally { this.busy = false; }
 	}
 
+	private async continueWithBrowser(): Promise<void> {
+		const blocked = this.sources.find(source => source.browserId === this.selectedBrowser && source.requiresAccess);
+		if (!blocked) { this.renderData(); return; }
+		if (this.busy) { return; }
+		this.busy = true;
+		this.heading(localize('browser.importFrom', 'Import from {0}', blocked.browser), localize('browser.scanning', 'Looking for browser profiles…'));
+		try {
+			this.sources = await this.services.nativeHost.getBrowserImportSources();
+			if (this.disposed) { return; }
+			this.selectBrowser(blocked.browserId);
+			if (this.profiles().length) { this.renderData(); }
+			else {
+				this.renderBrowsers();
+				this.error(localize('browser.profileAccessBlocked', 'macOS couldn’t read {0} data. Check privacy permissions for CleanSlate, then try again.', blocked.browser));
+			}
+		} catch { if (!this.disposed) { this.renderBrowsers(); this.error(localize('browser.scanFailed', 'Browser profiles could not be scanned. Try again or choose a profile folder.')); } }
+		finally { this.busy = false; }
+	}
+
 	private renderBrowsers(): void {
-		this.heading(localize('browser.bringTitle', 'Import browser data'), localize('browser.chooseSource', 'Choose a browser to bring your tabs, bookmarks and history into CleanSlate.'));
+		this.heading(this.onboarding ? localize('browser.welcomeTitle', 'Make CleanSlate feel like home') : localize('browser.bringTitle', 'Import browser data'), localize('browser.chooseSource', 'Choose a browser to bring your data into CleanSlate.'));
 		const groups = new Map<string, IBrowserImportSource[]>();
 		for (const source of this.sources) { const group = groups.get(source.browserId) ?? []; group.push(source); groups.set(source.browserId, group); }
 		const list = dom.append(this.content, dom.$('.cs-import-list'));
@@ -240,8 +262,9 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 			this.importOption(alternatives, Codicon.folder, localize('browser.chooseFolder', 'Choose a profile folder…'), localize('browser.folderDescription', 'Import tabs, bookmarks and history from a browser profile.'), () => void this.scan(true));
 			this.importOption(alternatives, Codicon.bookmark, localize('browser.fromHTML', 'From a bookmarks HTML file…'), localize('browser.htmlDescription', 'Import saved pages exported from any browser.'), () => void this.importHTML());
 		}
-		if (groups.size && !groups.has(this.selectedBrowser)) { this.selectBrowser(groups.keys().next().value!); }
+		if (!groups.has(this.selectedBrowser)) { this.selectBrowser(this.sources[0]?.browserId ?? ''); }
 		for (const [id, profiles] of groups) {
+			const needsAccess = profiles.every(source => source.requiresAccess);
 			const card = dom.append(list, dom.$('.cs-import-browser-card'));
 			const row = this.button(card, '', () => { if (this.selectedBrowser !== id) { this.selectBrowser(id); } this.updateBrowserSelection(); }, 'cs-import-source');
 			row.dataset.browserId = id; row.setAttribute('aria-pressed', String(this.selectedBrowser === id));
@@ -249,6 +272,7 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 			const copy = dom.append(row, dom.$('.cs-import-copy'));
 			dom.append(copy, dom.$('strong')).textContent = profiles[0].browser;
 			dom.append(row, dom.$('span.cs-import-radio')).setAttribute('aria-hidden', 'true');
+			if (needsAccess) { dom.append(copy, dom.$('small')).textContent = localize('browser.importBrowserData', 'Import browser data'); continue; }
 			const edit = this.button(card, localize('browser.editProfileCount', '{0} profiles', profiles.length), () => {
 				if (this.selectedBrowser !== id) { this.selectBrowser(id); this.updateBrowserSelection(); }
 				this.editProfiles(edit);
@@ -256,18 +280,21 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 			edit.setAttribute('aria-label', localize('browser.editBrowserProfiles', 'Edit {0} profiles', profiles[0].browser));
 			dom.append(edit, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.edit)}`)).setAttribute('aria-hidden', 'true');
 		}
-		const tools = dom.append(this.content, dom.$('.cs-import-tools'));
-
-		if (groups.size) {
-			this.button(tools, localize('browser.chooseFolder', 'Choose a profile folder…'), () => void this.scan(true), 'cs-import-link');
-			this.button(tools, localize('browser.fromHTML', 'From a bookmarks HTML file…'), () => void this.importHTML(), 'cs-import-link');
-		} else { tools.remove(); }
 		const compatibility = dom.append(this.content, dom.$('details.cs-import-compatibility'));
 		this.disclosure(compatibility, localize('browser.compatibility', 'Browser compatibility'));
 		dom.append(compatibility, dom.$('p')).textContent = localize('browser.supportedFormats', 'Chrome, Edge and other Chromium browsers support profile imports. For other browsers, export your bookmarks as an HTML file and import it here.');
-		dom.append(this.footer, dom.$('p.cs-import-footer-note')).textContent = localize('browser.sourceUnchanged', 'Your source browser stays unchanged.');
+		dom.append(compatibility, dom.$('p')).textContent = localize('browser.passwordFormats', 'Passwords transfer directly from Chrome and Dia on macOS. Use a password CSV export for other browsers or unsupported password protection.');
+		this.passwordExportOption(compatibility);
 		if (groups.size) {
-			const next = this.button(this.footer, localize('browser.continue', 'Continue'), () => this.renderData(), 'primary'); next.dataset.continue = 'true'; next.disabled = !this.selectedProfiles.size;
+			const tools = dom.append(compatibility, dom.$('.cs-import-tools'));
+			this.button(tools, localize('browser.chooseFolder', 'Choose a profile folder…'), () => void this.scan(true), 'cs-import-link');
+			this.button(tools, localize('browser.fromHTML', 'From a bookmarks HTML file…'), () => void this.importHTML(), 'cs-import-link');
+		}
+		dom.append(this.footer, dom.$('p.cs-import-footer-note')).textContent = localize('browser.sourceUnchanged', 'Your source browser stays unchanged.');
+		if (this.onboarding && groups.size) { this.button(this.footer, localize('browser.skipSetup', 'Skip for now'), () => this.close()); }
+		if (groups.size) {
+			const next = this.button(this.footer, localize('browser.continue', 'Continue'), () => void this.continueWithBrowser(), 'primary'); next.dataset.continue = 'true';
+			this.updateBrowserSelection();
 		} else { this.button(this.footer, localize('browser.done', 'Done'), () => this.close()); }
 	}
 
@@ -299,7 +326,7 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 		done.focus({ preventScroll: true });
 	}
 
-	private profiles(): IBrowserImportSource[] { return this.sources.filter(source => source.browserId === this.selectedBrowser); }
+	private profiles(): IBrowserImportSource[] { return this.sources.filter(source => source.browserId === this.selectedBrowser && !source.requiresAccess); }
 
 	private selectBrowser(id: string): void {
 		this.selectedBrowser = id; this.selectedProfiles.clear();
@@ -308,8 +335,8 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 	}
 
 	private updateBrowserSelection(): void {
-		for (const row of this.content.querySelectorAll<HTMLElement>('.cs-import-source')) { row.setAttribute('aria-pressed', String(row.dataset.browserId === this.selectedBrowser)); }
-		const next = this.footer.querySelector<HTMLButtonElement>('[data-continue]'); if (next) { next.disabled = !this.selectedProfiles.size; }
+		for (const row of this.content.querySelectorAll<HTMLElement>('.cs-import-source[data-browser-id]')) { row.setAttribute('aria-pressed', String(row.dataset.browserId === this.selectedBrowser)); }
+		const next = this.footer.querySelector<HTMLButtonElement>('[data-continue]'); if (next) { next.disabled = !this.selectedProfiles.size && !this.sources.some(source => source.browserId === this.selectedBrowser && source.requiresAccess); }
 	}
 
 	private renderData(): void {
@@ -336,7 +363,7 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 			} else {
 				const row = dom.append(choices, dom.$('.cs-import-result')); dom.append(row, dom.$(`span${ThemeIcon.asCSSSelector(category.icon)}`));
 				const copy = dom.append(row, dom.$('.cs-import-copy')); dom.append(copy, dom.$('span')).textContent = category.title;
-				dom.append(copy, dom.$('small')).textContent = localize('browser.notAvailable', 'Not available in selected profiles');
+				dom.append(copy, dom.$('small')).textContent = category.kind === 'passwords' ? selected.find(source => source.passwordsUnavailable)?.passwordsUnavailable ?? localize('browser.noSavedPasswords', 'No saved passwords found in selected profiles') : localize('browser.notAvailable', 'Not available in selected profiles');
 			}
 		}
 		const unavailable = selected.filter(source => !source.available.tabs && source.tabsUnavailable);
@@ -344,11 +371,20 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 			const notes = dom.append(this.content, dom.$('.cs-import-unavailable'));
 			for (const source of unavailable) { dom.append(notes, dom.$('p')).textContent = `${source.profile}: ${source.tabsUnavailable}`; }
 		}
-		dom.append(this.content, dom.$('p.cs-import-note')).textContent = localize('browser.importLimits', 'Passwords, sign-ins and extensions aren’t supported yet. Your source browser stays unchanged.');
+		const note = dom.append(this.content, dom.$('p.cs-import-note'));
+		this.passwordExportOption(this.content);
 		this.button(this.footer, localize('browser.back', 'Back'), () => this.renderBrowsers());
 		const submit = this.button(this.footer, localize('browser.import', 'Import'), () => void this.importData(), 'primary');
-		const update = () => { submit.disabled = !selected.length || !categories.some(category => this.selectedKinds.has(category.kind) && selected.some(source => source.available[category.kind])); };
+		const update = () => {
+			submit.disabled = !selected.length || !categories.some(category => this.selectedKinds.has(category.kind) && selected.some(source => source.available[category.kind]));
+			note.textContent = this.selectedKinds.has('passwords') && selected.some(source => source.available.passwords) ? localize('browser.passwordTransfer', 'macOS may ask you to allow access to {0}’s saved passwords. Existing CleanSlate passwords stay unchanged. Website sessions and extensions are not transferred.', profiles[0].browser) : localize('browser.importLimits', 'Your source browser stays unchanged. Website sign-ins and extensions need to be set up in CleanSlate.');
+		};
 		update();
+	}
+
+	private passwordExportOption(parent: HTMLElement): void {
+		if (typeof this.services.nativeHost.importBrowserPasswordsCSV !== 'function') { return; }
+		this.button(parent, localize('browser.passwordExport', 'Use a password CSV export…'), () => void this.importPasswordCSV(), 'cs-import-link');
 	}
 
 	private choice(parent: HTMLElement, title: string, detail: string, checked: boolean, onChange: (checked: boolean) => void): HTMLElement {
@@ -360,12 +396,12 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 		return label;
 	}
 
-	private progress(pickingFile = false): void {
+	private progress(file?: 'bookmarks' | 'passwords'): void {
 		this.busy = true;
-		this.heading(pickingFile ? localize('browser.chooseBookmarksTitle', 'Choose your bookmarks file') : localize('browser.importingTitle', 'Bringing your data over'), pickingFile ? localize('browser.chooseBookmarksDetail', 'Select an HTML file exported from your browser.') : localize('browser.importingDetail', 'Keep this window open while the selected data is imported.'));
+		this.heading(file === 'passwords' ? localize('browser.choosePasswordsTitle', 'Choose your password export') : file ? localize('browser.chooseBookmarksTitle', 'Choose your bookmarks file') : localize('browser.importingTitle', 'Bringing your data over'), file === 'passwords' ? localize('browser.choosePasswordsDetail', 'Select a password CSV exported from your browser. Passwords stay on this computer.') : file ? localize('browser.chooseBookmarksDetail', 'Select an HTML file exported from your browser.') : localize('browser.importingDetail', 'Keep this window open and approve macOS access if prompted.'));
 		const status = dom.append(this.content, dom.$('.cs-import-loading')); status.setAttribute('role', 'status');
 		dom.append(status, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.loading)}.codicon-modifier-spin`));
-		dom.append(status, dom.$('span')).textContent = pickingFile ? localize('browser.waitingFile', 'Waiting for a bookmarks file…') : localize('browser.readingData', 'Reading selected browser data…');
+		dom.append(status, dom.$('span')).textContent = file === 'passwords' ? localize('browser.waitingPasswordFile', 'Waiting for a password export…') : file ? localize('browser.waitingFile', 'Waiting for a bookmarks file…') : localize('browser.readingData', 'Reading selected browser data…');
 	}
 
 	private async importData(): Promise<void> {
@@ -386,27 +422,49 @@ export class CleanSlateBrowserImportDialog extends Disposable {
 
 	private async importHTML(): Promise<void> {
 		if (this.busy) { return; }
-		this.progress(true);
+		this.progress('bookmarks');
 		try {
 			const imported = await this.services.nativeHost.importBrowserBookmarksHTML();
 			if (this.disposed) { return; }
 			if (!imported) { this.renderBrowsers(); return; }
 			const merged = importCleanSlateBrowserBookmarks(this.services.storage, imported, localize('browser.importedFolder', 'Imported bookmarks'));
 			await this.services.storage.flush(WillSaveStateReason.SHUTDOWN);
-			if (!this.disposed) { this.renderResult({ tabs: 0, bookmarks: merged.added, history: 0, duplicates: merged.duplicates, skipped: merged.skipped, issues: [] }, ['bookmarks']); }
+			if (!this.disposed) { this.renderResult({ tabs: 0, bookmarks: merged.added, history: 0, passwords: 0, duplicates: merged.duplicates, skipped: merged.skipped, issues: [] }, ['bookmarks']); }
 		} catch { if (!this.disposed) { this.renderBrowsers(); this.error(localize('browser.fileFailed', 'This file could not be imported. Choose a bookmarks HTML export smaller than 10 MB.')); } }
 		finally { this.busy = false; }
 	}
 
+	private async importPasswordCSV(): Promise<void> {
+		if (this.busy) { return; }
+		this.progress('passwords');
+		try {
+			const result = await this.services.nativeHost.importBrowserPasswordsCSV();
+			if (this.disposed) { return; }
+			if (!result) { this.renderBrowsers(); return; }
+			this.renderResult({ tabs: 0, bookmarks: 0, history: 0, passwords: result.imported, duplicates: 0, skipped: result.skipped, issues: [] }, ['passwords']);
+			dom.append(this.content, dom.$('p.cs-import-note')).textContent = localize('browser.passwordCSVComplete', 'Your original CSV still contains readable passwords. Delete the export after checking the imported accounts.');
+		} catch { if (!this.disposed) { this.renderBrowsers(); this.error(localize('browser.passwordFileFailed', 'Passwords could not be imported. Choose a password CSV smaller than 10 MB and unlock your system password store.')); } }
+		finally { this.busy = false; }
+	}
+
 	private renderResult(summary: ICleanSlateImportSummary, kinds: readonly BrowserImportKind[]): void {
-		this.heading(summary.issues.length ? localize('browser.finishedIssues', 'Import finished with issues') : summary.tabs + summary.bookmarks + summary.history ? localize('browser.importComplete', 'Your data is ready') : localize('browser.noNewData', 'Everything is already here'), localize('browser.whereImported', 'Tabs are in the sidebar. Bookmarks and history are available in the browser.'));
+		const noNewPasswords = kinds.includes('passwords') && !summary.passwords;
+		const pagesImported = summary.tabs + summary.bookmarks + summary.history;
+		const title = summary.issues.length ? localize('browser.finishedIssues', 'Import finished with issues')
+			: noNewPasswords && pagesImported ? localize('browser.pagesOnlyImported', 'Pages imported; no new passwords')
+				: pagesImported + summary.passwords ? localize('browser.importComplete', 'Your data is ready') : localize('browser.noneImported', 'No new entries imported');
+		this.heading(title, noNewPasswords ? localize('browser.noPasswordsImported', 'No new passwords were imported. Review the results below.') : summary.passwords ? localize('browser.wherePasswords', 'Saved accounts appear when you focus a login field. Choose an account to fill it.') : localize('browser.whereImported', 'Tabs are in the sidebar. Bookmarks and history are available in the browser.'));
 		const list = dom.append(this.content, dom.$('.cs-import-result-list')); list.setAttribute('role', 'status');
 		for (const category of categories.filter(category => kinds.includes(category.kind))) {
 			const row = dom.append(list, dom.$('.cs-import-result')); dom.append(row, dom.$(`span${ThemeIcon.asCSSSelector(category.icon)}`));
-			dom.append(row, dom.$('span')).textContent = category.title; dom.append(row, dom.$('strong')).textContent = localize('browser.importCount', '{0} imported', summary[category.kind]);
+			dom.append(row, dom.$('span')).textContent = category.title; dom.append(row, dom.$('strong')).textContent = localize('browser.importCount', '{0} imported', summary[category.kind] ?? 0);
 		}
-		if (summary.duplicates || summary.skipped) { dom.append(this.content, dom.$('p.cs-import-note')).textContent = localize('browser.skippedCounts', '{0} duplicates and {1} unsupported links skipped.', summary.duplicates, summary.skipped); }
+		const skipped = [];
+		if (summary.duplicates) { skipped.push(localize('browser.duplicatesSkipped', 'Duplicate entries skipped ({0}).', summary.duplicates)); }
+		if (summary.skipped) { skipped.push(localize('browser.otherEntriesSkipped', 'Other entries skipped ({0}).', summary.skipped)); }
+		if (skipped.length) { dom.append(this.content, dom.$('p.cs-import-note')).textContent = skipped.join(' '); }
 		for (const issue of summary.issues) { this.error(issue); }
+		if (kinds.includes('passwords') && summary.issues.length) { this.passwordExportOption(this.content); }
 		this.button(this.footer, localize('browser.importAnother', 'Import another'), () => this.renderBrowsers());
 		this.button(this.footer, this.services.startBrowsing ? localize('browser.startBrowsing', 'Start browsing') : localize('browser.done', 'Done'), () => { this.close(); this.services.startBrowsing?.(); }, 'primary');
 	}

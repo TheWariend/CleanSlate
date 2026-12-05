@@ -120,6 +120,8 @@ import { CleanSlateAgentManagerSessionMapper } from './cleanSlateAgentManagerSes
 import { CleanSlateAgentManagerShellView, type ICleanSlateAgentManagerShellParts } from './cleanSlateAgentManagerShellView.js';
 import { CleanSlateAgentManagerThreadTabsView } from './cleanSlateAgentManagerThreadTabsView.js';
 import { CleanSlateBrowserImportDialog } from '../settings/cleanSlateBrowserImportDialog.js';
+import { cleanSlateBrowserSetupKey } from './cleanSlateBrowserData.js';
+import type { IBrowserImportSource } from '../../../../../platform/native/common/browserIntegration.js';
 import { CleanSlateWorkspaceBrowser } from './cleanSlateWorkspaceBrowser.js';
 import { CleanSlateWorkspaceTerminals } from './cleanSlateWorkspaceTerminals.js';
 import { CleanSlateAgentManagerSidebarView } from './cleanSlateAgentManagerSidebarView.js';
@@ -308,6 +310,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private customizeHost: HTMLElement | undefined;
 	private settingsPanel: CleanSlateSettingsPanel | undefined;
 	private readonly browserImportDialog = this._register(new MutableDisposable<CleanSlateBrowserImportDialog>());
+	private browserSetupPending = false;
 	private cachedWorkspaceEntries: readonly ICleanSlateWorkspaceEntry[] | undefined;
 	private cachedWorkspaceSessions: readonly ICleanSlateSessionSnapshot[] | undefined;
 
@@ -1708,7 +1711,21 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		}
 	}
 
-	private showBrowserImport(): void {
+	private async maybeShowBrowserImport(): Promise<void> {
+		if (this.browserSetupPending || !this.root?.isConnected || !this.activeWorkspaceBrowserTabId || this.settingsPanelVisible || this.browserImportDialog.value || this.storageService.getBoolean(cleanSlateBrowserSetupKey, StorageScope.APPLICATION, false)) { return; }
+		this.browserSetupPending = true;
+		try {
+			// Discovery reads availability only. Password access begins after the
+			// user explicitly confirms the selected migration categories.
+			const sources = await this.nativeHostService.getBrowserImportSources();
+			if (!this.root?.isConnected || !this.activeWorkspaceBrowserTabId || this.settingsPanelVisible || this.storageService.getBoolean(cleanSlateBrowserSetupKey, StorageScope.APPLICATION, false)) { return; }
+			if (sources.length) { this.showBrowserImport(sources, true); }
+			else { this.storageService.store(cleanSlateBrowserSetupKey, true, StorageScope.APPLICATION, StorageTarget.MACHINE); }
+		} catch { /* Browsing remains available if profile discovery fails. */ }
+		finally { this.browserSetupPending = false; }
+	}
+
+	private showBrowserImport(sources?: readonly IBrowserImportSource[], onboarding = false): void {
 		if (!this.root || this.browserImportDialog.value) { return; }
 		this.workspaceBrowser.setModalActive(true);
 		this.browserImportDialog.value = new CleanSlateBrowserImportDialog(this.root, {
@@ -1718,7 +1735,8 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 				if (tab) { this.showWorkspaceBrowserTab(tab.id); }
 				else { this.workspaceBrowser.focusAddress(); }
 			}
-		}, () => { this.browserImportDialog.clear(); this.workspaceBrowser.setModalActive(false); });
+		}, () => { this.browserImportDialog.clear(); this.workspaceBrowser.setModalActive(false); }, { sources, onboarding });
+		this.storageService.store(cleanSlateBrowserSetupKey, true, StorageScope.APPLICATION, StorageTarget.MACHINE);
 	}
 
 	private showCustomizePage(): void {
@@ -1770,6 +1788,12 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			const first = this.workspaceBrowser.getTabs()[0];
 			if (first) { this.showWorkspaceBrowserTab(first.id); }
 			else { void this.workspaceBrowser.openTab().catch(error => this.notificationService.error(String(error))); }
+		}, managePasswords: async () => {
+			this.closeSettingsPanel();
+			try {
+				const model = this.workspaceBrowser.getActiveBrowserModel() ?? await this.workspaceBrowser.openTab();
+				await model?.showPasswords();
+			} catch (error) { this.notificationService.error(String(error)); }
 		} }, () => this.instantiationService.invokeFunction(showCleanSlateChatImport));
 		panel.mount(this.settingsOverlay, {
 			initialSection: section,
@@ -4048,6 +4072,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.workspaceBrowser.setVisible(!!this.root && !this.settingsPanelVisible);
 		this.renderThreadTabs();
 		this.recordWorkspaceLocation();
+		void this.maybeShowBrowserImport();
 	}
 
 	private showThreadContent(): void {

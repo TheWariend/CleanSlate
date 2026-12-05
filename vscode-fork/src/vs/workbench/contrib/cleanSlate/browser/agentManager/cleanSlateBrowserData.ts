@@ -10,8 +10,9 @@ import { importCleanSlateBrowserBookmarks } from './cleanSlateBrowserBookmarks.j
 
 export const cleanSlateBrowserHistoryKey = 'cleanSlate.browser.history';
 export const cleanSlateBrowserImportedTabsKey = 'cleanSlate.browser.importedTabs';
+export const cleanSlateBrowserSetupKey = 'cleanSlate.browser.setupOffered';
 export interface ICleanSlateImportedTab { readonly id: string; readonly url: string; readonly title: string; readonly source: string; readonly pinned: boolean }
-export interface ICleanSlateImportSummary { tabs: number; bookmarks: number; history: number; duplicates: number; skipped: number; issues: string[] }
+export interface ICleanSlateImportSummary { tabs: number; bookmarks: number; history: number; passwords: number; duplicates: number; skipped: number; issues: string[] }
 
 function readArray(storage: IStorageService, key: string): unknown[] {
 	try { const parsed: unknown = JSON.parse(storage.get(key, StorageScope.PROFILE, '[]')); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
@@ -41,12 +42,17 @@ export function readCleanSlateImportedTabs(storage: IStorageService): ICleanSlat
 }
 
 export function mergeCleanSlateBrowserData(storage: IStorageService, results: readonly IBrowserProfileImport[]): ICleanSlateImportSummary {
-	const summary: ICleanSlateImportSummary = { tabs: 0, bookmarks: 0, history: 0, duplicates: 0, skipped: 0, issues: [] };
+	const summary: ICleanSlateImportSummary = { tabs: 0, bookmarks: 0, history: 0, passwords: 0, duplicates: 0, skipped: 0, issues: [] };
 	const tabs = readCleanSlateImportedTabs(storage); const tabURLs = new Set(tabs.map(tab => `${tab.source}\n${tab.url}`));
 	const history = new Map(readCleanSlateBrowserHistory(storage).map(page => [page.url, page]));
 	for (const result of results) {
 		const source = `${result.source.browser} — ${result.source.profile}`;
 		summary.issues.push(...result.issues.map(issue => `${source}: ${issue.kind} — ${issue.message}`));
+		if (result.passwords) {
+			summary.passwords += result.passwords.imported;
+			summary.skipped += result.passwords.skipped + result.passwords.unsupported;
+			if (result.passwords.unsupported) { summary.issues.push(`${source}: ${result.passwords.unsupported} passwords use protection CleanSlate cannot read. Use a password CSV export from ${result.source.browser} to transfer them.`); }
+		}
 		if (result.bookmarks) {
 			try { const merged = importCleanSlateBrowserBookmarks(storage, result.bookmarks, source); summary.bookmarks += merged.added; summary.duplicates += merged.duplicates; summary.skipped += merged.skipped; }
 			catch { summary.issues.push(`${source}: The bookmark library is full. Remove bookmarks and try again.`); }

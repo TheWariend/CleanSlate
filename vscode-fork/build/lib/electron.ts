@@ -237,6 +237,10 @@ async function main(arch: string = process.arch): Promise<void> {
 	const electronPath = path.join(root, '.build', 'electron');
 	await util.rimraf(electronPath)();
 	await util.streamToPromise(getElectron(arch)());
+	if (process.platform === 'darwin') {
+		const { signDevelopmentApp } = await import('../darwin/sign.ts');
+		await signDevelopmentApp(path.join(electronPath, `${product.nameLong}.app`));
+	}
 }
 
 if (import.meta.main) {

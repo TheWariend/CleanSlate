@@ -14,6 +14,8 @@ import { createDecorator, IInstantiationService } from '../../instantiation/comm
 import { BrowserView } from './browserView.js';
 import { generateUuid } from '../../../base/common/uuid.js';
 import { browserViewUserAgent } from '../common/browserViewCompatibility.js';
+import { BrowserViewSignIn } from './browserViewSignIn.js';
+import type { IBrowserPassword } from '../node/browserPasswords.js';
 
 export const IBrowserViewMainService = createDecorator<IBrowserViewMainService>('browserViewMainService');
 
@@ -23,6 +25,7 @@ export interface IBrowserViewMainService extends IBrowserViewService {
 	createAgentBrowserView(id: string, sessionId: string): Promise<void>;
 	presentAgentPointer(id: string, x: number, y: number, click: boolean): Promise<void>;
 	releaseAgentBrowserView(id: string): Promise<void>;
+	importSavedPasswords(passwords: readonly IBrowserPassword[]): Promise<{ imported: number; skipped: number }>;
 }
 
 // Same as webviews
@@ -48,12 +51,22 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 	private readonly browserViewsByWebContentsId = new Map<number, BrowserView>();
 	private readonly configuredSessions = new WeakSet<Electron.Session>();
 	private readonly agentOwnedViews = new Set<string>();
+	private signIn: BrowserViewSignIn | undefined;
+
+	private getSignIn(): BrowserViewSignIn {
+		return this.signIn ??= new BrowserViewSignIn(this.environmentMainService.userDataPath);
+	}
 
 	constructor(
 		@IEnvironmentMainService private readonly environmentMainService: IEnvironmentMainService,
 		@IInstantiationService private readonly instantiationService: IInstantiationService
 	) {
 		super();
+	}
+
+	async importSavedPasswords(passwords: readonly IBrowserPassword[]): Promise<{ imported: number; skipped: number }> {
+		const imported = await this.getSignIn().importSavedPasswords(passwords);
+		return { imported, skipped: passwords.length - imported };
 	}
 
 	/**
@@ -136,6 +149,10 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 		const webContentsId = view.webContents.id;
 		this.browserViewsByWebContentsId.set(webContentsId, view);
 		Event.once(view.onDidClose)(() => this.browserViewsByWebContentsId.delete(webContentsId));
+		view.onDidRequestPassword(request => {
+			const credentials = this.getSignIn();
+			void credentials.handleRequest(view.webContents, view.ownerWindow, request.kind, request.login).catch(() => undefined);
+		});
 		return view;
 	}
 
@@ -250,6 +267,11 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 
 	async loadURL(id: string, url: string): Promise<void> {
 		return this._getBrowserView(id).loadURL(url);
+	}
+
+	async showPasswords(id: string): Promise<void> {
+		const view = this._getBrowserView(id);
+		await this.getSignIn().show(view.webContents, view.ownerWindow);
 	}
 
 	async createAgentBrowserView(id: string, sessionId: string): Promise<void> {

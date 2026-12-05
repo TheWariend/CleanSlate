@@ -8,7 +8,7 @@ import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { join } from '../../../../../base/common/path.js';
 import { browserBookmark, parseBrowserBookmarksHTML, parseChromiumBookmarks } from '../../../../../platform/native/common/browserIntegration.js';
-import { discoverBrowserImportSources, discoverInstalledBrowserApplications, matchBrowserApplication, readBrowserApplicationIcon, importBrowserBookmarks, importBrowserData, readBrowserHistory, readBrowserImportFile } from '../../../../../platform/native/node/browserImport.js';
+import { discoverBrowserImportSources, discoverInstalledBrowserApplications, matchBrowserApplication, readBrowserApplicationIcon, importBrowserBookmarks, importBrowserData, publicBrowserImportSource, readBrowserHistory, readBrowserImportFile } from '../../../../../platform/native/node/browserImport.js';
 import { parseChromiumSession } from '../../../../../platform/native/node/browserSessionImport.js';
 import { mergeCleanSlateBrowserData, readCleanSlateBrowserHistory, readCleanSlateImportedTabs } from '../../browser/agentManager/cleanSlateBrowserData.js';
 import { InMemoryStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
@@ -120,6 +120,64 @@ suite('CleanSlate browser import', () => {
 		} finally { await fs.rm(home, { recursive: true, force: true }); }
 	});
 
+	test('only offers installed browsers automatically and preserves explicit profile-folder imports', async function () {
+		if (process.platform !== 'darwin') { this.skip(); }
+		const home = await fs.mkdtemp(join(tmpdir(), 'browser-import-apps-'));
+		try {
+			const applications = join(home, 'Applications');
+			const support = join(home, 'Library', 'Application Support');
+			const install = async (name: string, displayName: string, id: string, documentTypes = '') => {
+				const contents = join(applications, `${displayName}.app`, 'Contents');
+				await fs.mkdir(contents, { recursive: true });
+				await fs.writeFile(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleName</key><string>${name}</string><key>CFBundleDisplayName</key><string>${displayName}</string><key>CFBundleIdentifier</key><string>${id}</string><key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array></dict></array><key>CFBundleDocumentTypes</key><array>${documentTypes}</array></dict></plist>`);
+			};
+			const htmlViewer = '<dict><key>CFBundleTypeRole</key><string>Viewer</string><key>LSItemContentTypes</key><array><string>public.html</string></array></dict>';
+			await install('Navigator Engine', 'Reference Navigator', 'org.example.navigator', htmlViewer);
+			await install('ChatGPT', 'ChatGPT', 'com.example.chatgpt');
+			await install('Editor', 'Editor', 'com.example.editor', '<dict><key>CFBundleTypeRole</key><string>Editor</string><key>CFBundleTypeExtensions</key><array><string>html</string></array></dict>');
+			for (const browser of ['Navigator Engine', 'ChatGPT', 'Editor', 'Codex-Account2', 'Aside', 'Chromium', 'Chromium-backup', 'igator']) {
+				const profile = join(support, browser, 'Default');
+				await fs.mkdir(profile, { recursive: true });
+				await fs.writeFile(join(profile, 'Bookmarks'), chromium);
+			}
+			const apps = await discoverInstalledBrowserApplications(home, [applications]);
+			assert.deepStrictEqual(apps.map(app => app.name), ['Reference Navigator']);
+			assert.strictEqual(matchBrowserApplication('Navigator Engine', apps), apps[0], 'The bundle name can differ from its display name');
+			assert.strictEqual(matchBrowserApplication('igator', apps), undefined, 'A partial name is not an installed browser match');
+			const automatic = await discoverBrowserImportSources(home, 'darwin', {}, [], apps);
+			assert.deepStrictEqual(automatic.map(source => source.browser), ['Navigator Engine']);
+			const manual = await discoverBrowserImportSources(home, 'darwin', {}, [join(support, 'Chromium')], apps);
+			assert.deepStrictEqual(manual.map(source => source.browser), ['Chromium', 'Navigator Engine'], 'A selected folder does not include similarly named siblings');
+			await install('Chromium', 'Chromium', 'org.chromium.Chromium', htmlViewer);
+			const withChromium = await discoverBrowserImportSources(home, 'darwin', {}, [], await discoverInstalledBrowserApplications(home, [applications]));
+			assert.deepStrictEqual(withChromium.map(source => source.browser), ['Chromium', 'Navigator Engine'], 'A genuinely installed Chromium browser remains supported');
+		} finally { await fs.rm(home, { recursive: true, force: true }); }
+	});
+
+	test('reports inaccessible installed browsers and replaces the access request with readable profiles', async function () {
+		if (process.platform === 'win32') { this.skip(); }
+		const home = await fs.mkdtemp(join(tmpdir(), 'browser-import-permission-'));
+		const root = join(home, 'Library', 'Application Support', 'Google', 'Chrome');
+		try {
+			await fs.mkdir(join(root, 'Default'), { recursive: true });
+			await fs.writeFile(join(root, 'Default', 'Bookmarks'), chromium);
+			const apps = [{ name: 'Google Chrome', aliases: ['Chrome'], id: 'com.google.Chrome', path: join(home, 'Applications', 'Google Chrome.app') }];
+			await fs.chmod(root, 0);
+			const blocked = await discoverBrowserImportSources(home, 'darwin', {}, [], apps);
+			assert.strictEqual(blocked.length, 1);
+			assert.strictEqual(blocked[0].browser, 'Google Chrome');
+			assert.strictEqual(blocked[0].requiresAccess, true);
+			assert.deepStrictEqual(blocked[0].available, { tabs: false, bookmarks: false, history: false, passwords: false });
+			assert.ok(!JSON.stringify(publicBrowserImportSource(blocked[0])).includes(root), 'Only an opaque source ID crosses IPC');
+			await fs.chmod(root, 0o700);
+			const readable = await discoverBrowserImportSources(home, 'darwin', {}, [], apps);
+			assert.strictEqual(readable.length, 1);
+			assert.strictEqual(readable[0].requiresAccess, undefined);
+			assert.strictEqual(readable[0].browserId, blocked[0].browserId);
+			assert.strictEqual(readable[0].available.bookmarks, true);
+		} finally { await fs.chmod(root, 0o700).catch(() => undefined); await fs.rm(home, { recursive: true, force: true }); }
+	});
+
 	test('reads a selected tab navigation, preserves order and pins, and excludes closed or unsafe tabs', () => {
 		const header = Buffer.alloc(8); header.write('SNSS'); header.writeInt32LE(3, 4);
 		const command = (id: number, payload: Buffer) => { const prefix = Buffer.alloc(3); prefix.writeUInt16LE(payload.length + 1); prefix[2] = id; return Buffer.concat([prefix, payload]); };
@@ -138,6 +196,73 @@ suite('CleanSlate browser import', () => {
 		]);
 		assert.throws(() => parseChromiumSession(data.subarray(0, data.length - 1)), /incomplete/);
 		const encrypted = Buffer.from(header); encrypted.writeInt32LE(5, 4); assert.throws(() => parseChromiumSession(encrypted), /encrypted/);
+	});
+
+	test('migrates selected Chrome passwords through a main-process sink and returns only counts', async function () {
+		if (process.platform !== 'darwin') { this.skip(); }
+		const home = await fs.mkdtemp(join(tmpdir(), 'browser-password-routing-'));
+		try {
+			const profile = join(home, 'Library', 'Application Support', 'Google', 'Chrome', 'Default');
+			const other = join(home, 'Library', 'Application Support', 'Other Browser', 'Default');
+			for (const path of [profile, other]) {
+				await fs.mkdir(path, { recursive: true }); await fs.writeFile(join(path, 'Preferences'), '{}');
+				await fs.writeFile(join(path, 'Login Data'), 'synthetic metadata'); await fs.writeFile(join(path, 'Bookmarks'), chromium);
+			}
+			const sources = await discoverBrowserImportSources(home);
+			const source = sources.find(source => source.browser === 'Chrome')!;
+			assert.strictEqual(source.available.passwords, true);
+			assert.strictEqual(sources.find(source => source.browser === 'Other Browser')!.available.passwords, false);
+			let calls = 0;
+			const sink = async (path: string) => { assert.strictEqual(path, profile); calls++; return { imported: 2, skipped: 1, unsupported: 3 }; };
+			await importBrowserData([source.id], ['bookmarks'], home, [], sink);
+			assert.strictEqual(calls, 0, 'Unchecked passwords never invoke credential access');
+			await assert.rejects(importBrowserData([source.id, 'unknown-profile'], ['passwords'], home, [], sink), /no longer available/);
+			assert.strictEqual(calls, 0, 'The complete profile selection is resolved before credential access');
+			const result = await importBrowserData([source.id, source.id], ['passwords', 'passwords'], home, [], sink);
+			assert.strictEqual(calls, 1);
+			assert.deepStrictEqual(result[0].passwords, { imported: 2, skipped: 1, unsupported: 3 });
+			assert.ok(!JSON.stringify(result).includes(profile), 'Filesystem paths stay out of public import results');
+			const storage = new InMemoryStorageService();
+			try {
+				const summary = mergeCleanSlateBrowserData(storage, result);
+				assert.strictEqual(summary.passwords, 2); assert.strictEqual(summary.skipped, 4); assert.strictEqual(summary.issues.length, 1);
+				assert.match(summary.issues[0], /CSV export/);
+			} finally { storage.dispose(); }
+			const denied = await importBrowserData([source.id], ['passwords', 'bookmarks'], home, [], async () => { throw new Error('private failure detail'); });
+			assert.strictEqual(denied[0].bookmarks?.bookmarks.length, 1);
+			assert.strictEqual(denied[0].issues[0].kind, 'passwords');
+			assert.ok(!JSON.stringify(denied).includes('private failure detail'));
+			assert.match(denied[0].issues[0].message, /macOS password access/);
+		} finally { await fs.rm(home, { recursive: true, force: true }); }
+	});
+
+	test('offers Dia passwords, imports them alongside pages and reports an unavailable password selection', async function () {
+		if (process.platform !== 'darwin') { this.skip(); }
+		const home = await fs.mkdtemp(join(tmpdir(), 'browser-dia-passwords-'));
+		try {
+			const profile = join(home, 'Library', 'Application Support', 'Dia', 'User Data', 'Default');
+			await fs.mkdir(profile, { recursive: true });
+			await fs.writeFile(join(profile, 'Preferences'), '{}');
+			await fs.writeFile(join(profile, 'Bookmarks'), chromium);
+			await fs.writeFile(join(profile, 'Login Data'), 'synthetic metadata');
+			const source = (await discoverBrowserImportSources(home)).find(source => source.browser === 'Dia')!;
+			assert.strictEqual(source.available.passwords, true);
+			assert.strictEqual(source.passwordsUnavailable, undefined);
+			let calls = 0;
+			const sink = async (path: string) => { assert.strictEqual(path, profile); calls++; return { imported: 2, skipped: 0, unsupported: 0 }; };
+			const result = await importBrowserData([source.id], ['bookmarks', 'passwords'], home, [], sink);
+			assert.strictEqual(calls, 1);
+			assert.strictEqual(result[0].bookmarks?.bookmarks.length, 1);
+			assert.strictEqual(result[0].passwords?.imported, 2);
+			assert.deepStrictEqual(result[0].issues, []);
+			await fs.rm(join(profile, 'Login Data'));
+			const missing = await importBrowserData([source.id], ['bookmarks', 'passwords'], home, [], sink);
+			assert.strictEqual(calls, 1, 'Unavailable passwords never request Keychain access');
+			assert.strictEqual(missing[0].bookmarks?.bookmarks.length, 1);
+			assert.strictEqual(missing[0].passwords, undefined);
+			assert.strictEqual(missing[0].issues[0].kind, 'passwords');
+			assert.match(missing[0].issues[0].message, /No readable password database/);
+		} finally { await fs.rm(home, { recursive: true, force: true }); }
 	});
 
 	test('imports history read-only and reads only the selected categories', async () => {
@@ -223,7 +348,7 @@ suite('CleanSlate browser import', () => {
 		try {
 			const applications = join(home, 'Applications'); const contents = join(applications, 'Reference Navigator.app', 'Contents');
 			await fs.mkdir(join(contents, 'Resources'), { recursive: true });
-			await fs.writeFile(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleName</key><string>Reference Navigator</string><key>CFBundleIdentifier</key><string>org.example.navigator</string><key>CFBundleIconFile</key><string>Brand.png</string><key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array></dict></array></dict></plist>`);
+			await fs.writeFile(join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleName</key><string>Reference Navigator</string><key>CFBundleIdentifier</key><string>org.example.navigator</string><key>CFBundleIconFile</key><string>Brand.png</string><key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array></dict></array><key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key><string>Viewer</string><key>CFBundleTypeExtensions</key><array><string>htm</string><string>html</string></array></dict></array></dict></plist>`);
 			await fs.writeFile(join(contents, 'Resources', 'Brand.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5S8AAAAASUVORK5CYII=', 'base64'));
 			const apps = await discoverInstalledBrowserApplications(home, [applications]);
 			assert.strictEqual(apps.length, 1); const app = matchBrowserApplication('org.example.navigator', apps); assert.ok(app);

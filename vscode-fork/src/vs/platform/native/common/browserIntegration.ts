@@ -10,6 +10,7 @@ export interface IBrowserIntegrationHost {
 	importBrowserData(sourceIds: readonly string[], kinds: readonly BrowserImportKind[]): Promise<IBrowserProfileImport[]>;
 	chooseBrowserImportFolder(): Promise<IBrowserImportSource[] | undefined>;
 	importBrowserBookmarksHTML(): Promise<IBrowserBookmarkImport | undefined>;
+	importBrowserPasswordsCSV(): Promise<IBrowserPasswordImport | undefined>;
 	updateWindowControls?(options: { targetWindowId?: number; windowButtonsVisible?: boolean }): Promise<void>;
 }
 
@@ -31,11 +32,20 @@ export interface IBrowserImportSource {
 	readonly browser: string;
 	readonly profile: string;
 	readonly icon?: string;
+	readonly requiresAccess?: boolean;
 	readonly available: Readonly<Record<BrowserImportKind, boolean>>;
 	readonly tabsUnavailable?: string;
+	readonly passwordsUnavailable?: string;
 }
 
-export type BrowserImportKind = 'tabs' | 'bookmarks' | 'history';
+export type BrowserImportKind = 'tabs' | 'bookmarks' | 'history' | 'passwords';
+
+/** Only migration counts cross renderer IPC; credentials stay in the main process. */
+export interface IBrowserPasswordImport {
+	readonly imported: number;
+	readonly skipped: number;
+	readonly unsupported: number;
+}
 
 export interface IBrowserImportedTab {
 	readonly url: string;
@@ -55,6 +65,7 @@ export interface IBrowserProfileImport {
 	readonly bookmarks?: IBrowserBookmarkImport;
 	readonly tabs?: readonly IBrowserImportedTab[];
 	readonly history?: readonly IBrowserHistoryEntry[];
+	readonly passwords?: IBrowserPasswordImport;
 	readonly issues: readonly { readonly kind: BrowserImportKind; readonly message: string }[];
 }
 

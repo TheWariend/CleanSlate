@@ -19,6 +19,8 @@
 
 	const { contextBridge, webFrame, ipcRenderer } = require('electron');
 
+	// This private channel goes only to this page's main-process owner. Submitted
+	// values are captured before navigation; they never pass through the workbench.
 	if (process.isMainFrame) {
 		// Match compact browser chrome to the surface touching the page's top edge.
 		// Changes are coalesced, and only a changed opaque color crosses IPC.
@@ -68,6 +70,48 @@
 		};
 		if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', observePageBackground, { once: true }); }
 		else { observePageBackground(); }
+
+		const visibleInput = (input: HTMLInputElement) => !input.disabled && !input.readOnly && !!input.getClientRects().length && getComputedStyle(input).visibility !== 'hidden';
+		const requestSavedAccount = (event: Event) => {
+			const input = event.target;
+			if (!event.isTrusted || !(input instanceof HTMLInputElement) || location.protocol !== 'https:'
+				|| !visibleInput(input)) { return; }
+			const tokens = input.autocomplete.toLowerCase().split(/\s+/);
+			if (tokens.some(token => ['new-password', 'one-time-code'].includes(token))) { return; }
+			if (input.type === 'password') { ipcRenderer.send('vscode:browser-password', 'fill'); return; }
+			if (!['email', 'text'].includes(input.type)) { return; }
+			const passwords = Array.from((input.form ?? document).querySelectorAll<HTMLInputElement>('input[type=password]')).filter(visibleInput);
+			if (passwords.length && !passwords.some(password => !password.autocomplete.toLowerCase().split(/\s+/).some(token => ['new-password', 'one-time-code'].includes(token)))) { return; }
+			// Multi-step sign-in pages may have no password field yet and omit
+			// autocomplete=username. Recognize their email/identifier field too.
+			const identifier = /^(identifier|identifierid|email|e-mail|login|loginid|username|user_name|userid)$/i;
+			if (passwords.length || tokens.includes('username') || input.type === 'email' || identifier.test(input.name) || identifier.test(input.id)) {
+				ipcRenderer.send('vscode:browser-password', 'fill');
+			}
+		};
+		document.addEventListener('focusin', requestSavedAccount, true);
+		// Login sites often autofocus their first field before there is a user
+		// gesture. Clicking that already-focused field must still offer accounts.
+		document.addEventListener('pointerdown', event => {
+			if (event.isPrimary && event.button === 0 && document.activeElement === event.target) { requestSavedAccount(event); }
+		}, true);
+		document.addEventListener('submit', event => {
+			if (event.isTrusted && event.target instanceof HTMLFormElement && location.protocol === 'https:') {
+				const form = event.target;
+				if (new URL(form.action || location.href, location.href).origin !== location.origin) { return; }
+				const inputs = Array.from(form.elements).filter((input): input is HTMLInputElement => input instanceof HTMLInputElement && !input.disabled && !!input.getClientRects().length && getComputedStyle(input).visibility !== 'hidden');
+				const passwords = inputs.filter(input => input.type === 'password' && input.value && !input.autocomplete.toLowerCase().split(/\s+/).includes('one-time-code'));
+				const newPasswords = passwords.filter(input => input.autocomplete.toLowerCase().split(/\s+/).includes('new-password'));
+				const candidates = newPasswords.length ? newPasswords : passwords;
+				if (!candidates.length || new Set(candidates.map(input => input.value)).size !== 1) { return; }
+				const password = candidates[0];
+				const users = inputs.filter(input => ['text', 'email'].includes(input.type) && !!(input.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING));
+				const username = users.find(input => input.autocomplete.toLowerCase().split(/\s+/).includes('username')) || users.find(input => input.type === 'email') || users.at(-1);
+				if (username?.value && username.value.length <= 4096 && password.value.length <= 16_384) {
+					ipcRenderer.send('vscode:browser-password', 'save', { origin: location.origin, username: username.value, password: password.value });
+				}
+			}
+		}, true);
 	}
 
 	// Website titlebars can declare native window-drag regions (including invisible

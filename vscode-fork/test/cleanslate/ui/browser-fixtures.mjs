@@ -105,6 +105,7 @@ export async function mountBrowserChat(integrated = false) {
 				loadURL: async url => { model.url = url; navigation.fire(); },
 				layout: async bounds => { (qa.nativeLayouts ??= []).push({ id, ...bounds }); }, setVisible: async value => { model.visible = value; }, bringToFront: async () => {},
 				getDiagnostics: async () => undefined,
+				showPasswords: async () => events.push({ name: 'browserPasswords', id }),
 				executeJavaScript: async code => { const result = qa.pageFrame.contentWindow.eval(code); return result && typeof result === 'object' && 'text' in result ? { ...result, url: model.url } : result; }, dispose() { navigation.dispose(); background.dispose(); },
 			};
 			models.set(id, model);
@@ -156,7 +157,7 @@ export async function mountIntegratedBrowserChat() {
 	const { CleanSlateModelSelectorRenderer } = await import('/vs/workbench/contrib/cleanSlate/browser/chat/renderers/cleanSlateModelSelectorRenderer.js');
 	const { CleanSlateReasoningSelectorRenderer } = await import('/vs/workbench/contrib/cleanSlate/browser/chat/renderers/cleanSlateModeSelectorRenderer.js');
 	const { CleanSlateEditModeSelectorRenderer } = await import('/vs/workbench/contrib/cleanSlate/browser/chat/renderers/cleanSlateEditModeSelectorRenderer.js');
-	const { DisposableStore } = await import('/vs/base/common/lifecycle.js');
+	const { DisposableStore, MutableDisposable } = await import('/vs/base/common/lifecycle.js');
 	const { root, sidebar, main, chat } = qa.browserParts;
 	const disposables = new DisposableStore();
 	const contextView = disposables.add(new ContextView(document.body, 2));
@@ -262,6 +263,8 @@ export async function mountIntegratedBrowserChat() {
 		targetWindow: window, shellDisposables: disposables, rightPaneMarkdownDisposables: new DisposableStore(),
 		openWorkspaceTabIds: [], workspaceSelectionRequest: 0, rightPaneOpenTabs: [], rightPaneVisible: false, rightPaneActiveTab: undefined, browserChatPaneVisible: false, rightPaneArtifacts: new Map(),
 		browserChatBindings: new Map(), sideChatSessionByParent: new Map(), pendingSideChatImages: new Map(), workspaceBrowser: qa.browser,
+		browserImportDialog: disposables.add(new MutableDisposable()),
+		nativeHostService: { getBrowserImportSources: async () => [] },
 		externalAgentDescriptors: new Map(), cleanSlateMainService: mainService,
 		contextViewService, contextMenuService: { showContextMenu() {} },
 		modelSelectorRenderer: new CleanSlateModelSelectorRenderer(modelProvider, () => {}),

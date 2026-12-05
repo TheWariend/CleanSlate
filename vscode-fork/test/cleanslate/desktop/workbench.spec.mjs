@@ -72,7 +72,21 @@ const test = base.extend({
 			if (process.platform === 'darwin') {
 				const bundle = join(importHome, 'Applications', 'Example Navigator.app', 'Contents');
 				await mkdir(join(bundle, 'Resources'), { recursive: true });
-				await writeFile(join(bundle, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleName</key><string>Example Navigator</string><key>CFBundleIdentifier</key><string>org.example.navigator</string><key>CFBundleIconFile</key><string>Brand.png</string><key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array></dict></array></dict></plist>`);
+				await writeFile(join(bundle, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>Example Navigator</string>
+	<key>CFBundleIdentifier</key><string>org.example.navigator</string>
+	<key>CFBundleIconFile</key><string>Brand.png</string>
+	<key>CFBundleURLTypes</key><array><dict>
+		<key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+	</dict></array>
+	<key>CFBundleDocumentTypes</key><array><dict>
+		<key>CFBundleTypeRole</key><string>Viewer</string>
+		<key>LSItemContentTypes</key><array><string>public.html</string></array>
+	</dict></array>
+</dict>
+</plist>`);
 				await writeFile(join(bundle, 'Resources', 'Brand.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5S8AAAAASUVORK5CYII=', 'base64'));
 			}
 			await writeFile(bookmarkHTML, `<DL><DT><H3>References</H3><DL><DT><A HREF="${importOrigin}/guide">Imported guide</A><DT><A HREF="${importOrigin}/reference">Imported reference</A></DL></DL>`);
@@ -92,7 +106,7 @@ const test = base.extend({
 				'terminal.integrated.defaultProfile.osx': 'Test shell',
 			} : {}),
 		}));
-		if (browserPins.length || browserHistory.length || browserBookmarks.length || additionalTerminalProject) {
+		if (!browserSetup || browserPins.length || browserHistory.length || browserBookmarks.length || additionalTerminalProject) {
 			await mkdir(join(root, 'profile/User/globalStorage'), { recursive: true });
 			const database = new DatabaseSync(join(root, 'profile/User/globalStorage/state.vscdb'));
 			try {
@@ -102,6 +116,9 @@ const test = base.extend({
 				database.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('cleanSlate.browser.bookmarks', JSON.stringify(browserBookmarks));
 				database.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('__$__isNewStorageMarker', 'false');
 				database.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('__$__targetStorageMarker', JSON.stringify({ 'cleanSlate.browser.pinnedSites': 1, 'cleanSlate.browser.history': 1, 'cleanSlate.browser.bookmarks': 1 }));
+				if (!browserSetup) {
+					database.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('cleanSlate.browser.setupOffered', 'true');
+				}
 				if (additionalTerminalProject) {
 					database.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('history.recentlyOpenedPathsList', JSON.stringify({
 						entries: [{ folderUri: pathToFileURL(otherProject).href, label: 'workspace' }]
@@ -875,11 +892,11 @@ test.describe('browser integration', () => {
 		await dialog.getByRole('button', { name: 'Example Navigator', exact: true }).click();
 		await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
 		await dialog.getByRole('button', { name: 'Import', exact: true }).click();
-		await expect(dialog).toContainText('3 duplicates and 1 unsupported links skipped.');
+		await expect(dialog).toContainText('Duplicate entries skipped (3). Other entries skipped (1).');
 		await dialog.getByRole('button', { name: 'Import another', exact: true }).click();
 		await dialog.getByRole('button', { name: 'From a bookmarks HTML file…', exact: true }).click();
 		await expect(dialog).toContainText('1 imported');
-		await expect(dialog).toContainText('1 duplicates and 0 unsupported links skipped.');
+		await expect(dialog).toContainText('Duplicate entries skipped (1).');
 		await dialog.getByRole('button', { name: 'Import another', exact: true }).click();
 		await app.evaluate(() => { globalThis.cancelBrowserImport = true; });
 		await dialog.getByRole('button', { name: 'From a bookmarks HTML file…', exact: true }).click();

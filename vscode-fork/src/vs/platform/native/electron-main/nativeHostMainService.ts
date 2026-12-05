@@ -49,9 +49,12 @@ import { IProxyAuthService } from './auth.js';
 import { AuthInfo, Credentials, IRequestService } from '../../request/common/request.js';
 import { randomPath } from '../../../base/common/extpath.js';
 import { CancellationTokenSource } from '../../../base/common/cancellation.js';
-import { BrowserImportKind, IBrowserBookmarkImport, IBrowserImportSource, IBrowserProfileImport, IDefaultBrowserState, parseBrowserBookmarksHTML } from '../common/browserIntegration.js';
+import { BrowserImportKind, IBrowserBookmarkImport, IBrowserImportSource, IBrowserPasswordImport, IBrowserProfileImport, IDefaultBrowserState, parseBrowserBookmarksHTML } from '../common/browserIntegration.js';
 import { discoverBrowserImportSources, discoverInstalledBrowserApplications, matchBrowserApplication, importBrowserBookmarks, importBrowserData, publicBrowserImportSource, readBrowserApplicationIcon, readBrowserImportFile } from '../node/browserImport.js';
 import { getDefaultBrowserState, setAsDefaultBrowser } from './browserDefaults.js';
+import { IBrowserViewMainService } from '../../browserView/electron-main/browserViewMainService.js';
+import { chromiumPasswordKey, chromiumPasswordSource, readChromePasswords } from '../../browserView/node/browserPasswordImport.js';
+import { parseBrowserPasswordsCSV } from '../../browserView/node/browserPasswords.js';
 
 export interface INativeHostMainService extends AddFirstParameterToFunctions<ICommonNativeHostService, Promise<unknown> /* only methods, not events */, number | undefined /* window ID */> { }
 
@@ -574,8 +577,8 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
 	}
 
 	async getBrowserImportSources(_windowId: number | undefined): Promise<IBrowserImportSource[]> {
-		const sources = await discoverBrowserImportSources(app.getPath('home'), process.platform, process.env, Array.from(this.browserImportRoots));
 		const applications = await discoverInstalledBrowserApplications(app.getPath('home'));
+		const sources = await discoverBrowserImportSources(app.getPath('home'), process.platform, process.env, Array.from(this.browserImportRoots), process.platform === 'darwin' ? applications : undefined);
 		const icons = new Map<string, string>();
 		const result: IBrowserImportSource[] = [];
 		for (const source of sources) {
@@ -601,7 +604,31 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
 	}
 
 	async importBrowserData(_windowId: number | undefined, sourceIds: readonly string[], kinds: readonly BrowserImportKind[]): Promise<IBrowserProfileImport[]> {
-		return importBrowserData(sourceIds, kinds, app.getPath('home'), Array.from(this.browserImportRoots));
+		const keys = new Map<string, Promise<Buffer>>();
+		try {
+			return await importBrowserData(sourceIds, kinds, app.getPath('home'), Array.from(this.browserImportRoots), async profile => {
+				const definition = chromiumPasswordSource(profile, app.getPath('home'));
+				if (!definition) { throw new Error('Direct password import is unavailable for this browser.'); }
+				const source = await readChromePasswords(profile, async () => {
+					const id = JSON.stringify([definition.service, definition.account]);
+					let key = keys.get(id);
+					if (!key) { key = chromiumPasswordKey(definition); keys.set(id, key); }
+					return Buffer.from(await key);
+				});
+				const saved = source.passwords.length ? await this.instantiationService.invokeFunction(accessor => accessor.get(IBrowserViewMainService).importSavedPasswords(source.passwords)) : { imported: 0, skipped: 0 };
+				return { imported: saved.imported, skipped: source.skipped + saved.skipped, unsupported: source.unsupported };
+			});
+		} finally { await Promise.all(Array.from(keys.values(), async key => (await key.catch(() => undefined))?.fill(0))); }
+	}
+
+	async importBrowserPasswordsCSV(windowId: number | undefined): Promise<IBrowserPasswordImport | undefined> {
+		const result = await this.showOpenDialog(windowId, { title: localize('browser.importPasswordExport', 'Import a password export'), filters: [{ name: 'Password CSV', extensions: ['csv'] }], properties: ['openFile'] });
+		if (result.canceled || !result.filePaths[0]) { return undefined; }
+		try {
+			const source = parseBrowserPasswordsCSV(await readBrowserImportFile(result.filePaths[0]));
+			const saved = source.passwords.length ? await this.instantiationService.invokeFunction(accessor => accessor.get(IBrowserViewMainService).importSavedPasswords(source.passwords)) : { imported: 0, skipped: 0 };
+			return { imported: saved.imported, skipped: source.skipped + saved.skipped, unsupported: 0 };
+		} catch { throw new Error('Could not import passwords. Choose a password CSV export smaller than 10 MB and unlock your system password store.'); }
 	}
 
 	async importBrowserBookmarks(_windowId: number | undefined, sourceId: string): Promise<IBrowserBookmarkImport> {

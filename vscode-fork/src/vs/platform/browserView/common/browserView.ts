@@ -236,6 +236,9 @@ export interface IBrowserViewService {
 	 */
 	loadURL(id: string, url: string): Promise<void>;
 
+	/** Show native password import/fill options. Secrets stay in the main process. */
+	showPasswords(id: string): Promise<void>;
+
 	/**
 	 * Get the current URL of a browser view
 	 * @param id The browser view identifier

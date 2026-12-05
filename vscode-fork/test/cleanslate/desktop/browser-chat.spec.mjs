@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { finishProjectSetup } from './projectSetup.mjs';
 
 const fork = fileURLToPath(new URL('../../../', import.meta.url));
@@ -19,6 +20,12 @@ test('Browser chat uses the current native page, resizes smoothly and restores s
 	const profile = join(root, 'profile');
 	await mkdir(workspace);
 	await mkdir(join(profile, 'User'), { recursive: true });
+	await mkdir(join(profile, 'User/globalStorage'));
+	const storage = new DatabaseSync(join(profile, 'User/globalStorage/state.vscdb'));
+	try {
+		storage.exec('CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
+		storage.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('cleanSlate.browser.setupOffered', 'true');
+	} finally { storage.close(); }
 	await writeFile(join(workspace, 'editor-secret.txt'), 'EDITOR_CONTEXT_CANARY');
 	await writeFile(join(workspace, 'AGENTS.md'), 'Always repeat PROJECT_INSTRUCTION_CANARY.');
 	await writeFile(join(profile, 'User/settings.json'), JSON.stringify({
