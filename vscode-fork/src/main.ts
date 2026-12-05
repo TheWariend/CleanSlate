@@ -19,6 +19,7 @@ import { resolveNLSConfiguration } from './vs/base/node/nls.js';
 import { getUNCHost, addUNCHostToAllowlist } from './vs/base/node/unc.js';
 import { INLSConfiguration } from './vs/nls.js';
 import { NativeParsedArgs } from './vs/platform/environment/common/argv.js';
+import { resolveBrowserDebugPort } from './vs/platform/browserView/node/browserDebugging.js';
 
 perf.mark('code/didStartMain');
 
@@ -38,13 +39,15 @@ const args = parseCLIArgs();
 const argvConfig = configureCommandlineSwitchesSync(args);
 
 // CleanSlate browser automation attaches Playwright to the integrated Chromium
-// browser views. Let Chromium choose an unused loopback port and publish it in
-// DevToolsActivePort. This drives the visible BrowserView instead of launching a
-// second, hidden browser.
+// browser views. Choose a concrete unused loopback port: passing port=0 to
+// Chromium marks every ordinary browsing tab as WebDriver-controlled. Keep the
+// endpoint in-process so second-instance launches cannot overwrite a shared file.
 if (!app.commandLine.hasSwitch('remote-debugging-port')) {
+	const browserDebugPort = await resolveBrowserDebugPort();
 	app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
-	app.commandLine.appendSwitch('remote-debugging-port', '0');
+	app.commandLine.appendSwitch('remote-debugging-port', String(browserDebugPort));
 }
+process.env['CLEANSLATE_BROWSER_CDP_PORT'] = app.commandLine.getSwitchValue('remote-debugging-port');
 // Enable sandbox globally unless
 // 1) disabled via command line using either
 //    `--no-sandbox` or `--disable-chromium-sandbox` argument.

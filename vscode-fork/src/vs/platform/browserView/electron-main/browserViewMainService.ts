@@ -13,6 +13,7 @@ import { IEnvironmentMainService } from '../../environment/electron-main/environ
 import { createDecorator, IInstantiationService } from '../../instantiation/common/instantiation.js';
 import { BrowserView } from './browserView.js';
 import { generateUuid } from '../../../base/common/uuid.js';
+import { browserViewUserAgent } from '../common/browserViewCompatibility.js';
 
 export const IBrowserViewMainService = createDecorator<IBrowserViewMainService>('browserViewMainService');
 
@@ -82,6 +83,9 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 			return;
 		}
 		this.configuredSessions.add(viewSession);
+		// Configure before WebContents creation so navigations, popups and session
+		// requests all use the same actual Chromium identity.
+		viewSession.setUserAgent(browserViewUserAgent(viewSession.getUserAgent()));
 		viewSession.setPermissionRequestHandler((_webContents, permission, callback) => {
 			return callback(allowedPermissions.has(permission));
 		});

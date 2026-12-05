@@ -392,6 +392,11 @@ export class CleanSlatePlaywrightBrowserService extends Disposable {
 	}
 
 	private async resolveCdpEndpoint(): Promise<string> {
+		const configuredPort = process.env['CLEANSLATE_BROWSER_CDP_PORT'];
+		if (configuredPort && /^\d+$/.test(configuredPort) && Number(configuredPort) > 0 && Number(configuredPort) <= 65535) {
+			return `http://127.0.0.1:${configuredPort}`;
+		}
+		// Explicit --remote-debugging-port=0 and older hosts use Chromium's file.
 		const activePortPath = path.join(this.userDataPath, 'DevToolsActivePort');
 		const deadline = Date.now() + 8_000;
 		while (Date.now() < deadline) {

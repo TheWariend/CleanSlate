@@ -141,7 +141,7 @@ jobs:
         if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
         run: xvfb-run -a npm run test:desktop
 
-      - name: Test embedded browser and SQLite persistence
+      - name: Test native browser tabs and SQLite persistence
         if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
         run: xvfb-run -a .build/electron/cleanslate test/cleanslate/hosted-browser-electron.mjs --no-sandbox
 
