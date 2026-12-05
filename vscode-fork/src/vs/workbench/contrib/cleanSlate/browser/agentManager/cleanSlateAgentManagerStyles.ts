@@ -166,8 +166,13 @@ registerThemingParticipant((_theme, collector) => {
 			transition: grid-template-rows 220ms var(--cleanSlate-agent-manager-ease);
 		}
 
-		.cleanSlate-agent-manager-surface.integrated-titlebar.nav-collapsed {
+		.cleanSlate-agent-manager-surface.integrated-titlebar.nav-collapsed,
+		.cleanSlate-agent-manager-surface.integrated-titlebar.terminal-mode {
 			--cleanSlate-agent-manager-titlebar-content-left: 128px;
+		}
+
+		.terminal-mode > .cleanSlate-agent-manager-integrated-titlebar-nav {
+			width: 116px;
 		}
 
 		.cleanSlate-browser-chrome-reveal {
@@ -1424,6 +1429,74 @@ registerThemingParticipant((_theme, collector) => {
 				opacity: 0.82;
 			}
 
+			.cleanSlate-agent-manager-section-label.terminal-project-heading {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				padding-block: 6px 4px;
+			}
+
+			.terminal-project-heading .cleanSlate-workspace-terminal-action {
+				width: 20px;
+				height: 20px;
+			}
+
+			.terminal-mode .cleanSlate-agent-manager-project {
+				grid-template-columns: 18px minmax(0, 1fr) 22px;
+			}
+
+			.terminal-mode .cleanSlate-agent-manager-project-new-chat {
+				display: none;
+			}
+
+			.terminal-mode .cleanSlate-agent-manager-project.active:not(:hover):has(+ .cleanSlate-agent-manager-project-chats .cleanSlate-terminal-sidebar-tab.active) {
+				background: transparent;
+			}
+
+			.cleanSlate-terminal-sidebar-tab {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				width: 100%;
+				min-width: 0;
+				min-height: 25px;
+				padding: 0 8px;
+				border: 0;
+				border-radius: 5px;
+				background: transparent;
+				color: var(--cleanSlate-agent-manager-text-soft);
+				font: inherit;
+				font-size: 12px;
+				text-align: left;
+				cursor: pointer;
+			}
+
+			.cleanSlate-terminal-sidebar-tab:hover {
+				background: var(--cleanSlate-agent-manager-hover-bg);
+			}
+
+			.cleanSlate-terminal-sidebar-tab.active {
+				background: var(--cleanSlate-agent-manager-active-bg);
+				color: var(--cleanSlate-agent-manager-text);
+			}
+
+			.cleanSlate-terminal-sidebar-tab .cleanSlate-terminal-mark {
+				font-size: 13px;
+			}
+
+			.cleanSlate-terminal-sidebar-label {
+				flex: 1;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+
+			.cleanSlate-terminal-sidebar-count {
+				color: var(--cleanSlate-agent-manager-text-muted);
+				font-size: 11px;
+				font-variant-numeric: tabular-nums;
+			}
+
 			.cleanSlate-agent-manager-project-group {
 				min-width: 0;
 				margin-bottom: 3px;
@@ -2023,7 +2096,8 @@ registerThemingParticipant((_theme, collector) => {
 
 		.cleanSlate-agent-manager-thread-close,
 		.cleanSlate-agent-manager-new-thread,
-		.cleanSlate-agent-manager-new-browser {
+		.cleanSlate-agent-manager-new-browser,
+		.cleanSlate-agent-manager-terminal-launcher {
 			display: inline-flex;
 			align-items: center;
 			justify-content: center;
@@ -2051,14 +2125,16 @@ registerThemingParticipant((_theme, collector) => {
 		}
 
 		.cleanSlate-agent-manager-new-thread,
-		.cleanSlate-agent-manager-new-browser {
+		.cleanSlate-agent-manager-new-browser,
+		.cleanSlate-agent-manager-terminal-launcher {
 			width: 30px;
 			height: 30px;
 		}
 
 		.cleanSlate-agent-manager-thread-close:hover,
 		.cleanSlate-agent-manager-new-thread:hover,
-		.cleanSlate-agent-manager-new-browser:hover {
+		.cleanSlate-agent-manager-new-browser:hover,
+		.cleanSlate-agent-manager-terminal-launcher:hover {
 			background: var(--cleanSlate-agent-manager-hover-bg);
 			color: var(--cleanSlate-agent-manager-text);
 		}
@@ -2066,18 +2142,314 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-thread-select:focus-visible,
 		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-thread-close:focus-visible,
 		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-new-thread:focus-visible,
-		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-new-browser:focus-visible {
+		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-new-browser:focus-visible,
+		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-terminal-launcher:focus-visible,
+		.cleanSlate-agent-manager-surface .cleanSlate-terminal-sidebar-tab:focus-visible,
+		.cleanSlate-agent-manager-surface .cleanSlate-workspace-terminal-project:focus-visible,
+		.cleanSlate-agent-manager-surface .cleanSlate-workspace-terminal-action:focus-visible {
 			outline: 1px solid var(--vscode-focusBorder) !important;
 			outline-offset: -2px;
 		}
 
 		.cleanSlate-agent-manager-chat[hidden],
+		.cleanSlate-workspace-terminals[hidden],
+		.cleanSlate-workspace-terminal-toolbar[hidden],
+		.cleanSlate-workspace-terminal-action[hidden],
 		.cleanSlate-workspace-browser[hidden],
 		.cleanSlate-workspace-browser-message[hidden],
 		.cleanSlate-browser-start[hidden],
 		.cleanSlate-workspace-browser-address[hidden],
 		.cleanSlate-agent-manager-thread-close[hidden] {
 			display: none !important;
+		}
+
+		.cleanSlate-workspace-terminals,
+		.cleanSlate-workspace-terminal-pane {
+			display: flex;
+			flex-direction: column;
+			min-width: 0;
+			min-height: 0;
+			overflow: hidden;
+		}
+
+		.cleanSlate-workspace-terminals {
+			flex: 1;
+			border-radius: inherit;
+		}
+
+		.cleanSlate-workspace-terminal-toolbar-host {
+			display: none;
+			flex: 1 1 0;
+			min-width: 0;
+		}
+
+		.cleanSlate-workspace-terminal-toolbar-host:has(> .cleanSlate-workspace-terminal-toolbar:not([hidden])) {
+			display: flex;
+			align-self: stretch;
+		}
+
+		.cleanSlate-agent-manager-header:has(> .cleanSlate-workspace-terminal-toolbar-host > :not([hidden])) > .cleanSlate-agent-manager-titlebar,
+		.terminal-mode .cleanSlate-agent-manager-header-actions > .cleanSlate-agent-manager-right-tab-add {
+			display: none;
+		}
+
+		.cleanSlate-workspace-terminal-toolbar {
+			display: flex;
+			align-items: center;
+			flex: 1 1 auto;
+			min-width: 0;
+			gap: 6px;
+		}
+
+		.cleanSlate-agent-manager-surface.terminal-mode {
+			--cleanSlate-terminal-background: var(--vscode-terminal-background, var(--cleanSlate-agent-manager-panel-bg));
+			--cleanSlate-terminal-chrome: color-mix(in srgb, var(--cleanSlate-agent-manager-text) 6%, var(--cleanSlate-terminal-background));
+		}
+
+		.cleanSlate-workspace-terminal-project-title,
+		.cleanSlate-workspace-terminal-pane-title,
+		.cleanSlate-workspace-terminal-pane-directory,
+		.cleanSlate-workspace-terminal-pane-branch {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		.cleanSlate-workspace-terminal-project {
+			display: inline-flex;
+			align-items: center;
+			gap: 7px;
+			flex: 0 1 auto;
+			min-width: 0;
+			max-width: min(190px, 38%);
+			height: 29px;
+			padding: 0 9px;
+			border: 1px solid transparent;
+			border-radius: 7px;
+			background: color-mix(in srgb, var(--cleanSlate-agent-manager-text) 8%, var(--cleanSlate-agent-manager-surface-bg));
+			color: var(--cleanSlate-agent-manager-text);
+			font: 500 12px var(--vscode-font-family);
+			cursor: pointer;
+			-webkit-app-region: no-drag;
+		}
+
+		.cleanSlate-workspace-terminal-project:hover {
+			background: color-mix(in srgb, var(--cleanSlate-agent-manager-text) 12%, var(--cleanSlate-agent-manager-surface-bg));
+		}
+
+		.cleanSlate-workspace-terminal-project .codicon {
+			flex: 0 0 auto;
+			font-size: 13px;
+			color: var(--cleanSlate-agent-manager-text-muted);
+		}
+
+		.cleanSlate-workspace-terminal-tabs {
+			flex: 0 1 auto;
+			align-self: stretch;
+			align-items: flex-end;
+			max-width: none;
+			gap: 4px;
+		}
+
+		.cleanSlate-workspace-terminal-tabs:empty {
+			display: none;
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-tab {
+			flex: 0 0 auto;
+			width: auto;
+			min-width: 0;
+			max-width: 248px;
+			height: 35px;
+			border-radius: 9px 9px 0 0;
+			background: transparent;
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-tab:only-child {
+			flex-shrink: 1;
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-tab:hover {
+			background: color-mix(in srgb, var(--cleanSlate-agent-manager-text) 8%, var(--cleanSlate-agent-manager-surface-bg));
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-tab.active {
+			border-color: var(--vscode-contrastBorder, transparent);
+			background: var(--cleanSlate-terminal-chrome);
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-select {
+			gap: 8px;
+			padding-inline: 10px 5px;
+			font-weight: 500;
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-close {
+			width: 19px;
+			height: 19px;
+			margin-right: 4px;
+			border-radius: 4px;
+		}
+
+		.cleanSlate-terminal-mark {
+			display: inline-grid;
+			place-items: center;
+			flex: 0 0 auto;
+			width: 15px;
+			height: 15px;
+			font-size: 14px;
+			color: var(--cleanSlate-agent-manager-text-muted);
+		}
+
+		.cleanSlate-terminal-mark[data-terminal-agent] {
+			background-color: currentColor;
+			mask-repeat: no-repeat;
+			mask-position: center;
+			mask-size: contain;
+			color: var(--cleanSlate-agent-manager-text);
+		}
+
+		.cleanSlate-terminal-mark[data-terminal-agent="claude"] {
+			color: #cc795d;
+		}
+
+		.cleanSlate-terminal-mark[data-terminal-agent="cleanslate"] {
+			/* The app icon includes transparent padding around the faceted mark. */
+			mask-size: 210%;
+			mask-mode: luminance;
+		}
+
+		.cleanSlate-workspace-terminal-actions,
+		.cleanSlate-workspace-terminal-pane-actions {
+			display: flex;
+			gap: 2px;
+			flex: 0 0 auto;
+		}
+
+		.cleanSlate-workspace-terminal-actions {
+			margin-inline-start: auto;
+		}
+
+		.cleanSlate-workspace-terminal-action {
+			display: inline-grid;
+			place-items: center;
+			flex: 0 0 auto;
+			width: 24px;
+			height: 24px;
+			padding: 0;
+			border: 0;
+			border-radius: 5px;
+			background: transparent;
+			color: var(--cleanSlate-agent-manager-text-muted);
+			cursor: pointer;
+			-webkit-app-region: no-drag;
+		}
+
+		.cleanSlate-workspace-terminal-action:hover {
+			background: var(--cleanSlate-agent-manager-hover-bg);
+			color: var(--cleanSlate-agent-manager-text);
+		}
+
+		.cleanSlate-workspace-terminal-viewport,
+		.cleanSlate-workspace-terminal-host {
+			position: relative;
+			flex: 1 1 0;
+			min-width: 0;
+			min-height: 0;
+			background: var(--cleanSlate-terminal-background);
+		}
+
+		.cleanSlate-workspace-terminal-viewport {
+			overflow: auto;
+			border: 1px solid var(--cleanSlate-agent-manager-border);
+			border-radius: inherit;
+		}
+
+		.cleanSlate-workspace-terminal-host {
+			margin: 4px 7px 3px;
+			overflow: hidden;
+		}
+
+		.cleanSlate-workspace-terminal-pane {
+			width: 100%;
+			height: 100%;
+		}
+
+		.cleanSlate-workspace-terminal-pane-header {
+			display: flex;
+			align-items: center;
+			gap: 7px;
+			flex: 0 0 34px;
+			min-width: 0;
+			padding: 0 6px 0 10px;
+			border-bottom: 1px solid var(--cleanSlate-agent-manager-border);
+			background: var(--cleanSlate-agent-manager-surface-bg);
+			font-size: 12px;
+			color: var(--cleanSlate-agent-manager-text-muted);
+		}
+
+		.cleanSlate-workspace-terminal-pane.active .cleanSlate-workspace-terminal-pane-header {
+			background: var(--cleanSlate-terminal-chrome);
+		}
+
+		.cleanSlate-workspace-terminal-pane-title {
+			flex: 0 1 auto;
+			font-weight: 600;
+		}
+
+		.cleanSlate-workspace-terminal-pane-context {
+			display: flex;
+			align-items: baseline;
+			flex: 1 1 0;
+			min-width: 0;
+			color: var(--cleanSlate-agent-manager-text-muted);
+		}
+
+		.cleanSlate-workspace-terminal-pane-directory {
+			direction: rtl;
+			text-align: left;
+		}
+
+		.cleanSlate-workspace-terminal-pane-branch {
+			max-width: 60%;
+		}
+
+		.cleanSlate-workspace-terminal-pane-branch:empty {
+			display: none;
+		}
+
+		.cleanSlate-workspace-terminal-pane-branch::before {
+			content: '·';
+			margin-inline: 6px;
+		}
+
+		.cleanSlate-workspace-terminal-pane.active .cleanSlate-workspace-terminal-pane-title {
+			color: var(--cleanSlate-agent-manager-text);
+		}
+
+		.cleanSlate-workspace-terminal-viewport .monaco-sash:not(.hover):not(.active)::before {
+			background: var(--cleanSlate-agent-manager-border);
+		}
+
+		.cleanSlate-workspace-terminal-viewport .monaco-sash.vertical:not(.hover):not(.active)::before {
+			width: 1px;
+			left: calc(50% - .5px);
+		}
+
+		.cleanSlate-workspace-terminal-viewport .monaco-sash.horizontal:not(.hover):not(.active)::before {
+			height: 1px;
+			top: calc(50% - .5px);
+		}
+
+		.cleanSlate-workspace-terminal-status {
+			display: grid;
+			place-items: center;
+			min-height: 100%;
+			padding: 12px;
+			box-sizing: border-box;
+			color: var(--cleanSlate-agent-manager-text-muted);
+			font-size: 12px;
 		}
 
 		.cleanSlate-workspace-browser {

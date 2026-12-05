@@ -7,6 +7,7 @@ import * as dom from '../../../../../base/browser/dom.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize } from '../../../../../nls.js';
+import { renderTerminalMark, terminalAgentLabel, type TerminalAgent } from './cleanSlateTerminalIdentity.js';
 
 export interface ICleanSlateThreadTab {
 	readonly id: string;
@@ -14,6 +15,8 @@ export interface ICleanSlateThreadTab {
 	readonly running: boolean;
 	readonly browser?: boolean;
 	readonly closable?: boolean;
+	readonly icon?: ThemeIcon;
+	readonly terminal?: { readonly agent?: TerminalAgent };
 }
 
 export class CleanSlateAgentManagerThreadTabsView {
@@ -42,11 +45,21 @@ export class CleanSlateAgentManagerThreadTabsView {
 			button.setAttribute('aria-selected', String(active));
 			button.setAttribute('aria-controls', handlers.contentId);
 			button.setAttribute('aria-label', tab.title);
+			if (tab.terminal?.agent && terminalAgentLabel(tab.terminal.agent) !== tab.title) {
+				button.setAttribute('aria-description', terminalAgentLabel(tab.terminal.agent));
+			} else {
+				button.removeAttribute('aria-description');
+			}
 			button.tabIndex = active ? 0 : -1;
 			button.title = tab.title;
 			const icon = button.querySelector<HTMLElement>('.cleanSlate-agent-manager-thread-icon')
 				?? dom.append(button, dom.$('span.cleanSlate-agent-manager-thread-icon'));
-			icon.className = `cleanSlate-agent-manager-thread-icon ${ThemeIcon.asClassName(tab.running ? Codicon.loading : tab.browser ? Codicon.globe : Codicon.edit)}`;
+			if (tab.terminal) {
+				icon.className = 'cleanSlate-agent-manager-thread-icon';
+				renderTerminalMark(icon, tab.terminal.agent);
+			} else {
+				icon.className = `cleanSlate-agent-manager-thread-icon ${ThemeIcon.asClassName(tab.running ? Codicon.loading : tab.icon ?? (tab.browser ? Codicon.globe : Codicon.edit))}`;
+			}
 			icon.classList.toggle('codicon-modifier-spin', tab.running);
 			icon.setAttribute('aria-hidden', 'true');
 			const label = button.querySelector<HTMLElement>('.cleanSlate-agent-manager-thread-label')

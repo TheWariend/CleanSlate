@@ -59,3 +59,103 @@ test('terminal copy and paste target the focused workspace split', async ({ page
 	});
 	expect(result).toEqual({ left: [], right: ['left split text'], editor: ['left split text'], rightStayedFocused: true, fallback: true });
 });
+
+test('uses the CleanSlate CLI logo in the terminal tab, project sidebar and pane', async ({ page }) => {
+	await page.evaluate(async () => {
+		await import('/qa/browser-fixtures.mjs');
+		const { Emitter, Event } = await import('/vs/base/common/event.js');
+		const { TerminalCapability } = await import('/vs/platform/terminal/common/capabilities/capabilities.js');
+		const { TerminalCapabilityStore } = await import('/vs/platform/terminal/common/capabilities/terminalCapabilityStore.js');
+		const { CleanSlateWorkspaceTerminals } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateWorkspaceTerminals.js');
+		const { CleanSlateAgentManagerSidebarView } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateAgentManagerSidebarView.js');
+		const executed = new Emitter();
+		const finished = new Emitter();
+		const titleChanged = new Emitter();
+		const capabilities = new TerminalCapabilityStore();
+		capabilities.add(TerminalCapability.CommandDetection, {
+			onCommandExecuted: executed.event,
+			onCommandFinished: finished.event,
+		});
+		const terminal = {
+			sequence: 'CleanSlate', processName: 'zsh', capabilities,
+			onDisposed: Event.None, onDidFocus: Event.None, onTitleChanged: Event.None,
+			xtermReadyPromise: Promise.resolve({ raw: { onTitleChange: titleChanged.event } }),
+			processReady: Promise.resolve(), getInitialCwd: async () => '', getCwdResource: async () => undefined,
+			attachToElement() {}, detachFromElement() {}, setVisible() {}, layout() {}, focus() {}, dispose() {},
+		};
+		const root = document.getElementById('fixture');
+		root.className = 'cleanSlate-agent-manager-surface terminal-mode';
+		const sidebarHost = root.appendChild(document.createElement('aside'));
+		sidebarHost.className = 'cleanSlate-agent-manager-nav';
+		const sidebar = new CleanSlateAgentManagerSidebarView(sidebarHost);
+		const main = root.appendChild(document.createElement('main'));
+		main.className = 'cleanSlate-agent-manager-main';
+		const terminalToolbar = main.appendChild(document.createElement('header'));
+		const workspace = { id: 'project', label: 'CleanSlate' };
+		const terminals = new CleanSlateWorkspaceTerminals({ createTerminal: async () => terminal }, {}, {}, () => {}, () => {});
+		terminals.onDidChangeTabs(() => sidebar.render({
+			groups: [{ ...workspace, entry: workspace, sessions: [] }], filter: '', selectedWorkspaceKey: workspace.id, activeSessionId: '',
+			getGroupEntry: group => group.entry, getWorkspaceEntryKey: entry => entry.id, isRunningSession: () => false,
+			onSelectWorkspace() {}, onNewChatForWorkspace() {}, onPrefetchSessions() {}, onRestoreSession() {}, onDeleteSession() {}, onShowProjectActions() {},
+			terminals: { getTabs: key => terminals.getProjectTabs(key), onOpenTab() {}, onAddProject() {} },
+		}));
+		terminals.mount(main, terminalToolbar);
+		terminals.show({ key: workspace.id, label: workspace.label, resolveCwd: async () => undefined });
+		globalThis.terminalIdentityQA = { executed, finished, titleChanged };
+	});
+	const tab = page.getByRole('tablist', { name: 'Terminal tabs' }).getByRole('tab');
+	const paneTitle = page.locator('.cleanSlate-workspace-terminal-pane-title');
+	const logo = page.locator('.cleanSlate-terminal-mark[data-terminal-agent="cleanslate"]');
+	await expect(page.getByRole('status')).toHaveCount(0);
+	await expect(tab).toHaveAccessibleName('Terminal 1');
+	await expect(paneTitle).toHaveText('Shell');
+	await expect(logo).toHaveCount(0);
+
+	for (const command of ['cleanslate', 'npx --yes "@cleanslate/cli@latest"']) {
+		await page.evaluate(command => terminalIdentityQA.executed.fire({ command }), command);
+		await expect(tab).toHaveAccessibleName('CleanSlate');
+		await expect(paneTitle).toHaveText('CleanSlate');
+		await expect(page.locator('.cleanSlate-terminal-sidebar-tab')).toHaveText('CleanSlate');
+		await expect(logo).toHaveCount(3);
+		for (const mark of await logo.all()) { await expect(mark).toBeVisible(); }
+		await expect(logo.first()).toHaveCSS('mask-image', /logo(?:@|%40)2x\.png/);
+		await page.evaluate(() => terminalIdentityQA.finished.fire({ exitCode: 0 }));
+		await expect(tab).toHaveAccessibleName('Terminal 1');
+		await expect(logo).toHaveCount(0);
+	}
+
+	await page.evaluate(() => terminalIdentityQA.titleChanged.fire('CleanSlate CLI: Review the diff'));
+	await expect(tab).toHaveAccessibleName('Review the diff');
+	await expect(logo).toHaveCount(3);
+	await page.evaluate(() => terminalIdentityQA.titleChanged.fire('CleanSlate'));
+	await expect(tab).toHaveAccessibleName('Terminal 1');
+	await expect(logo).toHaveCount(0);
+});
+
+test('reuses closed terminal numbers without renumbering open tabs', async ({ page }) => {
+	await page.evaluate(async () => {
+		const { CleanSlateWorkspaceTerminals } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateWorkspaceTerminals.js');
+		const host = document.getElementById('fixture');
+		const terminals = new CleanSlateWorkspaceTerminals({}, {}, {}, () => {}, () => {});
+		const pendingCwd = new Promise(() => {});
+		terminals.mount(host, host);
+		terminals.show({ key: 'example-project', label: 'Example project', resolveCwd: () => pendingCwd });
+	});
+	const tabs = page.getByRole('tablist', { name: 'Terminal tabs' });
+	const newTab = page.getByRole('button', { name: 'New terminal tab', exact: true });
+	await expect(tabs.getByRole('tab')).toHaveText(['Terminal 1']);
+	const firstId = await tabs.getByRole('tab').locator('..').getAttribute('data-session-id');
+	await newTab.click();
+	await expect(tabs.getByRole('tab')).toHaveText(['Terminal 1', 'Terminal 2']);
+	await tabs.getByRole('button', { name: 'Close Terminal 1', exact: true }).click();
+	await expect(tabs.getByRole('tab')).toHaveText(['Terminal 2']);
+	await newTab.click();
+	await expect(tabs.getByRole('tab')).toHaveText(['Terminal 2', 'Terminal 1']);
+	await expect(tabs.getByRole('tab', { name: 'Terminal 1', exact: true }).locator('..')).not.toHaveAttribute('data-session-id', firstId);
+
+	await tabs.getByRole('button', { name: 'Close Terminal 1', exact: true }).click();
+	await tabs.getByRole('button', { name: 'Close Terminal 2', exact: true }).click();
+	await expect(tabs.getByRole('tab')).toHaveCount(0);
+	await newTab.click();
+	await expect(tabs.getByRole('tab')).toHaveText(['Terminal 1']);
+});

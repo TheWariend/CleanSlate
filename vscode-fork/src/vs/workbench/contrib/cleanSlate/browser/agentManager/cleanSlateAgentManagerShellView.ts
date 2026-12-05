@@ -22,6 +22,7 @@ export interface ICleanSlateAgentManagerShellBuildOptions {
 	readonly onNewChat: () => void;
 	readonly onNewThread: () => void;
 	readonly onNewBrowserTab: () => void;
+	readonly onOpenTerminalWorkspace?: () => void;
 	readonly onSearchInput: () => void;
 	readonly onOpenSettings: () => void;
 	readonly onSignIn: () => Promise<void>;
@@ -39,6 +40,7 @@ export interface ICleanSlateAgentManagerShellParts {
 	readonly navResizeHandle: HTMLElement;
 	readonly main: HTMLElement;
 	readonly threadTabs: HTMLElement;
+	readonly terminalToolbarHost: HTMLElement;
 	readonly updateButton: HTMLButtonElement;
 	readonly rightPaneToggleButton: HTMLButtonElement;
 	readonly rightResizeHandle: HTMLElement;
@@ -63,6 +65,7 @@ export class CleanSlateAgentManagerShellView {
 	build(root: HTMLElement, options: ICleanSlateAgentManagerShellBuildOptions): ICleanSlateAgentManagerShellParts {
 		let leftNavToggleButton: HTMLButtonElement | undefined;
 		let threadTabs!: HTMLElement;
+		let terminalToolbarHost!: HTMLElement;
 		let updateButton!: HTMLButtonElement;
 		let rightPaneToggleButton!: HTMLButtonElement;
 
@@ -72,6 +75,7 @@ export class CleanSlateAgentManagerShellView {
 			leftNavToggleButton = this.buildTitlebarToggle(titlebarNav, options);
 			const header = this.buildHeader(titlebarMain, true, options);
 			threadTabs = header.threadTabs;
+			terminalToolbarHost = header.terminalToolbarHost;
 			updateButton = header.updateButton;
 			rightPaneToggleButton = header.rightPaneToggleButton;
 		} else {
@@ -86,6 +90,7 @@ export class CleanSlateAgentManagerShellView {
 		if (!options.integratedTitlebar) {
 			const header = this.buildHeader(options.titlebarHeaderHost ?? main, Boolean(options.titlebarHeaderHost), options);
 			threadTabs = header.threadTabs;
+			terminalToolbarHost = header.terminalToolbarHost;
 			updateButton = header.updateButton;
 			rightPaneToggleButton = header.rightPaneToggleButton;
 		}
@@ -104,6 +109,7 @@ export class CleanSlateAgentManagerShellView {
 			navResizeHandle,
 			main,
 			threadTabs,
+			terminalToolbarHost,
 			updateButton,
 			rightPaneToggleButton,
 			rightResizeHandle,
@@ -354,7 +360,7 @@ export class CleanSlateAgentManagerShellView {
 		parent: HTMLElement,
 		inWindowTitlebar: boolean,
 		options: ICleanSlateAgentManagerShellBuildOptions
-	): { readonly threadTabs: HTMLElement; readonly updateButton: HTMLButtonElement; readonly rightPaneToggleButton: HTMLButtonElement } {
+	): { readonly threadTabs: HTMLElement; readonly terminalToolbarHost: HTMLElement; readonly updateButton: HTMLButtonElement; readonly rightPaneToggleButton: HTMLButtonElement } {
 		const header = dom.append(parent, dom.$('.cleanSlate-agent-manager-header'));
 		header.classList.toggle('in-window-titlebar', inWindowTitlebar);
 		const titlebar = dom.append(header, dom.$('.cleanSlate-agent-manager-titlebar'));
@@ -373,7 +379,16 @@ export class CleanSlateAgentManagerShellView {
 		browserTab.setAttribute('aria-label', browserTab.title);
 		dom.append(browserTab, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.globe)}`));
 		browserTab.onclick = options.onNewBrowserTab;
+		if (options.onOpenTerminalWorkspace) {
+			const openTerminals = dom.append(titlebar, dom.$<HTMLButtonElement>('button.cleanSlate-agent-manager-terminal-launcher'));
+			openTerminals.type = 'button';
+			openTerminals.title = localize('cleanSlate.agentManager.openTerminalWorkspace', 'Open project terminals');
+			openTerminals.setAttribute('aria-label', openTerminals.title);
+			dom.append(openTerminals, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.terminal)}`));
+			openTerminals.onclick = options.onOpenTerminalWorkspace;
+		}
 
+		const terminalToolbarHost = dom.append(header, dom.$('.cleanSlate-workspace-terminal-toolbar-host'));
 		const actions = dom.append(header, dom.$('.cleanSlate-agent-manager-header-actions'));
 		const updateButton = dom.append(actions, dom.$('button.cleanSlate-agent-manager-update.hidden')) as HTMLButtonElement;
 		updateButton.type = 'button';
@@ -392,6 +407,6 @@ export class CleanSlateAgentManagerShellView {
 		dom.append(rightPaneToggleButton, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.layoutSidebarRightOff)}`));
 		rightPaneToggleButton.onclick = options.onToggleRightPane;
 
-		return { threadTabs, updateButton, rightPaneToggleButton };
+		return { threadTabs, terminalToolbarHost, updateButton, rightPaneToggleButton };
 	}
 }

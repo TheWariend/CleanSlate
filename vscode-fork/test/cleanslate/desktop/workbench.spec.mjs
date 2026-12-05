@@ -1,10 +1,12 @@
 import { test as base, expect, _electron } from '@playwright/test';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
+import { promisify } from 'node:util';
 import { finishProjectSetup } from './projectSetup.mjs';
 
 const browserFavicon = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#1ba89b"/><circle cx="16" cy="16" r="8" fill="white"/><!--${'x'.repeat(26_000)}--></svg>`;
@@ -29,7 +31,9 @@ const test = base.extend({
 	browserBookmarks: [[], { option: true }],
 	browserSetup: [false, { option: true }],
 	openBrowserAtStartup: [false, { option: true }],
-	app: async ({ browserPins, browserHistory, browserBookmarks, browserSetup, openBrowserAtStartup }, use, testInfo) => {
+	additionalTerminalProject: [false, { option: true }],
+	terminalShell: ['/bin/sh', { option: true }],
+	app: async ({ browserPins, browserHistory, browserBookmarks, browserSetup, openBrowserAtStartup, additionalTerminalProject, terminalShell }, use, testInfo) => {
 		const root = await mkdtemp(join(tmpdir(), 'cleanslate-qa-'));
 		const importHome = join(root, 'browser-home');
 		const importServer = browserSetup ? createServer((request, response) => {
@@ -76,11 +80,19 @@ const test = base.extend({
 		await mkdir(join(root, 'profile/User'), { recursive: true });
 		await mkdir(join(root, 'workspace'));
 		await writeFile(join(root, 'workspace/qa.txt'), 'Existing editor functionality must keep working.\n');
+		const otherProject = join(root, 'terminal-other-project', 'workspace');
+		if (additionalTerminalProject) { await mkdir(otherProject, { recursive: true }); }
 		await writeFile(join(root, 'profile/User/settings.json'), JSON.stringify({
 			'workbench.startupEditor': 'none', 'workbench.colorTheme': 'Default Dark Modern',
 			'update.mode': 'none', 'telemetry.telemetryLevel': 'off', 'security.workspace.trust.enabled': false,
+			...(additionalTerminalProject ? {
+				'terminal.integrated.profiles.linux': { 'Test shell': { path: terminalShell, env: { HOME: root } } },
+				'terminal.integrated.profiles.osx': { 'Test shell': { path: terminalShell, env: { HOME: root } } },
+				'terminal.integrated.defaultProfile.linux': 'Test shell',
+				'terminal.integrated.defaultProfile.osx': 'Test shell',
+			} : {}),
 		}));
-		if (browserPins.length || browserHistory.length || browserBookmarks.length) {
+		if (browserPins.length || browserHistory.length || browserBookmarks.length || additionalTerminalProject) {
 			await mkdir(join(root, 'profile/User/globalStorage'), { recursive: true });
 			const database = new DatabaseSync(join(root, 'profile/User/globalStorage/state.vscdb'));
 			try {
@@ -90,6 +102,11 @@ const test = base.extend({
 				database.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('cleanSlate.browser.bookmarks', JSON.stringify(browserBookmarks));
 				database.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('__$__isNewStorageMarker', 'false');
 				database.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('__$__targetStorageMarker', JSON.stringify({ 'cleanSlate.browser.pinnedSites': 1, 'cleanSlate.browser.history': 1, 'cleanSlate.browser.bookmarks': 1 }));
+				if (additionalTerminalProject) {
+					database.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('history.recentlyOpenedPathsList', JSON.stringify({
+						entries: [{ folderUri: pathToFileURL(otherProject).href, label: 'workspace' }]
+					}));
+				}
 			} finally { database.close(); }
 		}
 		const app = await _electron.launch({
@@ -170,6 +187,223 @@ async function openManager(page) {
 	await expect(manager.locator('textarea.cleanSlate-chat-input').first()).toBeVisible();
 	return manager;
 }
+
+async function sendTerminalInput(page, pane, text) {
+	const input = pane.locator('textarea.xterm-helper-textarea');
+	await expect(input).toBeAttached();
+	await input.focus();
+	await expect(input).toBeFocused();
+	await page.keyboard.insertText(text);
+	await page.keyboard.press('Enter');
+}
+
+test.describe('project terminals', () => {
+	test.use({ additionalTerminalProject: true });
+
+	test('terminal sidebar distinguishes same-named projects and preserves their live shells and splits', async ({ page, app }) => {
+		test.skip(process.platform === 'win32', 'This fixture sends commands to a POSIX shell.');
+		await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setSize(1440, 900); });
+		const manager = await openManager(page);
+		await expect(manager.locator('.cleanSlate-agent-manager-startup-loading')).toBeHidden();
+		const root = dirname(await app.evaluate(({ app }) => app.getPath('userData')));
+		const workspace = join(root, 'workspace');
+		const otherProject = join(root, 'terminal-other-project', 'workspace');
+		const readMarker = path => readFile(path, 'utf8').catch(() => '');
+		const sidebar = manager.locator('.cleanSlate-agent-manager-nav');
+		const projectRow = label => page.locator('button.cleanSlate-agent-manager-project').filter({ hasText: label });
+		const launcher = manager.getByRole('button', { name: 'Open project terminals', exact: true });
+		const composer = manager.locator('textarea.cleanSlate-chat-input').first();
+		const send = (pane, text) => sendTerminalInput(page, pane, text);
+
+		await expect(sidebar.getByRole('button', { name: 'Terminals', exact: true })).toHaveCount(0);
+		await composer.fill('Draft from the original project');
+		await launcher.click();
+		const originalProject = sidebar.locator('.cleanSlate-agent-manager-project-group')
+			.filter({ has: projectRow(`workspace (${basename(root)})`) });
+		const otherProjectRow = sidebar.locator('button.cleanSlate-agent-manager-project').filter({ hasText: 'workspace (terminal-other-project)' });
+		await expect(originalProject).toHaveCount(1);
+		await expect(otherProjectRow).toHaveCount(1);
+		const view = manager.getByRole('region', { name: 'Project terminals' });
+		const toolbar = manager.locator('.cleanSlate-agent-manager-header.in-window-titlebar .cleanSlate-workspace-terminal-toolbar');
+		const picker = toolbar.getByRole('button', { name: 'Switch project from workspace', exact: true });
+		const tabs = toolbar.getByRole('tablist', { name: 'Terminal tabs' });
+		const panes = view.locator('.cleanSlate-workspace-terminal-pane');
+		const firstTab = tabs.locator('[data-session-id="1"]').getByRole('tab');
+		const originalTab = originalProject.locator('button[data-terminal-tab-id="1"]');
+		await expect(firstTab).toHaveAccessibleName('Terminal 1');
+		await expect(firstTab).toHaveAttribute('aria-selected', 'true');
+		await expect(picker).toBeVisible();
+		await expect(launcher).toBeHidden();
+		await expect(panes).toHaveCount(1);
+		await expect(panes.first().locator('.cleanSlate-workspace-terminal-pane-header')).toBeVisible();
+		await expect(panes.first().locator('.cleanSlate-workspace-terminal-pane-directory')).toContainText('/workspace');
+		await expect(panes.first().getByRole('button', { name: 'Maximize pane' })).toHaveCount(0);
+		await send(panes.first(), 'printf "\\033]0;✳ Review test fixtures\\007"');
+		await expect(firstTab).toHaveAccessibleName('Review test fixtures');
+		await expect(originalTab).toHaveAccessibleName('Review test fixtures');
+		await expect(originalTab).toHaveAttribute('aria-description', 'Claude Code');
+		await expect(firstTab.locator('.cleanSlate-terminal-mark')).toHaveAttribute('data-terminal-agent', 'claude');
+		await expect(panes.first().locator('.cleanSlate-terminal-mark')).toHaveAttribute('data-terminal-agent', 'claude');
+		await panes.first().getByRole('button', { name: 'Split right', exact: true }).click();
+		await expect(panes).toHaveCount(2);
+		const width = () => panes.first().evaluate(element => element.clientWidth);
+		const initialWidth = await width();
+		const sash = await view.locator('.monaco-sash.vertical').first().boundingBox();
+		if (!sash) { throw new Error('The terminal split has no resize handle'); }
+		await page.mouse.move(sash.x + sash.width / 2, sash.y + sash.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(sash.x + sash.width / 2 + 90, sash.y + sash.height / 2, { steps: 8 });
+		await page.mouse.up();
+		await expect.poll(width).toBeGreaterThan(initialWidth + 50);
+		const resizedWidth = await width();
+
+		await panes.nth(1).getByRole('button', { name: 'Split down', exact: true }).click();
+		await expect(panes).toHaveCount(3);
+		await expect(panes.first().locator('.cleanSlate-workspace-terminal-pane-header')).toBeVisible();
+		const upper = await panes.nth(1).boundingBox();
+		const lower = await panes.nth(2).boundingBox();
+		expect(upper?.x).toBe(lower?.x);
+		expect(lower?.y).toBeGreaterThan(upper?.y);
+		await send(panes.nth(1), 'printf "\\033]0;Codex: Update documentation\\007"');
+		await expect(firstTab).toHaveAccessibleName('Update documentation');
+		await expect(originalTab).toHaveAttribute('aria-description', 'Codex');
+		await expect(firstTab.locator('.cleanSlate-terminal-mark')).toHaveAttribute('data-terminal-agent', 'codex');
+		await panes.nth(1).getByRole('button', { name: 'Maximize pane' }).click();
+		const visiblePanes = view.locator('.cleanSlate-workspace-terminal-pane:visible');
+		await expect(visiblePanes).toHaveCount(1);
+		await visiblePanes.getByRole('button', { name: 'Restore pane' }).click();
+		await expect(visiblePanes).toHaveCount(3);
+		await expect.poll(width).toBe(resizedWidth);
+
+		await send(panes.first(), 'printf "%s" "$$" > .terminal-pid');
+		await expect.poll(() => readMarker(join(workspace, '.terminal-pid'))).toMatch(/^\d+$/);
+		const pid = await readMarker(join(workspace, '.terminal-pid'));
+		await send(panes.first(), '(until test -f .terminal-continue; do sleep 0.2; done; printf alive > .terminal-background) &');
+		await toolbar.getByRole('button', { name: 'New terminal tab', exact: true }).click();
+		await expect(tabs.getByRole('tab', { name: 'Terminal 2', exact: true })).toHaveAttribute('aria-selected', 'true');
+		await expect(originalProject.getByRole('button', { name: 'Terminal 2', exact: true })).toHaveAttribute('aria-current', 'true');
+		await expect(panes).toHaveCount(1);
+
+		await picker.click();
+		const projects = manager.getByRole('dialog', { name: 'Switch project' });
+		await projects.getByRole('button', { name: /workspace \(terminal-other-project\)/ }).click();
+		await finishProjectSetup(page);
+		const otherProjectGroup = sidebar.locator('.cleanSlate-agent-manager-project-group')
+			.filter({ has: projectRow('workspace (terminal-other-project)') });
+		await expect(otherProjectGroup.getByRole('button', { name: 'Terminal 1', exact: true })).toHaveAttribute('aria-current', 'true');
+		await expect(tabs.getByRole('tab')).toHaveCount(1);
+		await send(panes.first(), 'printf other > .terminal-project');
+		await expect.poll(() => readMarker(join(otherProject, '.terminal-project'))).toBe('other');
+		await writeFile(join(workspace, '.terminal-continue'), '');
+		await expect.poll(() => readMarker(join(workspace, '.terminal-background'))).toBe('alive');
+
+		await originalTab.click();
+		await expect(originalTab).toHaveAttribute('aria-current', 'true');
+		await expect(firstTab).toHaveAttribute('aria-selected', 'true');
+		await expect(panes).toHaveCount(3);
+		await expect.poll(width).toBe(resizedWidth);
+		await send(panes.first(), 'printf "%s" "$$" > .terminal-returned-pid');
+		await expect.poll(() => readMarker(join(workspace, '.terminal-returned-pid'))).toBe(pid);
+		await toolbar.getByRole('button', { name: 'Back to chats', exact: true }).click();
+		await expect(composer).toHaveValue('Draft from the original project');
+		await launcher.click();
+		await expect(panes).toHaveCount(3);
+		await expect.poll(width).toBe(resizedWidth);
+
+		const addedProject = join(root, 'added-terminal-project');
+		await mkdir(addedProject);
+		await app.evaluate(({ dialog }, folder) => {
+			dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+		}, addedProject);
+		await sidebar.getByRole('button', { name: 'Add project', exact: true }).click();
+		await finishProjectSetup(page);
+		const addedProjectRow = sidebar.locator('button.cleanSlate-agent-manager-project').filter({ hasText: 'added-terminal-project' });
+		await expect(addedProjectRow).toHaveClass(/\bactive\b/);
+		await send(panes.first(), 'printf added > .terminal-project');
+		await expect.poll(() => readMarker(join(addedProject, '.terminal-project'))).toBe('added');
+		await originalTab.click();
+		await expect(panes).toHaveCount(3);
+		await panes.nth(2).getByRole('button', { name: 'Close pane' }).click();
+		await expect(panes).toHaveCount(2);
+		await send(panes.first(), 'printf "%s" "$$" > .terminal-surviving-pid');
+		await expect.poll(() => readMarker(join(workspace, '.terminal-surviving-pid'))).toBe(pid);
+	});
+
+	test.describe('session titles and repository context', () => {
+		test.use({ terminalShell: '/bin/bash' });
+
+		test('keeps the agent in the pane header and updates its tab title and Git context live', async ({ page, app }, testInfo) => {
+			test.skip(process.platform === 'win32', 'This fixture uses Bash and POSIX shell integration.');
+			const root = dirname(await app.evaluate(({ app }) => app.getPath('userData')));
+			const workspace = join(root, 'workspace');
+			const linked = join(root, 'linked checkout');
+			const run = promisify(execFile);
+			const git = (...args) => run('git', ['-C', workspace, ...args], {
+				env: { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: '1' }
+			});
+			await git('init', '--template=', '-b', 'qa/base');
+			await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty', '-m', 'Initial commit');
+			await git('worktree', 'add', '-b', 'qa/linked', linked);
+			await writeFile(join(linked, 'claude'), [
+				'#!/bin/sh',
+				'printf "\\033]0;2.1.0\\007"',
+				'while IFS= read -r name; do',
+				'  [ "$name" = exit ] && break',
+				'  printf "\\033]0;%s\\007" "$name"',
+				'done', ''
+			].join('\n'), { mode: 0o755 });
+
+			const manager = await openManager(page);
+			const titlebar = manager.locator('.cleanSlate-agent-manager-integrated-titlebar-main, .cleanSlate-agent-manager-header').first();
+			const titlebarBackground = await titlebar.evaluate(element => getComputedStyle(element).backgroundColor);
+			await manager.getByRole('button', { name: 'Open project terminals', exact: true }).click();
+			const tab = manager.getByRole('tablist', { name: 'Terminal tabs' }).getByRole('tab');
+			const pane = manager.locator('.cleanSlate-workspace-terminal-pane');
+			const title = pane.locator('.cleanSlate-workspace-terminal-pane-title');
+			const directory = pane.locator('.cleanSlate-workspace-terminal-pane-directory');
+			const branch = pane.locator('.cleanSlate-workspace-terminal-pane-branch');
+			const send = text => sendTerminalInput(page, pane, text);
+			await expect(title).toHaveText('Shell');
+			await expect(branch).toHaveText('qa/base');
+			await expect(titlebar).toHaveCSS('background-color', titlebarBackground);
+			await git('switch', '-c', 'qa/review');
+			await expect(branch).toHaveText('qa/review');
+			await send('cd "../linked checkout"');
+			await expect(directory).toContainText('/linked checkout');
+			await expect(branch).toHaveText('qa/linked');
+
+			await send('./claude');
+			await expect(tab).toHaveAccessibleName('Claude Code');
+			const sessionTitle = 'Review release packaging across every supported platform before the next build';
+			await send(sessionTitle);
+			await expect(tab).toHaveText(sessionTitle);
+			await expect(tab).toHaveAttribute('title', sessionTitle);
+			await expect(tab).toHaveAccessibleName(sessionTitle);
+			await expect(tab).toHaveAccessibleDescription('Claude Code');
+			await expect(title).toHaveText('Claude Code');
+			await expect(branch).toHaveText('qa/linked');
+			const tabBounds = await tab.boundingBox();
+			const plusBounds = await manager.getByRole('button', { name: 'New terminal tab', exact: true }).boundingBox();
+			if (!tabBounds || !plusBounds) { throw new Error('The tab and new tab button must be visible.'); }
+			const gap = plusBounds.x - (tabBounds.x + tabBounds.width);
+			expect(gap).toBeGreaterThanOrEqual(0);
+			expect(gap).toBeLessThan(36);
+			const label = tab.locator('.cleanSlate-agent-manager-thread-label');
+			expect(await label.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+			await testInfo.attach('terminal session title', { body: await page.screenshot(), contentType: 'image/png' });
+
+			await send('Confirm package manifest');
+			await expect(tab).toHaveAccessibleName('Confirm package manifest');
+			await expect(title).toHaveText('Claude Code');
+			await send('exit');
+			await expect(tab).toHaveAccessibleName('Terminal 1');
+			await expect(title).toHaveText('Shell');
+			await send('cd ..');
+			await expect(directory).not.toContainText('/linked checkout');
+			await expect(branch).toBeHidden();
+		});
+	});
+});
 
 test('first launch, settings navigation and returning to the chat retain the composer', async ({ page }) => {
 	const manager = await openManager(page);

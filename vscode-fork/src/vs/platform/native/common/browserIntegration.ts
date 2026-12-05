@@ -10,6 +10,7 @@ export interface IBrowserIntegrationHost {
 	importBrowserData(sourceIds: readonly string[], kinds: readonly BrowserImportKind[]): Promise<IBrowserProfileImport[]>;
 	chooseBrowserImportFolder(): Promise<IBrowserImportSource[] | undefined>;
 	importBrowserBookmarksHTML(): Promise<IBrowserBookmarkImport | undefined>;
+	updateWindowControls?(options: { targetWindowId?: number; windowButtonsVisible?: boolean }): Promise<void>;
 }
 
 export interface IBrowserBookmark {
