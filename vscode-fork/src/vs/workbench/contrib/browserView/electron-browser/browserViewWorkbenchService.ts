@@ -57,6 +57,10 @@ export class BrowserViewWorkbenchService implements IBrowserViewWorkbenchService
 		return this._browserViewService.clearGlobalStorage();
 	}
 
+	async getNativeBrowserTabs(): Promise<readonly { id: string; url: string; title: string; loading: boolean }[]> {
+		return this._browserViewService.getNativeBrowserTabs();
+	}
+
 	async clearWorkspaceStorage(): Promise<void> {
 		const workspaceId = this.workspaceContextService.getWorkspace().id;
 		return this._browserViewService.clearWorkspaceStorage(workspaceId);

@@ -64,6 +64,7 @@ export interface IBrowserViewWorkbenchService {
 	 * @returns A browser view model that proxies to the main process
 	 */
 	getOrCreateBrowserViewModel(id: string, sessionGroupId?: string): Promise<IBrowserViewModel>;
+	getNativeBrowserTabs(): Promise<readonly { id: string; url: string; title: string; loading: boolean }[]>;
 
 	/**
 	 * Clear all storage data for the global browser session
@@ -82,6 +83,7 @@ export interface IBrowserViewWorkbenchService {
  * This model proxies calls to the main process browser view service using its unique ID.
  */
 export interface IBrowserViewModel extends IDisposable {
+	readonly nativeWindow?: boolean;
 	readonly id: string;
 	readonly url: string;
 	readonly title: string;
@@ -162,6 +164,7 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 	private _annotationActive: boolean = false;
 	private _error: IBrowserViewLoadError | undefined = undefined;
 	private _storageScope: BrowserViewStorageScope = BrowserViewStorageScope.Ephemeral;
+	private _nativeWindow = false;
 
 	private readonly _onWillDispose = this._register(new Emitter<void>());
 	readonly onWillDispose: Event<void> = this._onWillDispose.event;
@@ -196,6 +199,7 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 	get screenshot(): VSBuffer | undefined { return this._screenshot; }
 	get error(): IBrowserViewLoadError | undefined { return this._error; }
 	get storageScope(): BrowserViewStorageScope { return this._storageScope; }
+	get nativeWindow(): boolean { return this._nativeWindow; }
 
 	get onDidNavigate(): Event<IBrowserViewNavigationEvent> {
 		return this.browserViewService.onDynamicDidNavigate(this.id);
@@ -278,6 +282,7 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 		this._pageBackgroundColor = state.pageBackgroundColor;
 		this._error = state.lastError;
 		this._storageScope = state.storageScope;
+		this._nativeWindow = state.nativeWindow === true;
 
 		// Set up state synchronization
 

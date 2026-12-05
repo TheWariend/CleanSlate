@@ -24,6 +24,8 @@ export interface IBrowserViewCaptureScreenshotOptions {
 }
 
 export interface IBrowserViewState {
+	/** The page lives in a browser-owned native window. */
+	nativeWindow?: boolean;
 	url: string;
 	title: string;
 	canGoBack: boolean;
@@ -179,6 +181,7 @@ export const ipcBrowserViewChannelName = 'browserView';
 export const browserViewIsolatedWorldId = 999;
 
 export interface IBrowserViewService {
+	getNativeBrowserTabs(): Promise<readonly { id: string; url: string; title: string; loading: boolean }[]>;
 	/**
 	 * Dynamic events that return an Event for a specific browser view ID.
 	 */

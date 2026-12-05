@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { session } from 'electron';
+import { createHash } from 'crypto';
 import { Disposable, DisposableMap } from '../../../base/common/lifecycle.js';
 import { Event } from '../../../base/common/event.js';
 import { VSBuffer } from '../../../base/common/buffer.js';
@@ -15,6 +16,8 @@ import { BrowserView } from './browserView.js';
 import { generateUuid } from '../../../base/common/uuid.js';
 import { browserViewUserAgent } from '../common/browserViewCompatibility.js';
 import { BrowserViewSignIn } from './browserViewSignIn.js';
+import { NativeBrowserRuntime } from './nativeBrowserRuntime.js';
+import { NativeBrowserView } from './nativeBrowserView.js';
 import type { IBrowserPassword } from '../node/browserPasswords.js';
 
 export const IBrowserViewMainService = createDecorator<IBrowserViewMainService>('browserViewMainService');
@@ -48,6 +51,8 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 	}
 
 	private readonly browserViews = this._register(new DisposableMap<string, BrowserView>());
+	private readonly nativeViews = this._register(new DisposableMap<string, NativeBrowserView>());
+	private readonly nativeRuntime: NativeBrowserRuntime;
 	private readonly browserViewsByWebContentsId = new Map<number, BrowserView>();
 	private readonly configuredSessions = new WeakSet<Electron.Session>();
 	private readonly agentOwnedViews = new Set<string>();
@@ -62,9 +67,15 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 		@IInstantiationService private readonly instantiationService: IInstantiationService
 	) {
 		super();
+		this.nativeRuntime = this._register(new NativeBrowserRuntime(this.environmentMainService.userDataPath, this.environmentMainService.appRoot));
+	}
+
+	async getNativeBrowserTabs(): Promise<readonly { id: string; url: string; title: string; loading: boolean }[]> {
+		return this.nativeRuntime.getTabs().filter(tab => /^(https?:|about:blank$)/i.test(tab.url));
 	}
 
 	async importSavedPasswords(passwords: readonly IBrowserPassword[]): Promise<{ imported: number; skipped: number }> {
+		if (await this.nativeRuntime.available()) { return this.nativeRuntime.importSavedPasswords(passwords); }
 		const imported = await this.getSignIn().importSavedPasswords(passwords);
 		return { imported, skipped: passwords.length - imported };
 	}
@@ -157,6 +168,17 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 	}
 
 	async getOrCreateBrowserView(id: string, scope: BrowserViewStorageScope, workspaceId?: string, sessionGroupId?: string): Promise<IBrowserViewState> {
+		let native = this.nativeViews.get(id);
+		if (native) { return native.getState(); }
+		if (!this.browserViews.has(id) && await this.nativeRuntime.available()) {
+			const context = scope === BrowserViewStorageScope.Ephemeral ? { privateSession: sessionGroupId ?? id }
+				: scope === BrowserViewStorageScope.Workspace ? { profile: createHash('sha256').update(workspaceId ?? id).digest('hex') } : undefined;
+			const tab = this.nativeRuntime.get(id) ?? await this.nativeRuntime.open(id.startsWith('cleanslate.workspace.browser.') ? 'chrome://newtab' : 'about:blank', id, context);
+			native = new NativeBrowserView(id, this.nativeRuntime, tab, scope);
+			this.nativeViews.set(id, native);
+			Event.once(native.onDidClose)(() => this.nativeViews.deleteAndDispose(id));
+			return native.getState();
+		}
 		if (this.browserViews.has(id)) {
 			// Note: scope will be ignored if the view already exists.
 			// Browser views cannot be moved between sessions after creation.
@@ -180,8 +202,8 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 	/**
 	 * Get a browser view or throw if not found
 	 */
-	private _getBrowserView(id: string): BrowserView {
-		const view = this.browserViews.get(id);
+	private _getBrowserView(id: string): BrowserView | NativeBrowserView {
+		const view = this.nativeViews.get(id) ?? this.browserViews.get(id);
 		if (!view) {
 			throw new Error(`Browser view ${id} not found`);
 		}
@@ -241,6 +263,8 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 			await this.browserViews.get(id)?.setVisible(false);
 			return;
 		}
+		const native = this.nativeViews.get(id);
+		if (native) { await native.close(); this.nativeViews.deleteAndDispose(id); return; }
 		this.browserViews.deleteAndDispose(id);
 	}
 
@@ -254,11 +278,11 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 	}
 
 	async layout(id: string, bounds: IBrowserViewBounds): Promise<void> {
-		return this._getBrowserView(id).layout(bounds);
+		this._getBrowserView(id).layout(bounds);
 	}
 
 	async setVisible(id: string, visible: boolean): Promise<void> {
-		return this._getBrowserView(id).setVisible(visible);
+		await this._getBrowserView(id).setVisible(visible);
 	}
 
 	async bringToFront(id: string): Promise<void> {
@@ -271,6 +295,11 @@ export class BrowserViewMainService extends Disposable implements IBrowserViewMa
 
 	async showPasswords(id: string): Promise<void> {
 		const view = this._getBrowserView(id);
+		if (view instanceof NativeBrowserView) {
+			const tab = await this.nativeRuntime.open('chrome://password-manager/passwords');
+			await this.nativeRuntime.command(tab.id, 'activate');
+			return;
+		}
 		await this.getSignIn().show(view.webContents, view.ownerWindow);
 	}
 
