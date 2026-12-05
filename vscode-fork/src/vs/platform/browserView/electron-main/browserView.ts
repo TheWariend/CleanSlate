@@ -69,6 +69,7 @@ export class BrowserView extends Disposable {
 
 	private _window: IBaseWindow | undefined;
 	private _isSendingKeyEvent = false;
+	private _borderRadius = 0;
 
 	private readonly _onDidNavigate = this._register(new Emitter<IBrowserViewNavigationEvent>());
 	readonly onDidNavigate: Event<IBrowserViewNavigationEvent> = this._onDidNavigate.event;
@@ -619,6 +620,11 @@ export class BrowserView extends Disposable {
 		const current = this._view.getBounds();
 		if (current.x !== nextBounds.x || current.y !== nextBounds.y || current.width !== nextBounds.width || current.height !== nextBounds.height) {
 			this._view.setBounds(nextBounds);
+		}
+		const borderRadius = Math.round((bounds.borderRadius ?? 0) * bounds.zoomFactor);
+		if (this._borderRadius !== borderRadius) {
+			this._view.setBorderRadius(borderRadius);
+			this._borderRadius = borderRadius;
 		}
 	}
 

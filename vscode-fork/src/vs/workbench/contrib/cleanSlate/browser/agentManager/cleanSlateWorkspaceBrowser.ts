@@ -7,7 +7,6 @@ import * as dom from '../../../../../base/browser/dom.js';
 import { getZoomFactor, onDidChangeZoomLevel } from '../../../../../base/browser/browser.js';
 import { CodeWindow } from '../../../../../base/browser/window.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
-import { Color } from '../../../../../base/common/color.js';
 import { Emitter } from '../../../../../base/common/event.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { isMacintosh } from '../../../../../base/common/platform.js';
@@ -323,6 +322,7 @@ export class CleanSlateWorkspaceBrowser extends Disposable {
 		if (this.root) { this.root.hidden = !visible; }
 		if (!visible) {
 			this.hidePages();
+			this.update();
 		} else {
 			this.checkOverlays();
 			this.update();
@@ -384,7 +384,15 @@ export class CleanSlateWorkspaceBrowser extends Disposable {
 		const version = this.layoutVersion;
 		const rect = this.viewport.getBoundingClientRect();
 		if (rect.width <= 0 || rect.height <= 0) { this.presentedId = undefined; if (model.visible) { await model.setVisible(false); } return; }
-		const bounds = { windowId: win.vscodeWindowId, x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height), zoomFactor: getZoomFactor(win) };
+		const bounds: IBrowserViewBounds = {
+			windowId: win.vscodeWindowId,
+			x: Math.round(rect.x),
+			y: Math.round(rect.y),
+			width: Math.round(rect.width),
+			height: Math.round(rect.height),
+			zoomFactor: getZoomFactor(win),
+			borderRadius: parseFloat(win.getComputedStyle(this.viewport).borderTopLeftRadius) || 0,
+		};
 		const previous = this.lastLayout;
 		if (previous?.id !== model.id || (Object.keys(bounds) as (keyof IBrowserViewBounds)[]).some(key => bounds[key] !== previous.bounds[key])) {
 			await model.layout(bounds);
@@ -426,7 +434,6 @@ export class CleanSlateWorkspaceBrowser extends Disposable {
 		store.add(model.onDidChangeLoadingState(() => { this.recordHistory(model); updatePage(); }));
 		store.add(model.onDidChangeTitle(() => { this.refreshPin(model); this.recordHistory(model); this.scheduleUpdate(model); }));
 		store.add(model.onDidChangeFavicon(() => { this.refreshPin(model); this.scheduleUpdate(model); }));
-		store.add(model.onDidChangeBackgroundColor(() => this.scheduleUpdate(model)));
 		store.add(model.onDidKeyCommand(event => {
 			if (this.activeId === model.id && this.visible) { this.handleKey(event); }
 		}));
@@ -482,18 +489,6 @@ export class CleanSlateWorkspaceBrowser extends Disposable {
 	private update(): void {
 		const model = this.activeId ? this.models.get(this.activeId) : undefined;
 		if (!this.root || !this.address || !this.message) { return; }
-		const surface = this.root.closest<HTMLElement>('.cleanSlate-agent-manager-surface');
-		const background = this.hasActivePage() && !model?.error ? model?.pageBackgroundColor : undefined;
-		if (surface) {
-			if (background && /^#[\da-f]{6}$/i.test(background)) {
-				const light = Color.fromHex(background).getRelativeLuminance() > 0.179;
-				surface.style.setProperty('--cleanSlate-browser-page-background', background);
-				surface.style.setProperty('--cleanSlate-browser-page-foreground', light ? '#171717' : '#f3f3f3');
-				surface.style.setProperty('--cleanSlate-browser-page-muted', light ? 'rgba(0, 0, 0, 0.65)' : 'rgba(255, 255, 255, 0.72)');
-			} else {
-				for (const property of ['background', 'foreground', 'muted']) { surface.style.removeProperty(`--cleanSlate-browser-page-${property}`); }
-			}
-		}
 		this.root.classList.toggle('loading', !!model && model.loading);
 		if (this.back) { this.back.disabled = !model || !model.canGoBack; }
 		if (this.forward) { this.forward.disabled = !model || !model.canGoForward; }

@@ -547,8 +547,18 @@ test('browser tab strip reveals on hover with the left panel closed while its ad
 		const viewport = manager.locator('.cleanSlate-workspace-browser-viewport');
 		const nativeBounds = () => app.evaluate(({ BrowserWindow }, origin) => BrowserWindow.getAllWindows()
 			.flatMap(window => window.contentView.children).find(view => view.webContents?.getURL().startsWith(origin))?.getBounds(), origin);
+		const pageBackground = () => app.evaluate(({ webContents }, origin) => webContents.getAllWebContents()
+			.find(contents => contents.getURL().startsWith(origin))?.executeJavaScript('getComputedStyle(document.body).backgroundColor'), origin);
+		const browser = manager.locator('.cleanSlate-workspace-browser');
+		const browserChrome = () => browser.evaluate(element => ({
+			background: getComputedStyle(element).backgroundColor,
+			windowBackground: getComputedStyle(element.closest('.cleanSlate-agent-manager-surface')).backgroundColor,
+			text: getComputedStyle(element.querySelector('.cleanSlate-workspace-browser-address input')).color,
+		}));
 		await manager.getByRole('button', { name: 'New browser tab', exact: true }).click();
 		const search = manager.getByRole('combobox', { name: 'Search the web or enter a URL', exact: true });
+		await expect(search).toBeVisible();
+		const themeChrome = await browserChrome();
 		await search.fill(origin);
 		await search.press('Enter');
 		await expect(manager.getByRole('tab', { name: 'Hover controls page', exact: true })).toBeVisible();
@@ -561,28 +571,25 @@ test('browser tab strip reveals on hover with the left panel closed while its ad
 		const address = manager.getByRole('textbox', { name: 'Search or enter address', exact: true });
 		await expect(address).toBeVisible();
 		if (process.platform === 'darwin') { await expect.poll(buttonsVisible).toBe(false); }
-		const browser = manager.locator('.cleanSlate-workspace-browser');
-		await expect(browser).toHaveCSS('background-color', 'rgb(0, 0, 0)');
-		await expect(manager).toHaveCSS('background-color', 'rgb(0, 0, 0)');
-		await expect(address).toHaveCSS('color', 'rgb(243, 243, 243)');
+		await expect.poll(pageBackground).toBe('rgb(0, 0, 0)');
+		await expect.poll(browserChrome).toEqual(themeChrome);
 		await page.bringToFront();
-		await page.screenshot({ path: testInfo.outputPath('browser-compact-blended.png') });
-		// A page's live theme switch must update the native-to-workbench color event.
+		await page.screenshot({ path: testInfo.outputPath('browser-compact.png') });
 		await app.evaluate(async ({ webContents }, origin) => {
 			const contents = webContents.getAllWebContents().find(contents => contents.getURL().startsWith(origin));
 			await contents.executeJavaScript('document.documentElement.style.backgroundColor = "#fff"; document.body.style.backgroundColor = "#fff";');
 		}, origin);
-		await expect(browser).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-		await expect(manager).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-		await expect(address).toHaveCSS('color', 'rgb(23, 23, 23)');
+		await expect.poll(pageBackground).toBe('rgb(255, 255, 255)');
+		await expect.poll(browserChrome).toEqual(themeChrome);
 		await testInfo.attach('browser-controls-hidden', { body: await page.screenshot(), contentType: 'image/png' });
 		await expect(manager.getByRole('button', { name: 'Show tabs', exact: true })).toHaveCount(0);
 		await page.mouse.move(600, 2);
 		await expect(manager).not.toHaveClass(/browser-chrome-hidden/);
 		if (process.platform === 'darwin') { await expect.poll(buttonsVisible).toBe(true); }
 		await expect(address).toBeVisible();
-		await expect(browser).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-		await page.screenshot({ path: testInfo.outputPath('browser-tabs-blended.png'), clip: { x: 0, y: 0, width: 1200, height: 90 } });
+		await expect.poll(browserChrome).toEqual(themeChrome);
+		await page.bringToFront();
+		await page.screenshot({ path: testInfo.outputPath('browser-titlebar.png'), clip: { x: 0, y: 0, width: 1200, height: 90 } });
 		await address.click();
 		await page.mouse.move(900, 500);
 		await expect(address).toBeFocused();
@@ -592,8 +599,7 @@ test('browser tab strip reveals on hover with the left panel closed while its ad
 		await page.mouse.move(900, 500);
 		await expect(manager).not.toHaveClass(/browser-chrome-hidden/);
 		await expect(address).toBeVisible();
-		await expect(browser).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-		await expect(address).toHaveCSS('color', 'rgb(23, 23, 23)');
+		await expect.poll(browserChrome).toEqual(themeChrome);
 		await manager.getByRole('tab', { name: 'New thread', exact: true }).click();
 		await manager.getByRole('button', { name: 'Hide history', exact: true }).click();
 		await page.mouse.move(900, 500);

@@ -97,6 +97,53 @@ test('refreshes current page text for each new message', async ({ page }) => {
 	await page.evaluate(() => qa.disposeBrowserChat());
 });
 
+test('keeps Browser Chat on the app theme with an inset window edge', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 800 });
+	await page.evaluate(async () => {
+		await (await import('/qa/browser-fixtures.mjs')).mountIntegratedBrowserChat();
+		const { root, main, chat } = qa.browserParts;
+		const host = document.createElement('div');
+		host.className = 'monaco-workbench mac cleanSlate-agent-manager-host-active';
+		root.replaceWith(host);
+		host.append(root);
+		root.classList.add('integrated-titlebar');
+		root.removeAttribute('style');
+		main.classList.add('cleanSlate-agent-manager-main');
+		main.removeAttribute('style');
+		chat.removeAttribute('style');
+	});
+	await page.getByRole('button', { name: 'Chat about this page' }).click();
+	const root = page.locator('#fixture');
+	const pane = root.locator('.cleanSlate-agent-manager-right-pane.browser-chat');
+	const body = pane.locator('.cleanSlate-browser-chat-body');
+	const themedSurfaces = [
+		[root, 'background-color'],
+		[pane, 'background-color'],
+		[body, 'background-color'],
+		[body.locator('.cleanSlate-chat-view-title'), 'color'],
+		[body.getByPlaceholder('Ask anything', { exact: true }), 'color'],
+		[body.locator('.cleanSlate-input-box'), 'background-color'],
+	];
+	const theme = await Promise.all(themedSurfaces.map(([element, property]) =>
+		element.evaluate((node, property) => getComputedStyle(node).getPropertyValue(property), property)));
+	await page.evaluate(() => qa.browser.getActiveBrowserModel().loadURL('https://example.test'));
+	for (const color of ['#000000', '#ffffff', '#124b36']) {
+		await page.evaluate(async color => {
+			qa.browser.getActiveBrowserModel().setPageBackgroundColor(color);
+			await new Promise(resolve => requestAnimationFrame(resolve));
+		}, color);
+		await Promise.all(themedSurfaces.map(([element, property], index) =>
+			expect(element).toHaveCSS(property, theme[index])));
+		await expectUsable(body.getByRole('button', { name: 'New Chat', exact: true }));
+	}
+	await expect(pane).toHaveCSS('border-radius', '12px');
+	await expect.poll(() => page.evaluate(() => qa.nativeLayouts.at(-1)?.borderRadius)).toBe(8);
+	const [frameBounds, paneBounds] = await Promise.all([root.boundingBox(), pane.boundingBox()]);
+	expect(frameBounds.x + frameBounds.width - paneBounds.x - paneBounds.width).toBeCloseTo(6);
+	expect(frameBounds.y + frameBounds.height - paneBounds.y - paneBounds.height).toBeCloseTo(6);
+	await page.evaluate(() => qa.disposeBrowserChat());
+});
+
 test('renders the production Browser chat and isolates every model turn from the IDE and parent task', async ({ page }) => {
 	await page.evaluate(async () => (await import('/qa/browser-fixtures.mjs')).mountIntegratedBrowserChat());
 	await page.getByRole('button', { name: 'Chat about this page' }).click();

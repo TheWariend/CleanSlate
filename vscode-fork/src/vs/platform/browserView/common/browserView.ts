@@ -14,6 +14,8 @@ export interface IBrowserViewBounds {
 	width: number;
 	height: number;
 	zoomFactor: number;
+	/** Corner radius in CSS pixels. */
+	borderRadius?: number;
 }
 
 export interface IBrowserViewCaptureScreenshotOptions {

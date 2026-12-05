@@ -70,10 +70,10 @@ test('only a browser with its left panel closed hides the tab strip and the addr
 			await expectUsable(address);
 		}
 	}
-	// Settings restores the normal titlebar even while the browser state is retained.
+	// Settings restores the normal titlebar height and hides the browser controls.
 	await root.evaluate(element => element.classList.add('settings-panel-open'));
 	await expect(root).not.toHaveClass(/browser-chrome-hidden/);
-	await expectUsable(tab);
+	await expect(tab).toBeHidden();
 });
 
 test('tab strip slides at the top edge while the address bar remains visible and native bounds follow the animation', async ({ page }) => {
@@ -155,7 +155,7 @@ test('a larger top target reveals browser controls without covering the address 
 	await expect(root).toHaveClass(/browser-chrome-hidden/);
 });
 
-test('browser controls blend with the page and preserve rounded canvas corners', async ({ page }) => {
+test('keeps CleanSlate chrome colors as websites change', async ({ page }) => {
 	const root = page.locator('.cleanSlate-agent-manager-surface');
 	await root.evaluate(element => {
 		const host = document.createElement('div');
@@ -163,41 +163,39 @@ test('browser controls blend with the page and preserve rounded canvas corners',
 		element.replaceWith(host);
 		host.append(element);
 	});
-	const browser = root.locator('.cleanSlate-workspace-browser');
 	const canvas = root.locator('.cleanSlate-agent-manager-main');
+	const browser = root.locator('.cleanSlate-workspace-browser');
 	const address = root.getByRole('textbox', { name: 'Search or enter address' });
-	for (const [color, expected, foreground] of [
-		['#000000', 'rgb(0, 0, 0)', 'rgb(243, 243, 243)'],
-		['#ffffff', 'rgb(255, 255, 255)', 'rgb(23, 23, 23)'],
-		['#124b36', 'rgb(18, 75, 54)', 'rgb(243, 243, 243)'],
+	const pageBody = page.frameLocator('iframe[title="Native page"]').locator('body');
+	const themedSurfaces = [
+		[root, 'background-color'],
+		[canvas, 'background-color'],
+		[browser, 'background-color'],
+		[root.locator('.cleanSlate-agent-manager-integrated-titlebar-main'), 'background-color'],
+		[root.getByRole('tab', { name: 'Browser', exact: true }), 'color'],
+		[root.locator('.cleanSlate-workspace-browser-address'), 'background-color'],
+		[address, 'color'],
+	];
+	const theme = await Promise.all(themedSurfaces.map(([element, property]) =>
+		element.evaluate((node, property) => getComputedStyle(node).getPropertyValue(property), property)));
+	await page.evaluate(() => qa.browser.getActiveBrowserModel().loadURL('https://example.test'));
+	for (const [color, pageBackground, sidebarCollapsed] of [
+		['#000000', 'rgb(0, 0, 0)', false],
+		['#ffffff', 'rgb(255, 255, 255)', true],
+		['#124b36', 'rgb(18, 75, 54)', false],
 	]) {
-		await page.evaluate(color => qa.browser.getActiveBrowserModel().setPageBackgroundColor(color), color);
-		await root.evaluate(element => element.classList.remove('nav-collapsed'));
-		await expect(root).not.toHaveClass(/browser-chrome-hidden/);
-		await expect(browser).toHaveCSS('background-color', expected);
+		await root.evaluate((element, collapsed) => element.classList.toggle('nav-collapsed', collapsed), sidebarCollapsed);
+		if (sidebarCollapsed) { await expect(root).toHaveClass(/browser-chrome-hidden/); }
+		else { await expect(root).not.toHaveClass(/browser-chrome-hidden/); }
+		await pageBody.evaluate((body, color) => { body.style.backgroundColor = color; }, color);
+		await page.evaluate(async color => {
+			qa.browser.getActiveBrowserModel().setPageBackgroundColor(color);
+			await new Promise(resolve => requestAnimationFrame(resolve));
+		}, color);
+		await expect(pageBody).toHaveCSS('background-color', pageBackground);
+		await Promise.all(themedSurfaces.map(([element, property], index) =>
+			expect(element).toHaveCSS(property, theme[index])));
 		await expect(canvas).toHaveCSS('border-top-left-radius', '12px');
-		await expect(address).toHaveCSS('color', foreground);
-		await expect(root.locator('.cleanSlate-workspace-browser-address')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-		await expectUsable(address);
-		await root.evaluate(element => element.classList.add('nav-collapsed'));
-		await expect(root).toHaveClass(/browser-chrome-hidden/);
-		await expect(root).toHaveCSS('background-color', expected);
-		await expect(browser).toHaveCSS('background-color', expected);
-		await expect(root.locator('.cleanSlate-agent-manager-main')).toHaveCSS('background-color', expected);
-		await expect(address).toHaveCSS('color', foreground);
-		await expect(root.locator('.cleanSlate-workspace-browser-address')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 		await expectUsable(address);
 	}
-	// Background pages must not recolor the active page's toolbar.
-	await page.evaluate(async () => {
-		const tab = await qa.browser.openTab('https://other.example.test', true);
-		tab.setPageBackgroundColor('#ffffff');
-	});
-	await expect(browser).toHaveCSS('background-color', 'rgb(18, 75, 54)');
-	await page.evaluate(() => qa.browser.activate(qa.browser.getBrowserModels().at(-1).id));
-	await expect(browser).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-	await page.mouse.move(600, 2);
-	await expect(root).not.toHaveClass(/browser-chrome-hidden/);
-	await expect(browser).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-	await expect(address).toHaveCSS('color', 'rgb(23, 23, 23)');
 });
