@@ -40,6 +40,7 @@ import { ALL_TOOLS } from '../tools/registry.js';
 import type { CleanSlateTool } from '../tools/types.js';
 import type { ICleanSlateDomainProfile } from '../agent/cleanSlateDomainProfile.js';
 import type { AgentDefinition } from '../composer/registry/agentSchema.js';
+import { CleanSlatePluginToolClient, createCleanSlatePluginApiRequest } from '../protocol/cleanSlatePluginTools.js';
 import { CleanSlateHeadlessRuntime } from './cleanSlateHeadlessRunner.js';
 import { NodeCleanSlateMainService } from './cleanSlateNodeMainService.js';
 
@@ -294,10 +295,12 @@ export class CleanSlateNodeAgentRuntime {
 				this.agentSession.appendMessage({ role: 'system', content: formatCleanSlateChildAgentNotification(event.agent) });
 			}
 		});
+		const pluginTools = new CleanSlatePluginToolClient(createCleanSlatePluginApiRequest(this.configService, this.mainService));
 		this.headlessRuntime = new CleanSlateHeadlessRuntime({
 			rootPath: this.rootPath,
 			workspaceStorageHome: options.workspaceStorageHome,
 			configuration: options.configuration,
+			connectedPluginTools: () => this.configService.getConfiguration().providers?.cleanslate?.apiKey ? pluginTools : undefined,
 			browserHeadless: options.browserHeadless,
 			browserAutomationService: options.browserAutomationService,
 			fetcher: options.fetcher,

@@ -241,6 +241,20 @@ application. Other agents can be registered explicitly by the user in settings;
 their installation, license terms, authentication, and usage charges remain the
 user's responsibility.
 
+Open **Plugins** in the workspace sidebar to discover your CleanSlate account's
+connectors through the API, inspect connection status, and connect or disconnect
+supported services. The **Skills** tab automatically discovers local Claude and
+Codex skills, including plugin and project skills. Agent account folders are
+detected automatically. **Add** creates a shared skill or configures a custom MCP
+connector. **MuscleMemory** is available directly on the page and connects to
+your running local service. Automatic memory capture also needs the agent's
+MuscleMemory integration. Each external agent manages its own plugin activation.
+
+Connected API tools are advertised to the agent through the MCP tool catalog and
+executed through authenticated `/agent/plugins/tools` and `/agent/plugins/call`
+endpoints. The desktop contains the API client and tool schemas. A compatible
+backend exposes the available connected tools and runs their connector calls.
+
 Use **Settings → General → Import chats**, or **CleanSlate: Import Claude and
 Codex Chats** in the Command Palette, to select existing local conversations.
 Imports retain their project, original agent session ID, and account data

@@ -79,6 +79,7 @@ export class CleanSlateMainServiceProxy extends Disposable implements ICleanSlat
 		return this.channel.call('listExternalAgents');
 	}
 
+	discoverExternalAgentPlugins(query?: import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginQuery): Promise<import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginDiscovery> { return this.channel.call('discoverExternalAgentPlugins', query); }
 	discoverExternalAgentHistory(query?: import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentHistoryQuery): Promise<import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentHistoryDiscovery> { return this.channel.call('discoverExternalAgentHistory', query); }
 	importExternalAgentHistory(entry: import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentHistoryEntry): Promise<import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentHistoryImportResult> { return this.channel.call('importExternalAgentHistory', entry); }
 

@@ -13,6 +13,7 @@ import { CleanSlateHostedAgentRuntime, type HostedAgentRuntime } from '../node/c
 import type { CleanSlateStreamPart } from '../agent/cleanSlateAgentTypes.js';
 import { CleanSlateNodeAgentRuntime, createNodeProviderConfiguration } from '../node/cleanSlateNodeAgentRuntime.js';
 import { NodeCleanSlateMainService } from '../node/cleanSlateNodeMainService.js';
+import { mcpCallTool, mcpListToolsTool } from '../tools/MCPTools.js';
 import { CLEANSLATE_HOSTED_AGENT_OWNER, type ICleanSlateHostedAgentRunRequest, type ICleanSlateThreadSessionUpdate } from '../protocol/cleanSlateAI.js';
 
 function deferred() {
@@ -167,6 +168,56 @@ test('fast streams publish live reasoning and tool boundaries without publishing
 		assert.ok(updates.length < 15, 'token bursts must remain coalesced');
 		assert.equal(updates.at(-1)!.live!.isRunning, false);
 	} finally { host.dispose(); }
+});
+
+test('the hosted agent discovers and calls GitHub with map-shaped MCP settings and publishes the activity', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'cleanslate-plugin-host-'));
+	const mainService = new NodeCleanSlateMainService(root);
+	const baseConfig = createNodeProviderConfiguration({ provider: 'openai', model: 'test', apiKey: 'provider-test' });
+	const configuration = {
+		...baseConfig, mcpServers: { unrelated: { url: 'https://example.test/mcp' } },
+		providers: { ...baseConfig.providers, cleanslate: { apiKey: 'account-test' } }
+	} as unknown as ICleanSlateHostedAgentRunRequest['configuration'];
+	mainService.getModelsDevModelMetadata = async () => undefined;
+	const calls: string[] = [];
+	const name = 'github_list_repositories';
+	mainService.proxyRequest = async request => {
+		assert.equal(request.headers?.Authorization, 'Bearer account-test');
+		const path = new URL(request.url!).pathname;
+		calls.push(path);
+		let data: unknown = [{ name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true, openWorldHint: false } }];
+		if (path.endsWith('/call')) {
+			assert.deepEqual(JSON.parse(request.data as string), { name, arguments: {} });
+			data = { repositories: [{ full_name: 'example-org/project' }] };
+		}
+		return { res: { statusCode: 200, headers: {} }, data: JSON.stringify({ data }) };
+	};
+	const events = [
+		{ type: 'tool_call', call: { id: 'discover-plugins', toolName: 'mcp_list_tools', input: { refresh: true } } },
+		{ type: 'tool_call', call: { id: 'call-plugin', toolName: 'mcp_call_tool', input: { toolName: name, input: {} } } },
+		{ type: 'text', content: 'Listed repositories.', phase: 'final_answer' }
+	];
+	mainService.openAICompatibleChatStream = () => {
+		const emitter = new Emitter<any>();
+		setTimeout(() => { emitter.fire('data: ' + JSON.stringify(events.shift()) + '\n\n'); emitter.fire(null); }, 0);
+		return emitter.event;
+	};
+	const updates: ICleanSlateThreadSessionUpdate[] = [];
+	const host = new CleanSlateHostedAgentRuntime(() => new CleanSlateNodeAgentRuntime({
+		rootPath: root, mainService, configuration, tools: [mcpListToolsTool, mcpCallTool]
+	}), update => updates.push(update));
+	try {
+		await host.start({ session: { id: 'plugin', title: 'Use GitHub', savedAt: 1, history: [] }, text: 'List GitHub repositories.', configuration });
+		await host.whenSettled('plugin');
+		const blocks = updates.flatMap(update => update.session.transcript?.flatMap(message => message.renderPayload ? JSON.parse(message.renderPayload).timeline ?? [] : []) ?? []);
+		assert.ok(blocks.some(block => block.content === 'Plugin · GitHub list repositories' && block.toolStatus === 'running'));
+		assert.ok(blocks.some(block => block.content === 'Plugin · GitHub list repositories' && block.toolStatus === 'completed'));
+		assert.deepEqual(calls.map(path => path.split('/').at(-1)), ['tools', 'call']);
+		assert.match(JSON.stringify(host.getSnapshot('plugin')!.session.agentRuntimeState), /example-org\/project/);
+	} finally {
+		host.dispose();
+		await rm(root, { recursive: true, force: true });
+	}
 });
 
 test('distinct submitted messages survive empty turns even when their text repeats', async () => {

@@ -871,8 +871,9 @@ export interface MCPTool {
 export interface IMCPClientService {
     _serviceBrand: undefined;
     getTools(token?: CancellationToken): Promise<MCPTool[]>;
+    getTool?(toolName: string, token?: CancellationToken): Promise<MCPTool | undefined>;
     executeTool(toolName: string, input: any, token?: CancellationToken): Promise<any>;
-    refreshServers(token?: CancellationToken): Promise<void>;
+    refreshServers(token?: CancellationToken): Promise<MCPTool[] | void>;
 }
 // --- Artifact Service ---
 

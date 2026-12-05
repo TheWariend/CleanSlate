@@ -25,6 +25,7 @@ export interface ICleanSlateAgentManagerShellBuildOptions {
 	readonly onOpenTerminalWorkspace?: () => void;
 	readonly onSearchInput: () => void;
 	readonly onOpenSettings: () => void;
+	readonly onOpenPlugins?: () => void;
 	readonly onSignIn: () => Promise<void>;
 	readonly onSignOut: () => Promise<void>;
 	readonly onExitToEditor: () => void;
@@ -211,6 +212,14 @@ export class CleanSlateAgentManagerShellView {
 		newChat.append(composeIcon);
 		dom.append(newChat, dom.$('span')).textContent = localize('cleanSlate.agentManager.newChat', 'New chat');
 		newChat.onclick = options.onNewChat;
+
+		if (options.onOpenPlugins) {
+			const plugins = dom.append(leftNav, dom.$('button.cleanSlate-agent-manager-nav-button.cleanSlate-agent-manager-plugins')) as HTMLButtonElement;
+			plugins.type = 'button';
+			dom.append(plugins, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.extensions)}`));
+			dom.append(plugins, dom.$('span')).textContent = localize('cleanSlate.agentManager.plugins', 'Plugins');
+			plugins.onclick = options.onOpenPlugins;
+		}
 
 		const search = dom.append(leftNav, dom.$('.cleanSlate-agent-manager-search'));
 		dom.append(search, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.search)}`));

@@ -14,6 +14,7 @@ import { CleanSlateAgent } from '../../agent/cleanSlateAgent.js';
 import { CleanSlateThreadService } from '@cleanslate/sdk/services/cleanSlateThreadService.js';
 import { CleanSlateTaskSessionService, type ICleanSlateTaskFileChange } from '@cleanslate/sdk/services/cleanSlateTaskSessionService.js';
 import { AgentPhase } from '@cleanslate/sdk/agent/cleanSlatePrompts.js';
+import { getCleanSlatePluginToolLabel } from '@cleanslate/sdk/protocol/cleanSlatePluginTools.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
 
@@ -848,7 +849,7 @@ export class CleanSlateChatController extends Disposable {
     }
 
     private shouldCreateGenericToolBlock(toolName: string): boolean {
-		return toolName === 'spawn_worker'
+		return toolName.startsWith('mcp_') || toolName === 'spawn_worker'
 			|| toolName === 'wait_worker'
 			|| toolName === 'list_workers'
 			|| toolName === 'cancel_worker';
@@ -1529,13 +1530,13 @@ export class CleanSlateChatController extends Disposable {
                         render(true);
                     } else if (this.shouldCreateGenericToolBlock(toolName)) {
                         const blockId = `tool-${timestamp}-${randomSuffix}`;
-                        pendingGenericToolBlockIds.set(toolName, blockId);
+                        pendingGenericToolBlockIds.set(event.toolCallId || toolName, blockId);
                         const targetBlocks = timeline;
                         targetBlocks.push({
                             id: blockId,
                             type: 'tool',
                             toolName,
-                            content: startLabel,
+                            content: getCleanSlatePluginToolLabel(toolName, event.input) ?? startLabel,
                             status: 'Running',
                             toolStatus: 'running',
                             isStreaming: true
@@ -1890,21 +1891,23 @@ export class CleanSlateChatController extends Disposable {
                         render(true);
                     }
 
-                    const genericToolBlockId = pendingGenericToolBlockIds.get(event.toolName);
+                    const genericToolKey = event.toolCallId || event.toolName;
+                    const genericToolBlockId = pendingGenericToolBlockIds.get(genericToolKey);
                     if (genericToolBlockId) {
                         const block = this.findTimelineBlock(timeline, genericToolBlockId);
                         if (block) {
 							block.isStreaming = false;
-							block.status = event.result?.success === false ? 'Failed' : 'Completed';
-							block.toolStatus = event.result?.success === false ? 'failed' : 'completed';
-                            if (typeof event.result?.message === 'string' && event.result.message.trim().length > 0) {
+							const failed = event.result?.success === false || event.result?.isError === true;
+							block.status = failed ? 'Failed' : 'Completed';
+							block.toolStatus = failed ? 'failed' : 'completed';
+                            if (!event.toolName.startsWith('mcp_') && typeof event.result?.message === 'string' && event.result.message.trim().length > 0) {
                                 block.content = event.result.message.trim();
                             }
 							if (event.toolName === 'spawn_worker' && typeof event.result?.result === 'string' && event.result.result.trim()) {
 								block.details = [this.renderPayloadCodec.clampText(event.result.result.trim(), 4000, true) ?? ''];
 							}
                         }
-                        pendingGenericToolBlockIds.delete(event.toolName);
+                        pendingGenericToolBlockIds.delete(genericToolKey);
                         render(true);
                     }
 

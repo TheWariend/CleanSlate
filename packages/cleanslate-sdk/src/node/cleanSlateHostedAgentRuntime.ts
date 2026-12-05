@@ -6,6 +6,7 @@
 import { randomUUID } from 'crypto';
 import { basename, isAbsolute, resolve } from 'path';
 import type { CleanSlateStreamPart } from '../agent/cleanSlateAgentTypes.js';
+import { getCleanSlatePluginToolLabel } from '../protocol/cleanSlatePluginTools.js';
 import {
 	CLEANSLATE_HOSTED_AGENT_OWNER,
 	type ICleanSlateHostedAgentRunRequest,
@@ -436,7 +437,7 @@ class HostedTranscript {
 				this.inputs.set(block.id, part.input);
 				Object.assign(block, { toolName: part.toolName, toolStatus: 'running', status: 'Running',
 					toolCallId: part.toolCallId, command: terminal ? part.input?.command : undefined,
-					content: part.input?.command ?? part.input?.file_path ?? part.input?.path ?? '' });
+					content: getCleanSlatePluginToolLabel(part.toolName, part.input) ?? part.input?.command ?? part.input?.file_path ?? part.input?.path ?? '' });
 				if (browser) {
 					Object.assign(block, { browserToolName: part.toolName, browserStatus: 'running', browserUrl: part.input?.url,
 						browserAction: part.toolName === 'browser_open' ? 'Opening browser' : part.toolName.replace(/^browser_/, '').replace(/_/g, ' '),
@@ -466,8 +467,9 @@ class HostedTranscript {
 					break;
 				}
 				const block = [...this.timeline].reverse().find(block => part.toolCallId ? block.id === part.toolCallId : block.toolName === part.toolName);
-				if (block) { Object.assign(block, { isStreaming: false, toolStatus: part.result?.success === false ? 'failed' : 'completed',
-					status: part.result?.success === false ? 'Failed' : 'Completed',
+				const failed = part.result?.success === false || part.result?.isError === true;
+				if (block) { Object.assign(block, { isStreaming: false, toolStatus: failed ? 'failed' : 'completed',
+					status: failed ? 'Failed' : 'Completed',
 					output: typeof part.result?.output === 'string' ? part.result.output.slice(-20000) : undefined,
 					exitCode: part.result?.exitCode, details: [part.result?.summary || part.result?.message || part.result?.error].filter(Boolean) }); }
 				if (block?.type === 'browser') {

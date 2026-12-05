@@ -148,6 +148,8 @@ export class CleanSlateMainChannel implements IServerChannel {
 				return this.service.getExternalAgentUsage(arg);
 			case 'listExternalAgents':
 				return this.service.listExternalAgents();
+			case 'discoverExternalAgentPlugins':
+				return this.service.discoverExternalAgentPlugins(arg);
 			case 'discoverExternalAgentHistory':
 				return this.service.discoverExternalAgentHistory(arg);
 			case 'importExternalAgentHistory':
@@ -224,6 +226,7 @@ export class CleanSlateMainChannel implements IServerChannel {
  * Client implementation for the renderer to talk to NodeCleanSlateMainService.
  */
 export class CleanSlateMainChannelClient implements ICleanSlateMainService {
+	discoverExternalAgentPlugins(query?: import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginQuery): Promise<import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginDiscovery> { return this.channel.call('discoverExternalAgentPlugins', query); }
     declare readonly _serviceBrand: undefined;
     readonly onDidPublishThreadSession: Event<ICleanSlateThreadSessionUpdate>;
     readonly onDidRefreshManagedToken: Event<ICleanSlateManagedTokenRefreshEvent>;

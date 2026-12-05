@@ -29,6 +29,8 @@ import { IFileService } from '../../../../../platform/files/common/files.js';
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { ILabelService } from '../../../../../platform/label/common/label.js';
 import { showCleanSlateChatImport } from '../settings/cleanSlateChatImport.js';
+import { createCleanSlatePluginsServices } from '../settings/cleanSlatePluginsActions.js';
+import { CleanSlatePluginsView } from '../settings/cleanSlatePluginsView.js';
 import { prepareCleanSlateProject } from '../settings/cleanSlateProjectOpen.js';
 import { IMarkdownRendererService } from '../../../../../platform/markdown/browser/markdownRenderer.js';
 import { IMarkerService } from '../../../../../platform/markers/common/markers.js';
@@ -293,6 +295,8 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private startupHydrationRequest = 0;
 	private settingsOverlay: HTMLElement | undefined;
 	private settingsPanelVisible = false;
+	private customizePage: CleanSlatePluginsView | undefined;
+	private customizeHost: HTMLElement | undefined;
 	private settingsPanel: CleanSlateSettingsPanel | undefined;
 	private readonly browserImportDialog = this._register(new MutableDisposable<CleanSlateBrowserImportDialog>());
 	private cachedWorkspaceEntries: readonly ICleanSlateWorkspaceEntry[] | undefined;
@@ -682,6 +686,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.ideBrowserHiddenForAgentManager = false;
 		this.settingsPanelVisible = false;
 		this.settingsPanel?.dispose();
+		this.customizePage?.dispose(); this.customizePage = undefined; this.customizeHost?.remove(); this.customizeHost = undefined;
 		this.settingsPanel = undefined;
 		this.settingsOverlay = undefined;
 		this.root.classList.remove('settings-panel-open');
@@ -736,6 +741,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 
 	hide(): void {
 		this.settingsPanel?.dispose();
+		this.customizePage?.dispose(); this.customizePage = undefined; this.customizeHost?.remove(); this.customizeHost = undefined;
 		this.workspaceBrowser.setVisible(false);
 		this.hideWorkspaceSelector();
 		this.workspaceTerminals.hide();
@@ -769,6 +775,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	override dispose(): void {
 		if (this.projectTreeRenderFrame !== undefined) { this.targetWindow.cancelAnimationFrame(this.projectTreeRenderFrame); }
 		this.settingsPanel?.dispose();
+		this.customizePage?.dispose(); this.customizePage = undefined; this.customizeHost?.remove(); this.customizeHost = undefined;
 		this.workspaceBrowser.setVisible(false);
 		this.saveRightPaneStateForActiveSession();
 		this.annotationController.dispose(this.root);
@@ -854,6 +861,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			onOpenTerminalWorkspace: () => this.showWorkspaceTerminalTab(),
 			onSearchInput: () => void this.renderProjectTree(),
 			onOpenSettings: () => this.openSettingsFromAgentManager(),
+			onOpenPlugins: () => this.showCustomizePage(),
 			onSignIn: () => openCleanSlateSignIn(this.openerService, this.notificationService),
 			onSignOut: () => clearCleanSlateAuthAccount(this.secretStorageService, this.storageService),
 			onExitToEditor: () => void this.exitToEditor(),
@@ -1674,6 +1682,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	}
 
 	private openSettingsFromAgentManager(): void {
+		if (this.customizePage) { this.closeSettingsPanel(); this.showSettingsPanel(); return; }
 		if (this.settingsPanelVisible) {
 			this.closeSettingsPanel();
 		} else {
@@ -1692,6 +1701,31 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 				else { this.workspaceBrowser.focusAddress(); }
 			}
 		}, () => { this.browserImportDialog.clear(); this.workspaceBrowser.setModalActive(false); });
+	}
+
+	private showCustomizePage(): void {
+		const main = this.root?.querySelector<HTMLElement>('.cleanSlate-agent-manager-main');
+		if (!main || this.settingsPanelVisible) { return; }
+		this.workspaceSelectionRequest++;
+		this.projectSidebarView?.setLoadingSession(undefined);
+		if (this.activeWorkspaceBrowserTabId) {
+			this.showThreadContent();
+			this.renderThreadTabs();
+		}
+		this.settingsPanelVisible = true;
+		this.workspaceBrowser.setVisible(false);
+		if (this.workspaceTerminalsActive) { this.workspaceTerminals.hide(); }
+		this.cancelBrowserPaneLayout();
+		void this.browserAutomationService.setOpenBrowserVisible(false, this.getActiveAgentManagerBrowserSurface());
+		this.customizeHost = dom.append(main, dom.$('.cleanSlate-agent-manager-customize-page'));
+		this.customizeHost.style.cssText = 'position:absolute;inset:0;z-index:55;background:var(--vscode-editor-background);min-width:0;min-height:0';
+		const services = this.instantiationService.invokeFunction(createCleanSlatePluginsServices, () => {
+			const snapshot = this.sidebarViewModel.getCurrentSessionSnapshot();
+			const agentId = snapshot.externalAgent?.agentId;
+			return { projectRoot: snapshot.projectRoot ?? this.workspaceContextService.getWorkspace().folders.find(folder => folder.uri.scheme === 'file')?.uri.fsPath,
+				...(snapshot.externalAgent?.dataHome && (agentId === 'claude' || agentId === 'codex') ? { accounts: [{ source: agentId, dataHome: snapshot.externalAgent.dataHome }] } : {}) };
+		}, () => this.closeSettingsPanel());
+		this.customizePage = new CleanSlatePluginsView(this.customizeHost, query => this.cleanSlateMainService.discoverExternalAgentPlugins(query), services);
 	}
 
 	private showSettingsPanel(section: 'general' | 'browser' = 'general', openBrowserImport = false): void {
@@ -1738,6 +1772,10 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		}
 		this.settingsPanelVisible = false;
 		this.settingsPanel?.dispose();
+		this.customizePage?.dispose();
+		this.customizePage = undefined;
+		this.customizeHost?.remove();
+		this.customizeHost = undefined;
 		this.settingsPanel = undefined;
 		this.root?.classList.remove('settings-panel-open');
 		if (this.settingsOverlay) {
@@ -3336,6 +3374,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	}
 
 	private startNewChat(entry: ICleanSlateWorkspaceEntry | undefined = this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry()): void {
+		if (this.customizePage) { this.closeSettingsPanel(); }
 		this.rememberActiveThread();
 		this.showThreadContent();
 		this.workspaceSelectionRequest++;
@@ -3747,6 +3786,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	}
 
 	private async selectThreadTab(id: string): Promise<void> {
+		if (this.customizePage) { this.closeSettingsPanel(); }
 		if (this.workspaceBrowser.hasTab(id)) { this.showWorkspaceBrowserTab(id); return; }
 		const session = this.sessionCache.get(id);
 		if (session && this.openWorkspaceTabIds.includes(id)) {
@@ -3856,6 +3896,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	}
 
 	private showWorkspaceBrowserTab(id: string): void {
+		if (this.customizePage) { this.closeSettingsPanel(); }
 		this.hideWorkspaceTerminalView();
 		const enteringBrowser = !this.activeWorkspaceBrowserTabId;
 		if (enteringBrowser) { this.saveRightPaneStateForActiveSession(); }
@@ -4502,6 +4543,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	}
 
 	private async selectWorkspace(entry: ICleanSlateWorkspaceEntry, terminalTabId?: string): Promise<void> {
+		if (this.customizePage) { this.closeSettingsPanel(); }
 		this.hideWorkspaceSelector();
 		const request = ++this.workspaceSelectionRequest;
 		if (entry.folderUri && !await this.instantiationService.invokeFunction(prepareCleanSlateProject, entry.folderUri)) { return; }
