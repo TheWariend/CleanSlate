@@ -19,7 +19,6 @@ type RestorableMessage = { id?: string; role: string; content: string; isInterna
 
 export class CleanSlateTranscriptView {
 	readonly element: HTMLElement;
-	private readonly bottomEdgeFade: HTMLElement;
 	private readonly scrollToBottomButton: HTMLButtonElement;
 	private readonly contentResizeObserver: ResizeObserver | undefined;
 	// Auto-scroll follows the bottom while streaming until the user scrolls away.
@@ -63,8 +62,6 @@ export class CleanSlateTranscriptView {
 	) {
 		const transcriptShell = dom.append(container, dom.$('.cleanSlate-transcript-shell'));
 		this.element = dom.append(transcriptShell, dom.$('.cleanSlate-chat-messages'));
-		this.bottomEdgeFade = dom.append(transcriptShell, dom.$('.cleanSlate-transcript-bottom-fade'));
-		this.bottomEdgeFade.setAttribute('aria-hidden', 'true');
 		this.scrollToBottomButton = dom.append(transcriptShell, dom.$('button.cleanSlate-scroll-to-bottom')) as HTMLButtonElement;
 		this.scrollToBottomButton.type = 'button';
 		this.scrollToBottomButton.title = 'Scroll to bottom';
@@ -678,9 +675,6 @@ export class CleanSlateTranscriptView {
 		const scrollRange = this.element.scrollHeight - this.element.clientHeight;
 		const awayFromBottom = this.element.clientHeight > 0 && scrollRange > 1
 			&& scrollRange - this.element.scrollTop >= CleanSlateTranscriptView.BOTTOM_THRESHOLD_PX;
-		const showBottomFade = awayFromBottom;
-		this.bottomEdgeFade.classList.toggle('visible', showBottomFade);
-
 		const show = !this.smoothScrollInProgress
 			&& !this.scrollButtonDismissed
 			&& this.userScrolled

@@ -3035,7 +3035,7 @@ registerThemingParticipant((_theme, collector) => {
 				display: none;
 				min-width: 0;
 				min-height: 0;
-				background: var(--vscode-editor-background);
+				background: var(--cleanSlate-agent-manager-nav-bg);
 				pointer-events: all;
 				overflow: hidden;
 			}
@@ -3043,6 +3043,29 @@ registerThemingParticipant((_theme, collector) => {
 			.cleanSlate-agent-manager-settings-overlay.visible {
 				display: block;
 			}
+
+		/* Tint the sidebar and titlebar once across the entire settings surface. */
+		.cleanSlate-agent-manager-settings-overlay .cleanSlate-settings-sidebar {
+			background: transparent;
+		}
+
+		/* Remove the app layers behind Settings so the sidebar reveals native material. */
+		.settings-panel-open > .cleanSlate-agent-manager-nav,
+		.settings-panel-open > .cleanSlate-agent-manager-main,
+		.settings-panel-open > .cleanSlate-agent-manager-right-pane,
+		.settings-panel-open > .cleanSlate-agent-manager-integrated-titlebar-nav,
+		.settings-panel-open > .cleanSlate-agent-manager-integrated-titlebar-main,
+		.settings-panel-open > .cleanSlate-agent-manager-resize-handle,
+		.settings-panel-open > .cleanSlate-agent-manager-right-resize-handle,
+		.settings-panel-open > .cleanSlate-agent-manager-startup-loading {
+			visibility: hidden;
+			pointer-events: none;
+		}
+
+		.cleanSlate-agent-manager-settings-overlay .cleanSlate-settings-content {
+			margin: var(--cleanSlate-agent-workspace-titlebar-height, 6px) var(--cleanSlate-workspace-canvas-inset, 6px) var(--cleanSlate-workspace-canvas-inset, 6px) 0;
+			border-radius: var(--cleanSlate-workspace-canvas-radius, 12px);
+		}
 
 			.cleanSlate-agent-manager-settings-save-status {
 				position: absolute;
@@ -3097,15 +3120,15 @@ registerThemingParticipant((_theme, collector) => {
 				min-height: 0;
 				min-width: 0;
 				display: grid;
-				grid-template-columns: 320px minmax(0, 1fr);
+				grid-template-columns: var(--cleanSlate-agent-manager-nav-width, 320px) minmax(0, 1fr);
 				overflow: hidden;
 			}
 
 			.cleanSlate-settings-sidebar {
 				box-sizing: border-box;
 				padding: 64px 12px 24px;
-				background: var(--vscode-sideBar-background);
-				border-right: 1px solid var(--vscode-editorGroup-border, var(--vscode-sideBar-border));
+				background: var(--cleanSlate-agent-manager-nav-bg, var(--cleanSlate-sidebar-background, var(--vscode-sideBar-background)));
+				border-right: 0;
 				overflow-y: auto;
 				scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
 				scrollbar-width: thin;
@@ -3155,12 +3178,13 @@ registerThemingParticipant((_theme, collector) => {
 			gap: 10px;
 			padding: 0 10px;
 			border: 0;
-			border-radius: 5px;
+			border-radius: var(--cleanSlate-agent-manager-row-radius, 7px);
 			background: transparent;
 			color: var(--vscode-descriptionForeground);
 			text-align: left;
 			font: inherit;
 			cursor: pointer;
+			transition: background-color 120ms ease, color 120ms ease;
 		}
 
 		.cleanSlate-settings-nav-item:hover {
@@ -3169,9 +3193,18 @@ registerThemingParticipant((_theme, collector) => {
 		}
 
 		.cleanSlate-settings-nav-item.active {
-			background: var(--vscode-list-activeSelectionBackground, color-mix(in srgb, var(--vscode-focusBorder) 18%, transparent));
-			color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
-			box-shadow: inset 2px 0 0 var(--vscode-focusBorder);
+			background: var(--cleanSlate-agent-manager-active-bg, var(--vscode-list-inactiveSelectionBackground, color-mix(in srgb, var(--vscode-foreground) 10%, transparent)));
+			color: var(--vscode-foreground);
+		}
+
+		.cleanSlate-settings-nav-item:focus-visible,
+		.cleanSlate-settings-back:focus-visible {
+			outline: 1px solid var(--vscode-focusBorder) !important;
+			outline-offset: -1px;
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			.cleanSlate-settings-nav-item { transition: none; }
 		}
 
 			.cleanSlate-settings-content {
@@ -3181,6 +3214,7 @@ registerThemingParticipant((_theme, collector) => {
 				overflow-y: auto;
 				overflow-x: hidden;
 				padding: 56px 48px 160px;
+				background: var(--cleanSlate-agent-manager-panel-bg, var(--vscode-editor-background));
 				scroll-behavior: smooth;
 				scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
 				scrollbar-width: thin;
@@ -3256,7 +3290,7 @@ registerThemingParticipant((_theme, collector) => {
 
 			.cleanSlate-settings-group {
 				min-width: 0;
-				background: color-mix(in srgb, var(--vscode-foreground) 4.5%, transparent);
+				background: var(--cs-surface, var(--vscode-input-background));
 				border-radius: 12px;
 				overflow: visible;
 			}
@@ -3313,7 +3347,7 @@ registerThemingParticipant((_theme, collector) => {
 			background: var(--vscode-input-background);
 			color: var(--vscode-input-foreground);
 			border: 1px solid var(--vscode-input-border, transparent);
-			border-radius: 5px;
+			border-radius: 8px;
 			font-size: 12px;
 			font-family: var(--vscode-font-family);
 			outline: none;

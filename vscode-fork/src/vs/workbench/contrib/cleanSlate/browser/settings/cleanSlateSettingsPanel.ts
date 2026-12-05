@@ -140,21 +140,21 @@ export class CleanSlateSettingsPanel {
 		style.textContent = `
 			.cleanSlate-settings-panel-shell { --cs-border:color-mix(in srgb, var(--vscode-foreground) 9%, transparent); --cs-accent:var(--vscode-textLink-foreground, var(--vscode-button-background)); }
 			.cleanSlate-select-host { position:relative; width:100%; }
-			.cleanSlate-select { box-sizing:border-box; width:100%; height:28px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 9px; background:var(--vscode-input-background); color:var(--vscode-input-foreground); border:1px solid var(--vscode-input-border, transparent); border-radius:5px; font:inherit; font-size:12px; cursor:pointer; outline:none; text-align:left; }
+			.cleanSlate-select { box-sizing:border-box; width:100%; height:28px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 9px; background:var(--vscode-input-background); color:var(--vscode-input-foreground); border:1px solid var(--vscode-input-border, transparent); border-radius:8px; font:inherit; font-size:12px; cursor:pointer; outline:none; text-align:left; }
 			.cleanSlate-select:hover:not(.disabled) { border-color:color-mix(in srgb, var(--vscode-foreground) 22%, var(--vscode-input-border, transparent)); }
 			.cleanSlate-select.open { border-color:var(--vscode-focusBorder); }
 			.cleanSlate-select.disabled { opacity:.6; cursor:default; }
 			.cleanSlate-select-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 			.cleanSlate-select-chevron { flex:0 0 auto; font-size:15px; color:var(--vscode-descriptionForeground); transition:transform .15s ease; }
 			.cleanSlate-select.open .cleanSlate-select-chevron { transform:rotate(180deg); }
-			.cleanSlate-select-menu { position:absolute; top:calc(100% + 6px); left:0; right:0; z-index:120; max-height:288px; overflow-y:auto; padding:5px; background:var(--vscode-dropdown-background, var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vscode-editor-background)))); border:1px solid var(--vscode-dropdown-border, var(--cs-border)); border-radius:11px; box-shadow:0 16px 40px -14px rgba(0,0,0,.65); scrollbar-width:thin; }
+			.cleanSlate-select-menu { position:absolute; top:calc(100% + 6px); left:0; right:0; z-index:120; max-height:288px; overflow-y:auto; padding:6px; background:var(--vscode-editorWidget-background, var(--vscode-editor-background)); border:1px solid var(--vscode-contrastBorder, var(--cs-border)); border-radius:14px; box-shadow:0 12px 36px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.08); scrollbar-width:thin; }
 			.cleanSlate-select-option { box-sizing:border-box; width:100%; display:flex; align-items:center; gap:8px; padding:7px 9px; border:0; border-radius:7px; background:transparent; color:var(--vscode-foreground); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
 			.cleanSlate-select-option + .cleanSlate-select-option { margin-top:1px; }
 			.cleanSlate-select-option:hover { background:color-mix(in srgb, var(--vscode-foreground) 9%, transparent); }
-			.cleanSlate-select-option.selected { background:color-mix(in srgb, var(--cs-accent) 18%, transparent); }
+			.cleanSlate-select-option.selected { background:color-mix(in srgb, var(--vscode-foreground) 6%, transparent); }
 			.cleanSlate-select-option.is-credits-locked { color:var(--vscode-disabledForeground, var(--vscode-descriptionForeground)); cursor:default; }
 			.cleanSlate-select-option.is-credits-locked:hover { background:transparent; }
-			.cleanSlate-select-check { flex:0 0 auto; font-size:13px; color:var(--cs-accent); }
+			.cleanSlate-select-check { flex:0 0 auto; font-size:13px; color:var(--vscode-foreground); }
 			.cleanSlate-select-model-logo { width:16px; height:16px; flex:0 0 16px; background-color:currentColor; mask-position:center; mask-repeat:no-repeat; mask-size:contain; -webkit-mask-position:center; -webkit-mask-repeat:no-repeat; -webkit-mask-size:contain; opacity:.9; }
 			.cleanSlate-select-option-label { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 			.cleanSlate-select-option-credits { flex:0 0 auto; display:inline-flex; align-items:center; gap:4px; color:var(--vscode-disabledForeground, var(--vscode-descriptionForeground)); font-size:11px; }
@@ -703,8 +703,8 @@ export class CleanSlateSettingsPanel {
 		style.textContent = `
 			${CLEANSLATE_ACTION_BUTTON_STYLES}
 			.cleanSlate-settings-panel-shell {
-				--cs-surface: color-mix(in srgb, var(--vscode-foreground) 3.5%, transparent);
-				--cs-surface-strong: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
+				--cs-surface: var(--cleanSlate-agent-manager-card-bg, var(--vscode-input-background));
+				--cs-surface-strong: color-mix(in srgb, var(--vscode-foreground) 5%, var(--cs-surface));
 				--cs-border: color-mix(in srgb, var(--vscode-foreground) 9%, transparent);
 				--cs-border-soft: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
 				--cs-accent: var(--vscode-textLink-foreground, var(--vscode-button-background));

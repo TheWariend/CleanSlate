@@ -540,28 +540,6 @@ export const CLEANSLATE_CHAT_STYLES = `
 			.cleanSlate-load-earlier-messages:hover { background: var(--vscode-list-hoverBackground); }
 			.cleanSlate-load-earlier-messages:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
 
-			.cleanSlate-transcript-bottom-fade {
-				position: absolute;
-				z-index: 4;
-				right: 12px;
-				bottom: 0;
-				left: 0;
-				height: 72px;
-				background: linear-gradient(
-					to bottom,
-					transparent,
-					color-mix(in srgb, var(--vscode-sideBar-background) 94%, transparent) 72%,
-					var(--vscode-sideBar-background)
-				);
-				opacity: 0;
-				pointer-events: none;
-				transition: opacity 120ms ease-out;
-			}
-
-			.cleanSlate-transcript-bottom-fade.visible {
-				opacity: 1;
-			}
-
 			.cleanSlate-scroll-to-bottom {
 				position: absolute;
 				left: 50%;
