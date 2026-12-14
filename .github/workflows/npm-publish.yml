@@ -1,0 +1,171 @@
+name: npm Publish
+
+# Publishes @cleanslate/sdk and @cleanslate/cli to npm with Trusted Publishing
+# (OIDC). No npm token is stored: npm trusts this workflow file by name, and
+# provenance is attached automatically.
+#
+# A package is published only when the version in its package.json is not on
+# the registry yet and is higher than its current `latest`. Merging a
+# "release(sdk|cli): prepare version X" commit to main is the release; ordinary
+# pushes publish nothing. After a publish the package is tagged
+# cleanslate-<sdk|cli>-vX, as releases were tagged by hand before, and
+# github-actions[bot] records it on main with a
+# "release(sdk|cli): publish version X" commit.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - packages/cleanslate-sdk/package.json
+      - packages/cleanslate-cli/package.json
+  workflow_dispatch:
+
+# contents: write pushes the release tag and the release commit to main.
+permissions:
+  contents: write
+  id-token: write
+
+# One publish at a time, never cancelled half way.
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish changed packages
+    # A manual run can pick any branch; only ever publish what is on main.
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: vscode-fork/.nvmrc
+          # No registry-url: it writes a token-based .npmrc, and Trusted
+          # Publishing needs none. npm already defaults to registry.npmjs.org.
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      # Trusted Publishing needs npm 11.5.1 or newer.
+      - name: Install npm with Trusted Publishing support
+        run: |
+          npm install -g npm@^11.5.1
+          npm --version
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      # The SDK goes first: the CLI depends on it.
+      # prepublishOnly in each package runs a clean build and its test suite,
+      # so a failing package is never published.
+      - name: Publish packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "CleanSlate Bot"
+          git config user.email "bot@thewariend.com"
+          published=0
+          released=()
+
+          # List CLI releases on GitHub, as the manual releases did. Only the
+          # desktop app's release is marked Latest; the SDK has no GitHub release.
+          # Also runs for versions already on npm, so a manual run backfills a
+          # missing release for an existing tag.
+          cli_release() {
+            local pkg="$1" name="$2" version="$3" tag="$4" notes
+            [ "$pkg" = cleanslate-cli ] || return 0
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "GitHub release $tag already exists. Leaving it."
+              return 0
+            fi
+            if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+              echo "::warning::No $tag tag, so no GitHub release for $name $version."
+              return 0
+            fi
+            notes="$(printf 'Install or update from npm:\n\n```bash\nnpm install -g %s@%s\n```\n' "$name" "$version")"
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+              --title "CleanSlate CLI $version" --notes "$notes" \
+              || echo "::warning::Could not create the GitHub release $tag. Rerun npm Publish to retry."
+          }
+          for dir in packages/cleanslate-sdk packages/cleanslate-cli; do
+            pkg="$(basename "$dir")"
+            name="$(node -p "require('./$dir/package.json').name")"
+            version="$(node -p "require('./$dir/package.json').version")"
+            tag="$pkg-v$version"
+
+            if [ -n "$(npm view "$name@$version" version 2>/dev/null || true)" ]; then
+              echo "$name@$version is already on npm. Skipping."
+              cli_release "$pkg" "$name" "$version" "$tag"
+              continue
+            fi
+
+            latest="$(npm view "$name" dist-tags.latest 2>/dev/null || true)"
+            if [ -n "$latest" ]; then
+              highest="$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n1)"
+              if [ "$highest" != "$version" ]; then
+                echo "::error::$name $version is lower than the published latest ($latest). Bump the version."
+                exit 1
+              fi
+            fi
+
+            # A "prepare version" commit bumps these together with package.json.
+            # Refuse to publish a half-finished bump.
+            if ! grep -qF "**Current release: $version.**" "$dir/README.md"; then
+              echo "::error::$dir/README.md does not say 'Current release: $version.'"
+              exit 1
+            fi
+            if ! grep -qF "\`$name\`](https://www.npmjs.com/package/$name) | \`$version\`" README.md; then
+              echo "::error::The package table in README.md does not list $name at $version."
+              exit 1
+            fi
+            if [ "$pkg" = cleanslate-cli ] && ! grep -qF "export const VERSION = '$version';" "$dir/src/cli.ts"; then
+              echo "::error::VERSION in $dir/src/cli.ts is not '$version'."
+              exit 1
+            fi
+
+            echo "Publishing $name@$version (npm latest: ${latest:-none})."
+            (cd "$dir" && npm publish --access public)
+            echo "- Published \`$name@$version\`" >> "$GITHUB_STEP_SUMMARY"
+            published=$((published + 1))
+            released+=("$pkg $version")
+
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+              echo "Tag $tag already exists. Leaving it."
+            else
+              git tag -a "$tag" -m "$pkg $version"
+              git push origin "$tag"
+            fi
+
+            cli_release "$pkg" "$name" "$version" "$tag"
+          done
+
+          # Record each release on main. The commit is empty: the prepare-version
+          # commit already holds the version bump. Pushes made with the workflow
+          # token do not start new workflow runs, so this cannot loop.
+          if [ "$published" -gt 0 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898583+github-actions[bot]@users.noreply.github.com"
+            for attempt in 1 2 3; do
+              git fetch --quiet origin main
+              git checkout --quiet -B release-record FETCH_HEAD
+              for entry in "${released[@]}"; do
+                set -- $entry
+                git commit --quiet --allow-empty -m "release(${1#cleanslate-}): publish version $2"
+              done
+              if git push origin HEAD:main; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                echo "::warning::Published, but could not push the release commit to main."
+              fi
+              sleep $((attempt * 5))
+            done
+          fi
+
+          if [ "$published" -eq 0 ]; then
+            echo "Nothing to publish: every package version is already on npm." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

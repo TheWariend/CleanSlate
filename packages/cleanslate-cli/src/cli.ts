@@ -35,7 +35,7 @@ import {
 	UpdatePromptChoice
 } from './updatePrompt.js';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.1.1';
 const MANAGED_SETUP_SESSION_EXPIRED = 'The saved CleanSlate session has expired.';
 let activeApprovalPrompt: readline.Interface | undefined;
 
