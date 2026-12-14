@@ -1,0 +1,86 @@
+name: npm Publish
+
+# Publishes @cleanslate/sdk and @cleanslate/cli to npm with Trusted Publishing
+# (OIDC). No npm token is stored: npm trusts this workflow file by name, and
+# provenance is attached automatically.
+#
+# A package is published only when the version in its package.json is not on
+# the registry yet and is higher than its current `latest`. Bumping a version
+# and merging to main is the release; ordinary pushes publish nothing.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - packages/cleanslate-sdk/package.json
+      - packages/cleanslate-cli/package.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+# One publish at a time, never cancelled half way.
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish changed packages
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: vscode-fork/.nvmrc
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      # Trusted Publishing needs npm 11.5.1 or newer.
+      - name: Install npm with Trusted Publishing support
+        run: |
+          npm install -g npm@^11.5.1
+          npm --version
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      # The SDK goes first: the CLI depends on it.
+      # prepublishOnly in each package runs a clean build and its test suite,
+      # so a failing package is never published.
+      - name: Publish packages
+        run: |
+          set -euo pipefail
+          published=0
+          for dir in packages/cleanslate-sdk packages/cleanslate-cli; do
+            name="$(node -p "require('./$dir/package.json').name")"
+            version="$(node -p "require('./$dir/package.json').version")"
+
+            if [ -n "$(npm view "$name@$version" version 2>/dev/null || true)" ]; then
+              echo "$name@$version is already on npm. Skipping."
+              continue
+            fi
+
+            latest="$(npm view "$name" dist-tags.latest 2>/dev/null || true)"
+            if [ -n "$latest" ]; then
+              highest="$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n1)"
+              if [ "$highest" != "$version" ]; then
+                echo "::error::$name $version is lower than the published latest ($latest). Bump the version."
+                exit 1
+              fi
+            fi
+
+            echo "Publishing $name@$version (npm latest: ${latest:-none})."
+            (cd "$dir" && npm publish --access public)
+            echo "- Published \`$name@$version\`" >> "$GITHUB_STEP_SUMMARY"
+            published=$((published + 1))
+          done
+
+          if [ "$published" -eq 0 ]; then
+            echo "Nothing to publish: every package version is already on npm." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
