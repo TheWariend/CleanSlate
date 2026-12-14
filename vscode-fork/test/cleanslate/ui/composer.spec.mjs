@@ -218,6 +218,9 @@ test('interaction picker appearance @visual', async ({ page }) => {
 	await expectUsable(trigger);
 	await expectUsable(send);
 	await trigger.click();
+	// Measure the clip only after the 120ms opening animation settles; mid-animation
+	// bounds shift the clip by a few pixels between runs.
+	await menu.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
 	const menuBounds = await menu.boundingBox();
 	const pickerBounds = await picker.boundingBox();
 	const sendBounds = await send.boundingBox();
