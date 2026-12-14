@@ -55,7 +55,11 @@ git tag -a cleanslate-cli-v<version> -m "cleanslate-cli <version>"
 git push origin <branch> --follow-tags
 ```
 
-Merge the bump to main and the workflow publishes it. `prepublishOnly` runs a
+Merge the bump to main and the workflow publishes it, then pushes the
+`cleanslate-<sdk|cli>-v<version>` tag, so the manual `git tag` above is only
+needed if you publish some other way. Before publishing it checks that the bump
+is complete: the package README's "Current release" line, the package table in
+the root README and, for the CLI, `VERSION` in `src/cli.ts`. `prepublishOnly` runs a
 clean build and the full suite first, so a broken or failing package cannot go
 out. There is no need to run `npm publish` by hand.
 

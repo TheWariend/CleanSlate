@@ -5,8 +5,10 @@ name: npm Publish
 # provenance is attached automatically.
 #
 # A package is published only when the version in its package.json is not on
-# the registry yet and is higher than its current `latest`. Bumping a version
-# and merging to main is the release; ordinary pushes publish nothing.
+# the registry yet and is higher than its current `latest`. Merging a
+# "release(sdk|cli): prepare version X" commit to main is the release; ordinary
+# pushes publish nothing. After a publish the package is tagged
+# cleanslate-<sdk|cli>-vX, as releases were tagged by hand before.
 
 on:
   push:
@@ -17,8 +19,9 @@ on:
       - packages/cleanslate-cli/package.json
   workflow_dispatch:
 
+# contents: write pushes the per-package release tag after a publish.
 permissions:
-  contents: read
+  contents: write
   id-token: write
 
 # One publish at a time, never cancelled half way.
@@ -56,10 +59,14 @@ jobs:
       - name: Publish packages
         run: |
           set -euo pipefail
+          git config user.name "CleanSlate Bot"
+          git config user.email "bot@thewariend.com"
           published=0
           for dir in packages/cleanslate-sdk packages/cleanslate-cli; do
+            pkg="$(basename "$dir")"
             name="$(node -p "require('./$dir/package.json').name")"
             version="$(node -p "require('./$dir/package.json').version")"
+            tag="$pkg-v$version"
 
             if [ -n "$(npm view "$name@$version" version 2>/dev/null || true)" ]; then
               echo "$name@$version is already on npm. Skipping."
@@ -75,10 +82,32 @@ jobs:
               fi
             fi
 
+            # A "prepare version" commit bumps these together with package.json.
+            # Refuse to publish a half-finished bump.
+            if ! grep -qF "**Current release: $version.**" "$dir/README.md"; then
+              echo "::error::$dir/README.md does not say 'Current release: $version.'"
+              exit 1
+            fi
+            if ! grep -qF "\`$name\`](https://www.npmjs.com/package/$name) | \`$version\`" README.md; then
+              echo "::error::The package table in README.md does not list $name at $version."
+              exit 1
+            fi
+            if [ "$pkg" = cleanslate-cli ] && ! grep -qF "export const VERSION = '$version';" "$dir/src/cli.ts"; then
+              echo "::error::VERSION in $dir/src/cli.ts is not '$version'."
+              exit 1
+            fi
+
             echo "Publishing $name@$version (npm latest: ${latest:-none})."
             (cd "$dir" && npm publish --access public)
             echo "- Published \`$name@$version\`" >> "$GITHUB_STEP_SUMMARY"
             published=$((published + 1))
+
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+              echo "Tag $tag already exists. Leaving it."
+            else
+              git tag -a "$tag" -m "$pkg $version"
+              git push origin "$tag"
+            fi
           done
 
           if [ "$published" -eq 0 ]; then
