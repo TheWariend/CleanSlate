@@ -31,6 +31,8 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 	private static readonly DISCOVERY_TIMEOUT_MS = 4000;
 	private readonly connections = new Map<string, IConnection>();
 	private readonly connecting = new Map<string, Promise<void>>();
+	/** Servers that failed discovery and are still shutting down; `dispose` waits for them so their processes do not outlive the client. */
+	private readonly closing = new Set<Promise<void>>();
 
 	constructor(
 		private readonly rootPath: string,
@@ -113,6 +115,7 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 
 	async dispose(): Promise<void> {
 		await Promise.allSettled(this.connecting.values());
+		await Promise.allSettled(this.closing);
 		const connections = [...this.connections.values()];
 		this.connections.clear();
 		await Promise.all(connections.map(async connection => {
@@ -157,7 +160,9 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 			}));
 			this.connections.set(definition.name, { definition, client, transport, tools });
 		} catch (error) {
-			void client.close().catch(() => transport.close().catch(() => undefined));
+			const closing = client.close().catch(() => transport.close().catch(() => undefined));
+			this.closing.add(closing);
+			void closing.finally(() => this.closing.delete(closing));
 			throw controller.signal.reason ?? error;
 		} finally {
 			clearTimeout(timer);
