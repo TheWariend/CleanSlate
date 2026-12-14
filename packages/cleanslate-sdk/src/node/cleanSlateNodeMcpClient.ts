@@ -29,6 +29,7 @@ interface IConnection {
 export class CleanSlateNodeMcpClient implements IMCPClientService {
 	declare readonly _serviceBrand: undefined;
 	private static readonly DISCOVERY_TIMEOUT_MS = 4000;
+	private static readonly SHUTDOWN_TIMEOUT_MS = 5000;
 	private readonly connections = new Map<string, IConnection>();
 	private readonly connecting = new Map<string, Promise<void>>();
 	/** Servers that failed discovery and are still shutting down; `dispose` waits for them so their processes do not outlive the client. */
@@ -141,6 +142,10 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 			},
 			stderr: 'pipe'
 		});
+		// Resolves once the server process has exited. Set before `connect`, which chains its own handler after this one.
+		let processExited!: () => void;
+		const exited = new Promise<void>(resolve => processExited = resolve);
+		transport.onclose = () => processExited();
 		const client = new Client({ name: 'cleanslate-cli', version: '0.1.0' }, { capabilities: {} });
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(new Error(`MCP discovery timed out for "${definition.name}".`)), CleanSlateNodeMcpClient.DISCOVERY_TIMEOUT_MS);
@@ -160,7 +165,10 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 			}));
 			this.connections.set(definition.name, { definition, client, transport, tools });
 		} catch (error) {
-			const closing = client.close().catch(() => transport.close().catch(() => undefined));
+			// A failed `connect` already starts closing the transport without waiting, so our close can return
+			// before the process exits. Wait for the exit itself (bounded) so `dispose` can rely on it.
+			const closing = client.close().catch(() => transport.close().catch(() => undefined))
+				.then(() => Promise.race([exited, new Promise<void>(resolve => setTimeout(resolve, CleanSlateNodeMcpClient.SHUTDOWN_TIMEOUT_MS).unref())]));
 			this.closing.add(closing);
 			void closing.finally(() => this.closing.delete(closing));
 			throw controller.signal.reason ?? error;
