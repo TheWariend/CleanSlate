@@ -484,9 +484,15 @@ test('native workbench and Agent Manager surfaces follow light, dark and high co
 		probe.remove();
 		return color;
 	}, id);
-	for (const [name, kind] of [['Default Dark Modern', 'vs-dark'], ['Default Light Modern', 'vs'], ['Default High Contrast', 'hc-black'], ['Default High Contrast Light', 'hc-light']]) {
+	// The kind class alone cannot show the new theme applied (the starting theme
+	// is dark too), so wait for each theme's own side bar color before comparing.
+	for (const [name, kind, sidebar] of [
+		['Default Dark Modern', 'vs-dark', 'rgb(24, 24, 24)'], ['Default Light Modern', 'vs', 'rgb(248, 248, 248)'],
+		['Default High Contrast', 'hc-black', 'rgb(0, 0, 0)'], ['Default High Contrast Light', 'hc-light', 'rgb(255, 255, 255)'],
+	]) {
 		await writeFile(settingsPath, JSON.stringify({ ...settings, 'workbench.colorTheme': name }));
 		await expect(page.locator('.monaco-workbench')).toHaveClass(new RegExp(`(?:^|\\s)${kind}(?:\\s|$)`));
+		await expect.poll(() => token('sideBar.background')).toBe(sidebar);
 		const manager = await openManager(page);
 		await expect(manager.locator('.cleanSlate-agent-manager-startup-loading')).toBeHidden();
 		await expect(manager.locator('.cleanSlate-agent-manager-nav')).toHaveCSS('background-color', await token('sideBar.background'));
