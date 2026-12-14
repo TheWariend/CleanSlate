@@ -8,7 +8,9 @@ name: npm Publish
 # the registry yet and is higher than its current `latest`. Merging a
 # "release(sdk|cli): prepare version X" commit to main is the release; ordinary
 # pushes publish nothing. After a publish the package is tagged
-# cleanslate-<sdk|cli>-vX, as releases were tagged by hand before.
+# cleanslate-<sdk|cli>-vX, as releases were tagged by hand before, and
+# github-actions[bot] records it on main with a
+# "release(sdk|cli): publish version X" commit.
 
 on:
   push:
@@ -19,7 +21,7 @@ on:
       - packages/cleanslate-cli/package.json
   workflow_dispatch:
 
-# contents: write pushes the per-package release tag after a publish.
+# contents: write pushes the release tag and the release commit to main.
 permissions:
   contents: write
   id-token: write
@@ -65,6 +67,7 @@ jobs:
           git config user.name "CleanSlate Bot"
           git config user.email "bot@thewariend.com"
           published=0
+          released=()
           for dir in packages/cleanslate-sdk packages/cleanslate-cli; do
             pkg="$(basename "$dir")"
             name="$(node -p "require('./$dir/package.json').name")"
@@ -104,6 +107,7 @@ jobs:
             (cd "$dir" && npm publish --access public)
             echo "- Published \`$name@$version\`" >> "$GITHUB_STEP_SUMMARY"
             published=$((published + 1))
+            released+=("$pkg $version")
 
             if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
               echo "Tag $tag already exists. Leaving it."
@@ -112,6 +116,29 @@ jobs:
               git push origin "$tag"
             fi
           done
+
+          # Record each release on main. The commit is empty: the prepare-version
+          # commit already holds the version bump. Pushes made with the workflow
+          # token do not start new workflow runs, so this cannot loop.
+          if [ "$published" -gt 0 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898583+github-actions[bot]@users.noreply.github.com"
+            for attempt in 1 2 3; do
+              git fetch --quiet origin main
+              git checkout --quiet -B release-record FETCH_HEAD
+              for entry in "${released[@]}"; do
+                set -- $entry
+                git commit --quiet --allow-empty -m "release(${1#cleanslate-}): publish version $2"
+              done
+              if git push origin HEAD:main; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                echo "::warning::Published, but could not push the release commit to main."
+              fi
+              sleep $((attempt * 5))
+            done
+          fi
 
           if [ "$published" -eq 0 ]; then
             echo "Nothing to publish: every package version is already on npm." | tee -a "$GITHUB_STEP_SUMMARY"
