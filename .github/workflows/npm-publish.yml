@@ -88,7 +88,8 @@ jobs:
             fi
             notes="$(printf 'Install or update from npm:\n\n```bash\nnpm install -g %s@%s\n```\n' "$name" "$version")"
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
-              --title "CleanSlate CLI $version" --notes "$notes"
+              --title "CleanSlate CLI $version" --notes "$notes" \
+              || echo "::warning::Could not create the GitHub release $tag. Rerun npm Publish to retry."
           }
           for dir in packages/cleanslate-sdk packages/cleanslate-cli; do
             pkg="$(basename "$dir")"

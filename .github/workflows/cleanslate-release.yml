@@ -228,10 +228,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898583+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3; do
-            git fetch --quiet origin main
             # Build the commit without a checkout: the build left the work tree dirty.
-            commit="$(git commit-tree 'FETCH_HEAD^{tree}' -p FETCH_HEAD -m "release(desktop): publish version $RELEASE_VERSION")"
-            if git push origin "$commit:refs/heads/main"; then
+            # Any failure falls through to a retry; the release itself is already out.
+            if git fetch --quiet origin main &&
+              commit="$(git commit-tree 'FETCH_HEAD^{tree}' -p FETCH_HEAD -m "release(desktop): publish version $RELEASE_VERSION")" &&
+              git push origin "$commit:refs/heads/main"; then
               exit 0
             fi
             sleep $((attempt * 5))
