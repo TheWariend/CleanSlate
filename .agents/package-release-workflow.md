@@ -21,6 +21,8 @@ publishing account is `thewariend`.
 A release is a version bump merged to main. `.github/workflows/npm-publish.yml`
 runs on any push to main that changes a package's `package.json`, and publishes
 each package whose version is not on npm yet and is higher than its `latest`.
+A version lower than `latest` fails the run, so bump it above `latest` first.
+Manual runs publish only from main.
 It can also be run by hand from the Actions tab (workflow_dispatch); with no new
 version it publishes nothing.
 

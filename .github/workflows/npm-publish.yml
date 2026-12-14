@@ -32,6 +32,8 @@ concurrency:
 jobs:
   publish:
     name: Publish changed packages
+    # A manual run can pick any branch; only ever publish what is on main.
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -40,7 +42,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: vscode-fork/.nvmrc
-          registry-url: https://registry.npmjs.org
+          # No registry-url: it writes a token-based .npmrc, and Trusted
+          # Publishing needs none. npm already defaults to registry.npmjs.org.
           cache: npm
           cache-dependency-path: package-lock.json
 
