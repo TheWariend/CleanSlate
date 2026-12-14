@@ -124,7 +124,9 @@ test('switching theme live updates mounted controls and keeps drafts and approva
 		qa.command.update({ id: 'live-theme', command: 'npm test', cwd: '/qa/theme-project' });
 		qa.originalInput = qa.composer.getInputElement();
 	});
-	for (const palette of palettes.filter(p => ['Default Dark Modern', 'Default Light Modern', 'Default High Contrast', 'Default High Contrast Light', 'Custom plum and cream'].includes(p.name))) {
+	const livePalettes = palettes.filter(p => ['Default Dark Modern', 'Default Light Modern', 'Default High Contrast', 'Default High Contrast Light', 'Custom plum and cream'].includes(p.name));
+	expect(livePalettes).toHaveLength(5);
+	for (const palette of livePalettes) {
 		await page.emulateMedia({ colorScheme: ['vs-dark', 'hc-black'].includes(palette.kind) ? 'dark' : 'light' });
 		await page.evaluate(palette => qa.setTheme(palette), palette);
 		await expect(page.locator('textarea')).toHaveValue('Keep this draft when the theme changes');
