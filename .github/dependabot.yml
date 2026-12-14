@@ -1,0 +1,42 @@
+# Dependabot version updates.
+#
+# Covers CleanSlate's own code: the npm workspace root, the two published
+# packages (each keeps its own lockfile for standalone installs and releases),
+# and the GitHub Actions workflows.
+#
+# vscode-fork/ is deliberately left out. Its dependencies track upstream VS Code
+# and are updated when the fork is synced, not one package at a time.
+
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directories:
+      - "/"
+      - "/packages/cleanslate-sdk"
+      - "/packages/cleanslate-cli"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+    groups:
+      npm-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
