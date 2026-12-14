@@ -29,8 +29,11 @@ interface IConnection {
 export class CleanSlateNodeMcpClient implements IMCPClientService {
 	declare readonly _serviceBrand: undefined;
 	private static readonly DISCOVERY_TIMEOUT_MS = 4000;
+	private static readonly SHUTDOWN_TIMEOUT_MS = 5000;
 	private readonly connections = new Map<string, IConnection>();
 	private readonly connecting = new Map<string, Promise<void>>();
+	/** Servers that failed discovery and are still shutting down; `dispose` waits for them so their processes do not outlive the client. */
+	private readonly closing = new Set<Promise<void>>();
 
 	constructor(
 		private readonly rootPath: string,
@@ -113,6 +116,7 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 
 	async dispose(): Promise<void> {
 		await Promise.allSettled(this.connecting.values());
+		await Promise.allSettled(this.closing);
 		const connections = [...this.connections.values()];
 		this.connections.clear();
 		await Promise.all(connections.map(async connection => {
@@ -139,6 +143,11 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 			stderr: 'pipe'
 		});
 		const client = new Client({ name: 'cleanslate-cli', version: '0.1.0' }, { capabilities: {} });
+		// Resolves once the server process has exited. The client owns the transport's callbacks
+		// and reports the transport closing through its own `onclose`.
+		let processExited!: () => void;
+		const exited = new Promise<void>(resolve => processExited = resolve);
+		client.onclose = () => processExited();
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(new Error(`MCP discovery timed out for "${definition.name}".`)), CleanSlateNodeMcpClient.DISCOVERY_TIMEOUT_MS);
 		const cancellation = token.onCancellationRequested(() => controller.abort(new Error('MCP connection cancelled.')));
@@ -157,7 +166,12 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 			}));
 			this.connections.set(definition.name, { definition, client, transport, tools });
 		} catch (error) {
-			void client.close().catch(() => transport.close().catch(() => undefined));
+			// A failed `connect` already starts closing the transport without waiting, so our close can return
+			// before the process exits. Wait for the exit itself (bounded) so `dispose` can rely on it.
+			const closing = client.close().catch(() => transport.close().catch(() => undefined))
+				.then(() => Promise.race([exited, new Promise<void>(resolve => setTimeout(resolve, CleanSlateNodeMcpClient.SHUTDOWN_TIMEOUT_MS).unref())]));
+			this.closing.add(closing);
+			void closing.finally(() => this.closing.delete(closing));
 			throw controller.signal.reason ?? error;
 		} finally {
 			clearTimeout(timer);
