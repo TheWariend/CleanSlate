@@ -55,7 +55,8 @@ jobs:
     name: Build macOS app
     needs: ci
     if: ${{ always() && !cancelled() && (needs.ci.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.skip_ci)) && (github.event_name != 'workflow_dispatch' || inputs.target == 'macos' || inputs.target == 'all') }}
-    runs-on: macos-14
+    # macos-14 was retired on 2 November 2026; CI already moved to macos-15.
+    runs-on: macos-15
     defaults:
       run:
         working-directory: vscode-fork
@@ -212,6 +213,30 @@ jobs:
           else
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "CleanSlate $RELEASE_VERSION" --notes "$notes"
           fi
+
+      # Record the release on main, like npm-publish.yml does for packages. The
+      # commit is empty: the "CleanSlate Release" commit already holds the bump.
+      # Pushes made with the workflow token do not start new workflow runs, and
+      # an empty commit does not touch VERSION, so this cannot loop.
+      - name: Record the release on main
+        if: ${{ github.ref == 'refs/heads/main' }}
+        working-directory: ${{ github.workspace }}
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898583+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch --quiet origin main
+            # Build the commit without a checkout: the build left the work tree dirty.
+            commit="$(git commit-tree 'FETCH_HEAD^{tree}' -p FETCH_HEAD -m "release(desktop): publish version $RELEASE_VERSION")"
+            if git push origin "$commit:refs/heads/main"; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::warning::Released, but could not push the release commit to main."
 
   # build-windows:
   #   name: Build Windows app

@@ -62,6 +62,8 @@ jobs:
       # prepublishOnly in each package runs a clean build and its test suite,
       # so a failing package is never published.
       - name: Publish packages
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "CleanSlate Bot"
@@ -114,6 +116,18 @@ jobs:
             else
               git tag -a "$tag" -m "$pkg $version"
               git push origin "$tag"
+            fi
+
+            # List CLI releases on GitHub, as the manual releases did. Only the
+            # desktop app's release is marked Latest; the SDK has no GitHub release.
+            if [ "$pkg" = cleanslate-cli ]; then
+              if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                echo "GitHub release $tag already exists. Leaving it."
+              else
+                notes="$(printf 'Install or update from npm:\n\n```bash\nnpm install -g %s@%s\n```\n' "$name" "$version")"
+                gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+                  --title "CleanSlate CLI $version" --notes "$notes"
+              fi
             fi
           done
 
