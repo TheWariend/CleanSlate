@@ -114,6 +114,33 @@ registerThemingParticipant((_theme, collector) => {
 				overflow: hidden;
 			}
 
+		/* Reveal the native macOS sidebar material through every covering layer. */
+		body:has(.monaco-workbench.mac:not(.web)),
+		.monaco-workbench.mac:not(.web) {
+			background: transparent !important;
+		}
+
+		.monaco-workbench.mac:not(.web) {
+			--cleanSlate-sidebar-background: color-mix(in srgb, var(--vscode-sideBar-background) 20%, transparent);
+		}
+
+		.monaco-workbench.mac:not(.web).cleanSlate-agent-manager-host-active > .cleanSlate-agent-manager-surface {
+			background: transparent;
+		}
+
+		.monaco-workbench.mac:not(.web) .part.sidebar,
+		.monaco-workbench.mac:not(.web) .part.activitybar,
+		.monaco-workbench.mac:not(.web) .part.titlebar {
+			/* These parts also apply opaque theme colors as inline styles. */
+			background-color: var(--cleanSlate-sidebar-background) !important;
+		}
+
+		@media (prefers-reduced-transparency: reduce) {
+			.monaco-workbench.mac:not(.web) {
+				--cleanSlate-sidebar-background: var(--vscode-sideBar-background);
+			}
+		}
+
 		.cleanSlate-agent-manager-surface:focus,
 		.cleanSlate-agent-manager-surface:focus-visible {
 			outline: none !important;
