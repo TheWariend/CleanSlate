@@ -181,7 +181,7 @@ See [packages/cleanslate-sdk](packages/cleanslate-sdk).
 
 | Package | Version |
 | ------- | ------- |
-| [`@cleanslate/cli`](https://www.npmjs.com/package/@cleanslate/cli) | `1.1.0` · ![npm](https://img.shields.io/npm/v/@cleanslate/cli?style=flat-square&label=npm) |
+| [`@cleanslate/cli`](https://www.npmjs.com/package/@cleanslate/cli) | `1.1.1` · ![npm](https://img.shields.io/npm/v/@cleanslate/cli?style=flat-square&label=npm) |
 | [`@cleanslate/sdk`](https://www.npmjs.com/package/@cleanslate/sdk) | `1.3.0` · ![npm](https://img.shields.io/npm/v/@cleanslate/sdk?style=flat-square&label=npm) |
 
 ### Building from source
