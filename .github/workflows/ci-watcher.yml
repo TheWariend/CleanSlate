@@ -1,0 +1,186 @@
+name: CI Watcher
+
+# Files a GitHub issue when a workflow fails on main, and closes it again once
+# that workflow passes on main. One open issue per workflow: it is found by the
+# `ci-failure` label plus a hidden marker with the workflow name, so a second
+# failure updates the existing issue instead of opening another one.
+#
+# Only runs on main that come from this repository count. Pull requests, forks,
+# other branches, and cancelled or skipped runs are ignored.
+
+on:
+  workflow_run:
+    workflows:
+      - CleanSlate CI
+      - CleanSlate Release
+      - npm Publish
+    types:
+      - completed
+    branches:
+      - main
+
+permissions:
+  actions: read
+  issues: write
+
+# Handle one result per workflow at a time, in order, so two quick failures
+# cannot race into two issues.
+concurrency:
+  group: ci-watcher-${{ github.event.workflow_run.workflow_id }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Report ${{ github.event.workflow_run.name }} (${{ github.event.workflow_run.conclusion }})
+    if: >-
+      ${{
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.event != 'pull_request' &&
+        github.event.workflow_run.event != 'pull_request_target' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        contains(fromJSON('["success","failure","timed_out","startup_failure"]'), github.event.workflow_run.conclusion)
+      }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Open, update or close the CI failure issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const { owner, repo } = context.repo;
+            const LABEL = 'ci-failure';
+            const marker = `<!-- ci-watcher: ${run.name} -->`;
+            const runMarker = /<!-- ci-watcher-run: (\d+) -->/;
+            const title = `CI failure on main: ${run.name}`;
+
+            // Find the open issue for this workflow, if there is one.
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'open', labels: LABEL, per_page: 100,
+            });
+            const issue = open.find((i) => !i.pull_request && (i.body || '').includes(marker));
+
+            if (run.conclusion === 'success') {
+              if (!issue) {
+                core.info(`${run.name} passed on main and no issue is open.`);
+                return;
+              }
+              // A re-run of an older commit can finish after a newer failure:
+              // only close when this run is at least as new as the last failure.
+              const lastFailed = Number(((issue.body || '').match(runMarker) || [])[1] || 0);
+              if (run.run_number < lastFailed) {
+                core.info(`Run #${run.run_number} is older than failing run #${lastFailed}; leaving #${issue.number} open.`);
+                return;
+              }
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: issue.number,
+                body: `${run.name} passed on main again in [run #${run.run_number}](${run.html_url}) at ${run.head_sha.slice(0, 7)}. Closing.`,
+              });
+              await github.rest.issues.update({
+                owner, repo, issue_number: issue.number, state: 'closed', state_reason: 'completed',
+              });
+              core.info(`Closed #${issue.number}.`);
+              return;
+            }
+
+            // The run failed: collect the failing jobs, steps and test names.
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+              owner, repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
+            });
+            const failedJobs = jobs.filter((j) => ['failure', 'timed_out'].includes(j.conclusion));
+
+            // Lines that name a failing test in the runners this repo uses
+            // (node:test / TAP, Mocha, Playwright, Vitest/Jest) or an
+            // explicit ::error:: annotation.
+            const testPatterns = [
+              /^\s*not ok \d+ - (.+)$/,
+              /^\s*\d+\) (.+)$/,
+              /^\s*[✘×✖]\s+(?:\d+\s+)?(.+?)(?:\s+\(\d+(?:\.\d+)?m?s\))?$/,
+              /^\s*FAIL\s+(.+)$/,
+              /^##\[error\](.+)$/,
+            ];
+            const clean = (line) => line
+              .replace(/\r$/, '')
+              .replace(/^\uFEFF/, '')
+              .replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s?/, '')
+              .replace(/\x1b\[[0-9;]*m/g, '');
+
+            async function failuresFromLog(jobId) {
+              try {
+                const res = await github.rest.actions.downloadJobLogsForWorkflowRun({ owner, repo, job_id: jobId });
+                const text = typeof res.data === 'string' ? res.data : Buffer.from(res.data).toString('utf8');
+                const found = new Set();
+                for (const raw of text.split('\n')) {
+                  const line = clean(raw);
+                  for (const pattern of testPatterns) {
+                    const m = line.match(pattern);
+                    if (m && m[1].trim() && !/^Process completed with exit code/.test(m[1].trim())) {
+                      found.add(m[1].trim().slice(0, 200));
+                      break;
+                    }
+                  }
+                  if (found.size >= 25) break;
+                }
+                return [...found];
+              } catch (error) {
+                core.warning(`Could not read the log of job ${jobId}: ${error.message}`);
+                return [];
+              }
+            }
+
+            const sections = [];
+            for (const job of failedJobs) {
+              const steps = (job.steps || [])
+                .filter((s) => ['failure', 'timed_out'].includes(s.conclusion))
+                .map((s) => s.name);
+              const tests = await failuresFromLog(job.id);
+              let section = `### [${job.name}](${job.html_url})\n`;
+              if (steps.length) section += `\nFailed steps:\n${steps.map((s) => `- ${s}`).join('\n')}\n`;
+              if (tests.length) section += `\nFailures from the log:\n\`\`\`\n${tests.join('\n')}\n\`\`\`\n`;
+              sections.push(section);
+            }
+            if (!sections.length) {
+              sections.push(`No job reported a failure (conclusion: \`${run.conclusion}\`). See the run for details.`);
+            }
+
+            const commit = run.head_commit || {};
+            const author = commit.author ? `${commit.author.name}` : 'unknown';
+            const actor = run.triggering_actor ? ` (pushed by @${run.triggering_actor.login})` : '';
+            const subject = (commit.message || '').split('\n')[0];
+            const report = [
+              `**${run.name}** failed on \`main\` (${run.conclusion}).`,
+              '',
+              `- Run: [#${run.run_number}, attempt ${run.run_attempt}](${run.html_url})`,
+              `- Commit: [${run.head_sha.slice(0, 7)}](${run.repository.html_url}/commit/${run.head_sha}) ${subject}`,
+              `- Author: ${author}${actor}`,
+              '',
+              ...sections,
+            ].join('\n');
+
+            // GitHub caps issue and comment bodies at 65536 characters.
+            const fit = (text) => text.length > 60000 ? `${text.slice(0, 60000)}\n\n…truncated, see the run.` : text;
+            const body = fit([
+              marker,
+              `<!-- ci-watcher-run: ${run.run_number} -->`,
+              report,
+              '',
+              '_This issue is updated on each failure and closed automatically when the workflow passes on main again._',
+            ].join('\n'));
+
+            if (issue) {
+              await github.rest.issues.update({ owner, repo, issue_number: issue.number, body });
+              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: fit(`Failed again.\n\n${report}`) });
+              core.info(`Updated #${issue.number}.`);
+              return;
+            }
+
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: LABEL });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.issues.createLabel({
+                owner, repo, name: LABEL, color: 'B60205', description: 'A workflow is failing on main',
+              });
+            }
+            const created = await github.rest.issues.create({ owner, repo, title, body, labels: [LABEL] });
+            core.info(`Opened #${created.data.number}.`);
