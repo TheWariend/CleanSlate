@@ -1,0 +1,11 @@
+{
+  "version": "156.0.14+g4fa4ab5+chromium-156.0.8078.48",
+  "chromiumVersion": "156.0.8078.48",
+  "platforms": {
+    "macosarm64": {
+      "archive": "cef_binary_156.0.14+g4fa4ab5+chromium-156.0.8078.48_macosarm64_minimal.tar.bz2",
+      "sha256": "ed994b907ad596ca609a0542a1e2b22aa97e93e98b8141fed4c24aef39b9ccf6",
+      "size": 134887274
+    }
+  }
+}

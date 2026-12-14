@@ -6,7 +6,9 @@
 import { Disposable } from '../../../../../base/common/lifecycle.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { ILogService } from '../../../../../platform/log/common/log.js';
-import { IMCPClientService, MCPTool } from '../../common/core/cleanSlateAI.js';
+import { IMCPClientService, MCPTool, ICleanSlateConfigurationService, ICleanSlateMainService } from '../../common/core/cleanSlateAI.js';
+import { CleanSlatePluginToolClient, CLEANSLATE_API_TOOL_PREFIX } from '@cleanslate/sdk/protocol/cleanSlatePluginTools.js';
+import { createCleanSlatePluginApiRequest } from './cleanSlatePluginApi.js';
 import { ICleanSlateChannelService } from '../../common/core/cleanSlateChannelService.js';
 import { IMcpService, IMcpServer, IMcpTool, McpToolVisibility } from '../../../../contrib/mcp/common/mcpTypes.js';
 import { startServerAndWaitForLiveTools } from '../../../../contrib/mcp/common/mcpTypesUtils.js';
@@ -22,14 +24,18 @@ export class CleanSlateMCPClientProxy extends Disposable implements IMCPClientSe
     readonly _serviceBrand: undefined;
     private readonly channel: IChannel;
     private readonly nativeTools = new Map<string, NativeMcpToolBinding>();
+	private readonly pluginTools: CleanSlatePluginToolClient;
 
     constructor(
         @ICleanSlateChannelService channelService: ICleanSlateChannelService,
         @IMcpService private readonly nativeMcpService: IMcpService,
+		@ICleanSlateConfigurationService private readonly configurationService: ICleanSlateConfigurationService,
+		@ICleanSlateMainService mainService: ICleanSlateMainService,
         @ILogService private readonly logService: ILogService
     ) {
         super();
         this.channel = channelService.getChannel('cleanSlateMCP');
+		this.pluginTools = new CleanSlatePluginToolClient(createCleanSlatePluginApiRequest(configurationService, mainService));
     }
 
     async getTools(token: CancellationToken = CancellationToken.None): Promise<MCPTool[]> {
@@ -42,10 +48,29 @@ export class CleanSlateMCPClientProxy extends Disposable implements IMCPClientSe
                 toolsByName.set(tool.name, tool);
             }
         }
+		if (this.configurationService.getManagedAccount()) {
+			try { for (const tool of await this.pluginTools.getTools(token)) { toolsByName.set(tool.name, tool); } }
+			catch (error) { if (token.isCancellationRequested) { throw error; } this.logService.warn('CleanSlate API plugin tools are unavailable.', String(error)); }
+		}
         return Array.from(toolsByName.values());
     }
 
+    async getTool(toolName: string, token: CancellationToken = CancellationToken.None): Promise<MCPTool | undefined> {
+        if (token.isCancellationRequested) { throw new Error('MCP discovery cancelled.'); }
+        if (this.configurationService.getManagedAccount()) {
+            const cached = this.pluginTools.getKnownTool(toolName);
+            if (cached) { return cached; }
+            if (toolName.startsWith(CLEANSLATE_API_TOOL_PREFIX)) {
+                await this.pluginTools.getTools(token);
+                return this.pluginTools.getKnownTool(toolName);
+            }
+        }
+        const tools = await this.getTools(token);
+        return tools.find(tool => tool.name === toolName || tool.originalName === toolName);
+    }
+
     async executeTool(toolName: string, input: any, token: CancellationToken = CancellationToken.None): Promise<any> {
+		if (toolName.startsWith(CLEANSLATE_API_TOOL_PREFIX)) { return this.pluginTools.executeTool(toolName, input ?? {}, token); }
         const canonicalToolName = this.canonicalizeMcpToolName(toolName);
         let nativeTool = this.nativeTools.get(toolName) ?? this.nativeTools.get(canonicalToolName);
         if (!nativeTool) {

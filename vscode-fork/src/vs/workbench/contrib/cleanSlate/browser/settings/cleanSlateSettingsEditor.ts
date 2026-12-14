@@ -142,8 +142,8 @@ export class CleanSlateSettingsEditor extends EditorPane {
 			.cleanSlate-settings-sidebar {
 				box-sizing: border-box;
 				padding: 18px 18px 24px;
-				background: var(--vscode-editor-background);
-				border-right: 1px solid var(--vscode-editorGroup-border, var(--vscode-sideBar-border));
+				background: var(--cleanSlate-sidebar-background, var(--vscode-sideBar-background));
+				border-right: 0;
 				overflow-y: auto;
 				scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
 				scrollbar-width: thin;
@@ -163,7 +163,7 @@ export class CleanSlateSettingsEditor extends EditorPane {
 				gap: 10px;
 				padding: 0 10px;
 				border: 0;
-				border-radius: 5px;
+				border-radius: 7px;
 				background: transparent;
 				color: var(--vscode-descriptionForeground);
 				text-align: left;
@@ -177,9 +177,8 @@ export class CleanSlateSettingsEditor extends EditorPane {
 			}
 
 			.cleanSlate-settings-nav-item.active {
-				background: var(--vscode-list-activeSelectionBackground, color-mix(in srgb, var(--vscode-focusBorder) 18%, transparent));
-				color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
-				box-shadow: inset 2px 0 0 var(--vscode-focusBorder);
+				background: var(--vscode-list-inactiveSelectionBackground, color-mix(in srgb, var(--vscode-foreground) 10%, transparent));
+				color: var(--vscode-foreground);
 			}
 
 			.cleanSlate-settings-content {
@@ -271,7 +270,7 @@ export class CleanSlateSettingsEditor extends EditorPane {
 			}
 
 			.cleanSlate-settings-group {
-				background: color-mix(in srgb, var(--vscode-editor-foreground) 4.5%, transparent);
+				background: var(--cs-surface, var(--vscode-input-background));
 				border-radius: 12px;
 				overflow: visible;
 			}
@@ -332,7 +331,7 @@ export class CleanSlateSettingsEditor extends EditorPane {
 				background: var(--vscode-input-background);
 				color: var(--vscode-input-foreground);
 				border: 1px solid var(--vscode-input-border, transparent);
-				border-radius: 5px;
+				border-radius: 8px;
 				font-size: 13px;
 				font-family: var(--vscode-font-family);
 				outline: none;

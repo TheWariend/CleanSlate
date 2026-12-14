@@ -96,7 +96,7 @@ function shouldShowBlock(block: InteractionBlock, options: ICleanSlateResolvedDi
 		case 'web':
 			return isImportantWebBlock(block, options);
 		case 'tool':
-			return block.externalTool === true;
+			return block.externalTool === true || block.toolName?.startsWith('mcp_') === true;
 		default:
 			return false;
 	}

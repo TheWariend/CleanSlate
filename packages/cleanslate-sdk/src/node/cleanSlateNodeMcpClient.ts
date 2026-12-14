@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { CancellationToken } from '../core/cancellation.js';
+import { CLEANSLATE_API_TOOL_PREFIX, type CleanSlatePluginToolClient } from '../protocol/cleanSlatePluginTools.js';
 import {
 	IMCPClientService,
 	MCPServerConfiguration,
@@ -27,26 +28,67 @@ interface IConnection {
 
 export class CleanSlateNodeMcpClient implements IMCPClientService {
 	declare readonly _serviceBrand: undefined;
+	private static readonly DISCOVERY_TIMEOUT_MS = 4000;
 	private readonly connections = new Map<string, IConnection>();
+	private readonly connecting = new Map<string, Promise<void>>();
 
 	constructor(
 		private readonly rootPath: string,
-		private readonly configured: Array<string | MCPServerConfiguration> = []
+		private readonly configured: unknown = [],
+		private readonly connectedPlugins?: () => CleanSlatePluginToolClient | undefined
 	) { }
 
 	async getTools(token: CancellationToken = CancellationToken.None): Promise<MCPTool[]> {
 		if (token.isCancellationRequested) {
 			throw new Error('MCP discovery cancelled.');
 		}
-		for (const definition of this.definitions()) {
-			if (!this.connections.has(definition.name)) {
-				await this.connect(definition, token);
-			}
+		const [local, managed] = await Promise.allSettled([
+			this.getLocalTools(token),
+			this.connectedPlugins?.()?.getTools(token) ?? []
+		]);
+		if (token.isCancellationRequested) { throw new Error('MCP discovery cancelled.'); }
+		const tools = [...Array.from(this.connections.values()).flatMap(connection => connection.tools),
+			...(managed.status === 'fulfilled' ? managed.value : [])];
+		if (!tools.length) {
+			if (managed.status === 'rejected') { throw managed.reason; }
+			if (local.status === 'rejected') { throw local.reason; }
 		}
-		return Array.from(this.connections.values()).flatMap(connection => connection.tools);
+		return tools;
+	}
+
+	private async getLocalTools(token: CancellationToken): Promise<void> {
+		const results = await Promise.allSettled(this.definitions().map(definition => {
+			if (this.connections.has(definition.name)) { return; }
+			let connection = this.connecting.get(definition.name);
+			if (!connection) {
+				connection = this.connect(definition, token).finally(() => this.connecting.delete(definition.name));
+				this.connecting.set(definition.name, connection);
+			}
+			return connection;
+		}));
+		const failure = results.find(result => result.status === 'rejected');
+		if (failure) { throw failure.reason; }
+	}
+
+	async getTool(toolName: string, token: CancellationToken = CancellationToken.None): Promise<MCPTool | undefined> {
+		if (token.isCancellationRequested) { throw new Error('MCP discovery cancelled.'); }
+		const plugins = this.connectedPlugins?.();
+		const cached = this.findTool(toolName)?.tool ?? plugins?.getKnownTool(toolName);
+		if (cached) { return cached; }
+		if (toolName.startsWith(CLEANSLATE_API_TOOL_PREFIX)) {
+			await plugins?.getTools(token);
+			return plugins?.getKnownTool(toolName);
+		}
+		const tools = await this.getTools(token);
+		return tools.find(tool => tool.name === toolName || tool.originalName === toolName);
 	}
 
 	async executeTool(toolName: string, input: any, token: CancellationToken = CancellationToken.None): Promise<any> {
+		if (toolName.startsWith(CLEANSLATE_API_TOOL_PREFIX)) {
+			const plugins = this.connectedPlugins?.();
+			if (!plugins) { throw new Error('Sign in to CleanSlate to use connected plugin tools.'); }
+			return plugins.executeTool(toolName, input ?? {}, token);
+		}
 		let match = this.findTool(toolName);
 		if (!match) {
 			await this.getTools(token);
@@ -64,12 +106,13 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 		});
 	}
 
-	async refreshServers(token: CancellationToken = CancellationToken.None): Promise<void> {
+	async refreshServers(token: CancellationToken = CancellationToken.None): Promise<MCPTool[]> {
 		await this.dispose();
-		await this.getTools(token);
+		return this.getTools(token);
 	}
 
 	async dispose(): Promise<void> {
+		await Promise.allSettled(this.connecting.values());
 		const connections = [...this.connections.values()];
 		this.connections.clear();
 		await Promise.all(connections.map(async connection => {
@@ -96,31 +139,38 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 			stderr: 'pipe'
 		});
 		const client = new Client({ name: 'cleanslate-cli', version: '0.1.0' }, { capabilities: {} });
-		await client.connect(transport);
-		const listed = await client.listTools();
-		const tools: MCPTool[] = listed.tools.map(tool => ({
-			name: this.canonicalName(definition.name, tool.name),
-			originalName: tool.name,
-			serverName: definition.name,
-			description: tool.description ?? '',
-			inputSchema: tool.inputSchema,
-			readOnlyHint: tool.annotations?.readOnlyHint,
-			openWorldHint: tool.annotations?.openWorldHint
-		}));
-		this.connections.set(definition.name, { definition, client, transport, tools });
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(new Error(`MCP discovery timed out for "${definition.name}".`)), CleanSlateNodeMcpClient.DISCOVERY_TIMEOUT_MS);
+		const cancellation = token.onCancellationRequested(() => controller.abort(new Error('MCP connection cancelled.')));
+		try {
+			await client.connect(transport, { signal: controller.signal });
+			const listed = await client.listTools(undefined, { signal: controller.signal });
+			controller.signal.throwIfAborted();
+			const tools: MCPTool[] = listed.tools.map(tool => ({
+				name: this.canonicalName(definition.name, tool.name),
+				originalName: tool.name,
+				serverName: definition.name,
+				description: tool.description ?? '',
+				inputSchema: tool.inputSchema,
+				readOnlyHint: tool.annotations?.readOnlyHint,
+				openWorldHint: tool.annotations?.openWorldHint
+			}));
+			this.connections.set(definition.name, { definition, client, transport, tools });
+		} catch (error) {
+			void client.close().catch(() => transport.close().catch(() => undefined));
+			throw controller.signal.reason ?? error;
+		} finally {
+			clearTimeout(timer);
+			cancellation.dispose();
+		}
 	}
 
 	private definitions(): IDefinition[] {
-		const values: unknown[] = [...this.configured];
+		const values = this.configuredValues(this.configured);
 		const workspaceConfig = path.join(this.rootPath, '.mcp.json');
 		try {
 			const parsed = JSON.parse(fs.readFileSync(workspaceConfig, 'utf8'));
-			const map = parsed?.mcpServers ?? parsed?.servers ?? parsed;
-			if (map && typeof map === 'object' && !Array.isArray(map)) {
-				for (const [name, value] of Object.entries(map)) {
-					values.push({ ...(value as object), name });
-				}
-			}
+			values.push(...this.configuredValues(parsed));
 		} catch { /* workspace MCP config is optional */ }
 
 		const definitions: IDefinition[] = [];
@@ -137,11 +187,11 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 				continue;
 			}
 			const entry = value as MCPServerConfiguration;
-			if (!entry.command?.trim()) {
+			if (typeof entry.command !== 'string' || !entry.command.trim()) {
 				continue;
 			}
 			definitions.push({
-				name: entry.name?.trim() || `server-${index + 1}`,
+				name: (typeof entry.name === 'string' && entry.name.trim()) || `server-${index + 1}`,
 				command: entry.command.trim(),
 				args: Array.isArray(entry.args) ? entry.args.filter(arg => typeof arg === 'string') : [],
 				cwd: entry.cwd,
@@ -149,6 +199,17 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 			});
 		}
 		return [...new Map(definitions.map(definition => [definition.name, definition])).values()];
+	}
+
+	private configuredValues(value: unknown): unknown[] {
+		if (Array.isArray(value)) { return [...value]; }
+		if (!value || typeof value !== 'object') { return []; }
+		const config = value as { mcpServers?: unknown; servers?: unknown };
+		const map = config.mcpServers ?? config.servers ?? value;
+		if (!map || typeof map !== 'object' || Array.isArray(map)) { return []; }
+		return Object.entries(map).map(([name, definition]) => definition && typeof definition === 'object'
+			? { ...definition, name }
+			: definition);
 	}
 
 	private findTool(name: string): { connection: IConnection; tool: MCPTool } | undefined {

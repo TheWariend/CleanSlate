@@ -189,6 +189,7 @@ const OPENAI_EFFORTS: readonly CleanSlateProviderReasoningEffort[] = ['none', 'm
 const OPENAI_GPT5_1_EFFORTS: readonly CleanSlateProviderReasoningEffort[] = ['none', ...WIDELY_SUPPORTED_EFFORTS];
 const OPENAI_GPT5_2_PLUS_EFFORTS: readonly CleanSlateProviderReasoningEffort[] = [...OPENAI_GPT5_1_EFFORTS, 'xhigh'];
 const OPENAI_GPT5_6_PLUS_EFFORTS: readonly CleanSlateProviderReasoningEffort[] = [...OPENAI_GPT5_2_PLUS_EFFORTS, 'max'];
+const OPENAI_GPT_EXTENDED_EFFORTS: readonly CleanSlateProviderReasoningEffort[] = ['none', ...WIDELY_SUPPORTED_EFFORTS, 'xhigh', 'max'];
 const ANTHROPIC_FABLE_5_EFFORTS: readonly CleanSlateProviderReasoningEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const SARVAM_EFFORTS: readonly CleanSlateProviderReasoningEffort[] = WIDELY_SUPPORTED_EFFORTS;
 const GLM_EFFORTS: readonly CleanSlateProviderReasoningEffort[] = [...WIDELY_SUPPORTED_EFFORTS, 'xhigh', 'max'];
@@ -206,6 +207,9 @@ const GPT5_FAMILY_RE = /(?:^|\/)gpt-5(?:[.-]|$)/;
 const GPT5_VERSION_RE = /(?:^|\/)gpt-5[.-](\d+)(?:[.-]|$)/;
 const GPT5_PRO_RE = /(?:^|\/)gpt-5[.-]?pro(?:[.-]|$)/;
 const GPT5_VERSIONED_PRO_RE = /(?:^|\/)gpt-5[.-]\d+[.-]pro(?:[.-]|$)/;
+// Managed GPT model names can change their generation and variant labels.
+// Identify the family by its name prefix, while leaving gpt-oss on its own path.
+const OPENAI_GPT_FAMILY_RE = /(?:^|\/)gpt-(?!oss(?:[.-]|$))[^/]+/;
 
 export interface ICleanSlateContextDefaultsRequest extends ICleanSlateModelCapabilityRequest {
 	configuredContextWindowTokens?: number;
@@ -422,6 +426,9 @@ export function resolveCleanSlateModelFamily(provider: AIProvider, model: string
 	if (normalized.includes('nemotron')) {
 		return 'nemotron';
 	}
+	if (provider === 'cleanslate' && OPENAI_GPT_FAMILY_RE.test(normalized)) {
+		return 'openai-reasoning';
+	}
 	if (isOpenAIReasoningModel(normalized)) {
 		return 'openai-reasoning';
 	}
@@ -621,10 +628,8 @@ function resolveCleanSlateProviderTuning(request: ICleanSlateModelCapabilityRequ
 		};
 	}
 
-	if (isCleanSlateGpt5Family(modelId)) {
-		const supportedEfforts = providerAdapter === 'openai-compatible'
-			? resolveCleanSlateOpenAICompatibleReasoningEfforts(modelId)
-			: resolveCleanSlateGpt5ReasoningEfforts(modelId, request.modelReleaseDate);
+	if (isCleanSlateOpenAIGptReasoningModel(request.provider, modelId)) {
+		const supportedEfforts = resolveCleanSlateOpenAIGptEfforts(request, providerAdapter, modelId);
 		result.supportedReasoningEfforts = supportedEfforts;
 		result.useMaxCompletionTokens = true;
 		result.reasoningEffort = resolveCleanSlateGpt5ReasoningEffort(reasoningLevel, modelId, supportedEfforts);
@@ -893,10 +898,8 @@ function resolveCleanSlateNativeReasoningLevels(
 	const providerID = toCleanSlateProviderID(request.provider, request.flavor);
 	const providerAdapter = toCleanSlateProviderAdapter(request.provider, request.flavor);
 
-	if (isCleanSlateGpt5Family(modelId)) {
-		const supportedEfforts = providerAdapter === 'openai-compatible'
-			? resolveCleanSlateOpenAICompatibleReasoningEfforts(modelId)
-			: resolveCleanSlateGpt5ReasoningEfforts(modelId, request.modelReleaseDate);
+	if (isCleanSlateOpenAIGptReasoningModel(request.provider, modelId)) {
+		const supportedEfforts = resolveCleanSlateOpenAIGptEfforts(request, providerAdapter, modelId);
 		for (const level of CLEANSLATE_REASONING_LEVELS) {
 			if (supportedEfforts.includes(level)) {
 				levels.add(level);
@@ -974,6 +977,28 @@ function resolveCleanSlateNativeReasoningLevels(
 
 function isCleanSlateGpt5Family(modelId: string): boolean {
 	return GPT5_FAMILY_RE.test(modelId);
+}
+
+function isCleanSlateOpenAIGptReasoningModel(provider: AIProvider, modelId: string): boolean {
+	return isCleanSlateGpt5Family(modelId)
+		|| (provider === 'cleanslate' && OPENAI_GPT_FAMILY_RE.test(modelId));
+}
+
+function resolveCleanSlateOpenAIGptEfforts(
+	request: Pick<ICleanSlateModelCapabilityRequest, 'provider' | 'modelReleaseDate' | 'modelsDevMetadata'>,
+	providerAdapter: CleanSlateProviderAdapter,
+	modelId: string
+): CleanSlateProviderReasoningEffort[] {
+	const catalogEfforts = request.modelsDevMetadata?.reasoningEfforts;
+	if (catalogEfforts?.length) {
+		return [...catalogEfforts];
+	}
+	if (request.provider === 'cleanslate' && !isCleanSlateGpt5Family(modelId)) {
+		return [...OPENAI_GPT_EXTENDED_EFFORTS];
+	}
+	return providerAdapter === 'openai-compatible'
+		? resolveCleanSlateOpenAICompatibleReasoningEfforts(modelId)
+		: resolveCleanSlateGpt5ReasoningEfforts(modelId, request.modelReleaseDate);
 }
 
 function isCleanSlateSarvamModel(modelId: string): boolean {

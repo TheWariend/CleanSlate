@@ -129,6 +129,9 @@ export class CleanSlateMainChannel implements IServerChannel {
 				return this.service.saveActiveThreadSession(arg[0], arg[1]);
             case 'publishThreadSession':
                 return this.service.publishThreadSession(arg[0]);
+            case 'startHostedChatRun':
+                if (!this.service.startHostedChatRun) { throw new Error('Chat hosting is unavailable. Quit and reopen CleanSlate.'); }
+                return this.service.startHostedChatRun(arg[0]);
             case 'startHostedAgentRun':
                 if (!this.service.startHostedAgentRun) { throw new Error('Agent hosting is unavailable.'); }
                 return this.service.startHostedAgentRun(arg[0]);
@@ -148,6 +151,8 @@ export class CleanSlateMainChannel implements IServerChannel {
 				return this.service.getExternalAgentUsage(arg);
 			case 'listExternalAgents':
 				return this.service.listExternalAgents();
+			case 'discoverExternalAgentPlugins':
+				return this.service.discoverExternalAgentPlugins(arg);
 			case 'discoverExternalAgentHistory':
 				return this.service.discoverExternalAgentHistory(arg);
 			case 'importExternalAgentHistory':
@@ -224,6 +229,7 @@ export class CleanSlateMainChannel implements IServerChannel {
  * Client implementation for the renderer to talk to NodeCleanSlateMainService.
  */
 export class CleanSlateMainChannelClient implements ICleanSlateMainService {
+	discoverExternalAgentPlugins(query?: import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginQuery): Promise<import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginDiscovery> { return this.channel.call('discoverExternalAgentPlugins', query); }
     declare readonly _serviceBrand: undefined;
     readonly onDidPublishThreadSession: Event<ICleanSlateThreadSessionUpdate>;
     readonly onDidRefreshManagedToken: Event<ICleanSlateManagedTokenRefreshEvent>;
@@ -393,6 +399,14 @@ export class CleanSlateMainChannelClient implements ICleanSlateMainService {
     }
 
     startHostedAgentRun(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
+        if (request.configuration.interactionMode === 'chat') {
+            return (this.channel.call('startHostedChatRun', [request]) as Promise<ICleanSlateThreadSessionUpdate>).catch((error: unknown) => {
+                if (/Call not found: startHostedChatRun|Chat hosting is unavailable/i.test(error instanceof Error ? error.message : String(error))) {
+                    throw new Error('Quit and reopen CleanSlate to enable Chat in the agent host. Your message was not sent to Agent mode.');
+                }
+                throw error;
+            });
+        }
         return this.channel.call('startHostedAgentRun', [request]);
     }
 

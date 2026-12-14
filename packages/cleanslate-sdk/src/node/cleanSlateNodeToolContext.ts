@@ -60,6 +60,7 @@ export interface ICleanSlateNodeRuntimeOptions {
 	workspaceStorageHome?: string;
 	/** Provider settings, returned verbatim by `configService.getConfiguration`. */
 	configuration: Record<string, any>;
+	connectedPluginTools?: () => import('../protocol/cleanSlatePluginTools.js').CleanSlatePluginToolClient | undefined;
 	/** Whether browser automation should run without a visible browser window. */
 	browserHeadless?: boolean;
 	browserAutomationService?: ICleanSlateBrowserAutomationService;
@@ -150,7 +151,7 @@ export function createCleanSlateNodeToolContext(options: ICleanSlateNodeRuntimeO
 		configuration: options.configuration as any,
 		embeddingTransport: { request: request => fetchEmbeddingRequest(request, options.fetcher) }
 	});
-	const mcpClientService = new CleanSlateNodeMcpClient(path.resolve(options.rootPath), options.configuration.mcpServers);
+	const mcpClientService = new CleanSlateNodeMcpClient(path.resolve(options.rootPath), options.configuration.mcpServers, options.connectedPluginTools);
 	const commandService = new CleanSlateNodeLanguageCommands(path.resolve(options.rootPath));
 	const searchService = new CleanSlateNodeSearchService(path.resolve(options.rootPath));
 	const artifacts = new Map<string, any>();

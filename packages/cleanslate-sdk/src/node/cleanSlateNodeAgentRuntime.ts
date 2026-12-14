@@ -40,6 +40,8 @@ import { ALL_TOOLS } from '../tools/registry.js';
 import type { CleanSlateTool } from '../tools/types.js';
 import type { ICleanSlateDomainProfile } from '../agent/cleanSlateDomainProfile.js';
 import type { AgentDefinition } from '../composer/registry/agentSchema.js';
+import type { CleanSlateInteractionMode } from '../agent/cleanSlateChatMode.js';
+import { CleanSlatePluginToolClient, createCleanSlatePluginApiRequest } from '../protocol/cleanSlatePluginTools.js';
 import { CleanSlateHeadlessRuntime } from './cleanSlateHeadlessRunner.js';
 import { NodeCleanSlateMainService } from './cleanSlateNodeMainService.js';
 
@@ -294,10 +296,12 @@ export class CleanSlateNodeAgentRuntime {
 				this.agentSession.appendMessage({ role: 'system', content: formatCleanSlateChildAgentNotification(event.agent) });
 			}
 		});
+		const pluginTools = new CleanSlatePluginToolClient(createCleanSlatePluginApiRequest(this.configService, this.mainService));
 		this.headlessRuntime = new CleanSlateHeadlessRuntime({
 			rootPath: this.rootPath,
 			workspaceStorageHome: options.workspaceStorageHome,
 			configuration: options.configuration,
+			connectedPluginTools: () => this.configService.getConfiguration().providers?.cleanslate?.apiKey ? pluginTools : undefined,
 			browserHeadless: options.browserHeadless,
 			browserAutomationService: options.browserAutomationService,
 			fetcher: options.fetcher,
@@ -349,6 +353,11 @@ export class CleanSlateNodeAgentRuntime {
 		yield* this.runWithExtensions('run', task, signal, () => this.runInPhase(task, AgentPhase.EXECUTION, signal));
 	}
 
+	/** Conversational turn with read tools only; run() retains the existing agent behavior. */
+	async *chat(message: string, signal?: AbortSignal): AsyncIterable<CleanSlateStreamPart> {
+		yield* this.runWithExtensions('chat', message, signal, () => this.runInPhase(message, AgentPhase.EXECUTION, signal, 'chat'));
+	}
+
 	async configureRun(configuration: ICleanSlateConfiguration, agentDefinition?: AgentDefinition): Promise<void> {
 		this.options.agentDefinition = agentDefinition;
 		await this.configService.updateConfiguration(configuration);
@@ -359,12 +368,12 @@ export class CleanSlateNodeAgentRuntime {
 		yield* this.runWithExtensions('plan', task, signal, () => this.runInPhase(task, AgentPhase.PLANNING, signal));
 	}
 
-	private async *runInPhase(task: string, phase: AgentPhase, signal?: AbortSignal): AsyncIterable<CleanSlateStreamPart> {
+	private async *runInPhase(task: string, phase: AgentPhase, signal?: AbortSignal, interactionMode: CleanSlateInteractionMode = 'agent'): AsyncIterable<CleanSlateStreamPart> {
 		const objective = task.trim();
 		if (!objective) {
 			throw new Error('Task must not be empty.');
 		}
-		const mode = phase === AgentPhase.PLANNING ? 'Planning' : 'Execution';
+		const mode = interactionMode === 'chat' ? 'Chat' : phase === AgentPhase.PLANNING ? 'Planning' : 'Execution';
 		const parsed = parseSlashCommand(objective, mode, this.options.agentDefinition, undefined, undefined, this.options.domainProfile?.id);
 		const promptText = `[CONTEXT]\n${await this.buildPromptContext(objective)}\n\nUser Request: ${parsed.userMessage}`;
 		const attachments = await this.options.resolveAttachments?.(objective) ?? [];
@@ -385,7 +394,7 @@ export class CleanSlateNodeAgentRuntime {
 			objective
 		);
 		this.taskSessionService.setPhase(phase);
-		yield* this.runMessages(messages, objective, phase, signal);
+		yield* this.runMessages(messages, objective, phase, signal, interactionMode);
 	}
 
 	async *resumePendingQuestion(answer: string, signal?: AbortSignal): AsyncIterable<CleanSlateStreamPart> {
@@ -557,7 +566,8 @@ export class CleanSlateNodeAgentRuntime {
 		messages: ReturnType<CleanSlateAgentSession['getMutableMessages']>,
 		objective: string,
 		phase: AgentPhase,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		interactionMode: CleanSlateInteractionMode = 'agent'
 	): AsyncIterable<CleanSlateStreamPart> {
 		const parsingSupport = new CleanSlateAgentParsingSupport(this.configService);
 		const budget = new CleanSlateExecutionBudget(parsingSupport.getExecutionLoopSettings().maxTurns);
@@ -565,13 +575,14 @@ export class CleanSlateNodeAgentRuntime {
 		for await (const part of this.queryRunner.run(
 			messages,
 			objective,
-			phase === AgentPhase.PLANNING ? 'Planning' : 'Execution',
+			interactionMode === 'chat' ? 'Chat' : phase === AgentPhase.PLANNING ? 'Planning' : 'Execution',
 			await this.contextService.getContext(),
 			'',
 			this.threadService,
 			this.taskSessionService,
 			signal,
 			{
+				interactionMode,
 				executionFlow: phase === AgentPhase.PLANNING ? 'planning' : 'normal',
 				executionBudget: budget
 			}

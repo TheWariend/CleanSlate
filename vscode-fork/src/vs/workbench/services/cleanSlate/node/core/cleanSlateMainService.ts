@@ -92,6 +92,7 @@ import { CleanSlateOpenAIMessageAdapter } from '@cleanslate/sdk/node/cleanSlateO
 import { CleanSlateAnthropicMessageAdapter } from '@cleanslate/sdk/node/cleanSlateAnthropicMessageAdapter.js';
 import { ExternalAgentService } from '../externalAgents/externalAgentService.js';
 import { discoverExternalAgentHistory, readExternalAgentHistory } from '@cleanslate/sdk/node/externalAgents/externalAgentHistory.js';
+import { discoverExternalAgentPlugins } from '@cleanslate/sdk/node/externalAgents/externalAgentPlugins.js';
 import {
 	IExternalAgentDescriptor,
 	IExternalAgentEvent,
@@ -267,6 +268,11 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
 
 	async listExternalAgents(): Promise<IExternalAgentDescriptor[]> {
 		return this.externalAgents.listAgents(await this.resolveExternalAgentEnvironment());
+	}
+
+	async discoverExternalAgentPlugins(query?: import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginQuery): Promise<import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginDiscovery> {
+		return discoverExternalAgentPlugins(query, { ...await this.resolveExternalAgentEnvironment(),
+			CLEANSLATE_MUSCLEMEMORY_CONFIG: process.env.CLEANSLATE_MUSCLEMEMORY_CONFIG });
 	}
 
 	async discoverExternalAgentHistory(query?: import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentHistoryQuery): Promise<import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentHistoryDiscovery> {
@@ -1770,7 +1776,11 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
     }
 
     startHostedAgentRun(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
-        return this.agentHost.start(request);
+        return request.configuration.interactionMode === 'chat' ? this.agentHost.startChat(request) : this.agentHost.start(request);
+    }
+
+    startHostedChatRun(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
+        return this.agentHost.startChat(request);
     }
 
     publishThreadSession(update: ICleanSlateThreadSessionUpdate): Promise<void> {

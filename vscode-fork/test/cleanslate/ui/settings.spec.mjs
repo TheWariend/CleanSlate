@@ -75,6 +75,87 @@ test('models settings appearance @visual', async ({ page }) => {
 	await expect(page.locator('#fixture')).toHaveScreenshot('settings-models.png');
 });
 
+test('settings share the native sidebar material and opaque app canvas through theme changes', async ({ page }, testInfo) => {
+	await page.evaluate(() => {
+		const root = document.getElementById('fixture');
+		const panel = root.querySelector('.cleanSlate-settings-panel-shell');
+		root.className = 'monaco-workbench mac cleanSlate-agent-manager-host-active';
+		const surface = root.appendChild(document.createElement('div'));
+		surface.className = 'cleanSlate-agent-manager-surface integrated-titlebar settings-panel-open';
+		for (const className of ['cleanSlate-agent-manager-nav', 'cleanSlate-agent-manager-main']) {
+			const layer = surface.appendChild(document.createElement('div'));
+			layer.className = className;
+			layer.textContent = 'Underlying app content';
+		}
+		const overlay = surface.appendChild(document.createElement('div'));
+		overlay.className = 'cleanSlate-agent-manager-settings-overlay visible';
+		overlay.append(panel);
+	});
+	const surface = page.locator('.cleanSlate-agent-manager-surface');
+	const sidebar = page.locator('.cleanSlate-settings-sidebar');
+	const overlay = page.locator('.cleanSlate-agent-manager-settings-overlay');
+	const content = page.locator('.cleanSlate-settings-content');
+	const appSidebar = page.locator('.cleanSlate-agent-manager-nav');
+	const appCanvas = page.locator('.cleanSlate-agent-manager-main');
+	await expect(appSidebar).toBeHidden();
+	await expect(appCanvas).toBeHidden();
+	await expectUsable(page.getByRole('button', { name: 'Import chats', exact: true }));
+	for (const colors of [
+		{ sidebar: '#353535', canvas: '#232323', card: '#2c2c2c', selected: '#444444' },
+		{ sidebar: '#f4f4f4', canvas: '#ffffff', card: '#eeeeee', selected: '#dddddd' },
+	]) {
+		await page.locator('#fixture').evaluate((root, colors) => {
+			for (const [name, color] of Object.entries({ 'sideBar-background': colors.sidebar, 'editor-background': colors.canvas, 'input-background': colors.card, 'list-inactiveSelectionBackground': colors.selected })) {
+				root.style.setProperty(`--vscode-${name}`, color);
+			}
+		}, colors);
+		const alphas = await page.evaluate(() => {
+			const canvas = document.createElement('canvas');
+			canvas.width = canvas.height = 1;
+			const context = canvas.getContext('2d');
+			return Object.fromEntries(Object.entries({
+				overlay: '.cleanSlate-agent-manager-settings-overlay', sidebar: '.cleanSlate-settings-sidebar', content: '.cleanSlate-settings-content',
+			}).map(([name, selector]) => {
+				context.clearRect(0, 0, 1, 1);
+				context.fillStyle = getComputedStyle(document.querySelector(selector)).backgroundColor;
+				context.fillRect(0, 0, 1, 1);
+				return [name, context.getImageData(0, 0, 1, 1).data[3]];
+			}));
+		});
+		expect(alphas).toEqual({ overlay: 51, sidebar: 0, content: 255 });
+		await expect(overlay).toHaveCSS('background-color', await appSidebar.evaluate(element => getComputedStyle(element).backgroundColor));
+		await expect(content).toHaveCSS('background-color', await appCanvas.evaluate(element => getComputedStyle(element).backgroundColor));
+		const sidebarBox = await sidebar.boundingBox();
+		const contentBox = await content.boundingBox();
+		const screenshot = await page.screenshot({ path: testInfo.outputPath(`settings-material-${colors.canvas}.png`) });
+		const seam = await page.evaluate(async ({ screenshot, left, right, y }) => {
+			const image = new Image();
+			image.src = `data:image/png;base64,${screenshot}`;
+			await image.decode();
+			const canvas = document.createElement('canvas');
+			canvas.width = image.width; canvas.height = image.height;
+			const context = canvas.getContext('2d');
+			context.drawImage(image, 0, 0);
+			return [left, right].map(x => [...context.getImageData(x, y, 1, 1).data]);
+		}, { screenshot: screenshot.toString('base64'), left: Math.floor(sidebarBox.x + sidebarBox.width - 2), right: Math.floor(contentBox.x + 20), y: Math.floor(sidebarBox.y + 10) });
+		expect(seam[0], 'Sidebar and top strip should blend without a vertical seam').toEqual(seam[1]);
+		await expect(content).toHaveCSS('border-radius', '12px');
+		await expect(sidebar).toHaveCSS('border-right-width', '0px');
+		await expect(page.locator('.cleanSlate-settings-nav-item.active')).toHaveCSS('box-shadow', 'none');
+		await page.locator('.cleanSlate-settings-nav-item').filter({ hasText: 'Verification' }).click();
+		await expectUsable(page.getByRole('switch').first());
+		await page.locator('.cleanSlate-settings-nav-item').filter({ hasText: 'General' }).click();
+	}
+	await page.locator('#fixture').evaluate(root => root.classList.remove('mac'));
+	await expect(overlay).toHaveCSS('background-color', 'rgb(244, 244, 244)');
+	await surface.evaluate(element => {
+		element.classList.remove('settings-panel-open');
+		element.querySelector('.cleanSlate-agent-manager-settings-overlay').classList.remove('visible');
+	});
+	await expect(appSidebar).toBeVisible();
+	await expect(appCanvas).toBeVisible();
+});
+
 
 test('settings navigation stays immediate while live usage is pending', async ({ page }) => {
 	await page.evaluate(async () => {

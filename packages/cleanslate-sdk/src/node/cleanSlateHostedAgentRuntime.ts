@@ -6,6 +6,7 @@
 import { randomUUID } from 'crypto';
 import { basename, isAbsolute, resolve } from 'path';
 import type { CleanSlateStreamPart } from '../agent/cleanSlateAgentTypes.js';
+import { getCleanSlatePluginToolLabel } from '../protocol/cleanSlatePluginTools.js';
 import {
 	CLEANSLATE_HOSTED_AGENT_OWNER,
 	type ICleanSlateHostedAgentRunRequest,
@@ -19,7 +20,7 @@ import type { AgentDefinition } from '../composer/registry/agentSchema.js';
 import type { ICleanSlateChildAgentEvent } from '../services/cleanSlateAgentCoordinator.js';
 
 export type HostedAgentRuntime = Pick<CleanSlateNodeAgentRuntime,
-	'run' | 'plan' | 'approvePlan' | 'rejectPlan' | 'resumePendingQuestion' | 'getPendingQuestion' |
+	'run' | 'chat' | 'plan' | 'approvePlan' | 'rejectPlan' | 'resumePendingQuestion' | 'getPendingQuestion' |
 	'getSessionSnapshot' | 'restoreSessionSnapshot' | 'configureRun' | 'dispose'> & Partial<Pick<CleanSlateNodeAgentRuntime, 'cancelChildAgent'>>;
 
 export interface IHostedAgentHooks {
@@ -58,6 +59,12 @@ export class CleanSlateHostedAgentRuntime {
 		private readonly createRuntime: (request: ICleanSlateHostedAgentRunRequest, hooks: IHostedAgentHooks) => HostedAgentRuntime,
 		private readonly onUpdate: (update: ICleanSlateThreadSessionUpdate) => void
 	) { }
+
+	/** Separate host entry point so a stale process cannot silently execute Chat as an agent. */
+	startChat(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
+		return this.start({ ...request, session: { ...request.session, planMode: false },
+			configuration: { ...request.configuration, interactionMode: 'chat', planMode: false } });
+	}
 
 	async start(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
 		if (this.disposed) {
@@ -200,7 +207,12 @@ export class CleanSlateHostedAgentRuntime {
 			await entry.runtime.configureRun(entry.request.configuration, entry.session.agent as AgentDefinition | undefined);
 			const signal = entry.controller.signal;
 			signal.throwIfAborted();
-			const stream = entry.request.action === 'approvePlan' ? entry.runtime.approvePlan(signal)
+			const chatMode = entry.request.configuration.interactionMode === 'chat';
+			if (chatMode && entry.request.action === 'approvePlan') {
+				throw new Error('Select Agent mode to approve and execute a plan.');
+			}
+			const stream = chatMode ? entry.runtime.chat(entry.request.text, signal)
+				: entry.request.action === 'approvePlan' ? entry.runtime.approvePlan(signal)
 				: entry.runtime.getPendingQuestion() ? entry.runtime.resumePendingQuestion(entry.request.text, signal)
 					: entry.session.planMode ? entry.runtime.plan(entry.request.text, signal)
 						: entry.runtime.run(entry.request.text, signal);
@@ -436,7 +448,7 @@ class HostedTranscript {
 				this.inputs.set(block.id, part.input);
 				Object.assign(block, { toolName: part.toolName, toolStatus: 'running', status: 'Running',
 					toolCallId: part.toolCallId, command: terminal ? part.input?.command : undefined,
-					content: part.input?.command ?? part.input?.file_path ?? part.input?.path ?? '' });
+					content: getCleanSlatePluginToolLabel(part.toolName, part.input) ?? part.input?.command ?? part.input?.file_path ?? part.input?.path ?? '' });
 				if (browser) {
 					Object.assign(block, { browserToolName: part.toolName, browserStatus: 'running', browserUrl: part.input?.url,
 						browserAction: part.toolName === 'browser_open' ? 'Opening browser' : part.toolName.replace(/^browser_/, '').replace(/_/g, ' '),
@@ -466,8 +478,9 @@ class HostedTranscript {
 					break;
 				}
 				const block = [...this.timeline].reverse().find(block => part.toolCallId ? block.id === part.toolCallId : block.toolName === part.toolName);
-				if (block) { Object.assign(block, { isStreaming: false, toolStatus: part.result?.success === false ? 'failed' : 'completed',
-					status: part.result?.success === false ? 'Failed' : 'Completed',
+				const failed = part.result?.success === false || part.result?.isError === true;
+				if (block) { Object.assign(block, { isStreaming: false, toolStatus: failed ? 'failed' : 'completed',
+					status: failed ? 'Failed' : 'Completed',
 					output: typeof part.result?.output === 'string' ? part.result.output.slice(-20000) : undefined,
 					exitCode: part.result?.exitCode, details: [part.result?.summary || part.result?.message || part.result?.error].filter(Boolean) }); }
 				if (block?.type === 'browser') {

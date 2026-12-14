@@ -322,6 +322,7 @@ export class CleanSlateWorkspaceBrowser extends Disposable {
 		if (this.root) { this.root.hidden = !visible; }
 		if (!visible) {
 			this.hidePages();
+			this.update();
 		} else {
 			this.checkOverlays();
 			this.update();
@@ -383,7 +384,15 @@ export class CleanSlateWorkspaceBrowser extends Disposable {
 		const version = this.layoutVersion;
 		const rect = this.viewport.getBoundingClientRect();
 		if (rect.width <= 0 || rect.height <= 0) { this.presentedId = undefined; if (model.visible) { await model.setVisible(false); } return; }
-		const bounds = { windowId: win.vscodeWindowId, x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height), zoomFactor: getZoomFactor(win) };
+		const bounds: IBrowserViewBounds = {
+			windowId: win.vscodeWindowId,
+			x: Math.round(rect.x),
+			y: Math.round(rect.y),
+			width: Math.round(rect.width),
+			height: Math.round(rect.height),
+			zoomFactor: getZoomFactor(win),
+			borderRadius: parseFloat(win.getComputedStyle(this.viewport).borderTopLeftRadius) || 0,
+		};
 		const previous = this.lastLayout;
 		if (previous?.id !== model.id || (Object.keys(bounds) as (keyof IBrowserViewBounds)[]).some(key => bounds[key] !== previous.bounds[key])) {
 			await model.layout(bounds);
@@ -506,6 +515,17 @@ export class CleanSlateWorkspaceBrowser extends Disposable {
 		}
 		this.message.hidden = !model?.error;
 		dom.clearNode(this.message);
+		if (model?.nativeWindow) {
+			this.message.hidden = false;
+			if (this.startView) { this.startView.element.hidden = true; }
+			dom.append(this.message, dom.$('h2')).textContent = model.title || localize('cleanSlate.browser.nativeWindow', 'Browser window');
+			dom.append(this.message, dom.$('p')).textContent = localize('cleanSlate.browser.nativeWindowHelp', 'This page is open in your CleanSlate browser window.');
+			const show = dom.append(this.message, dom.$('button')) as HTMLButtonElement;
+			show.type = 'button';
+			show.textContent = localize('cleanSlate.browser.showWindow', 'Show browser window');
+			show.onclick = () => this.run(model => model.focus());
+			return;
+		}
 		if (model && model.error) {
 			dom.append(this.message, dom.$('h2')).textContent = localize('cleanSlate.browser.loadFailed', 'Could not load this page');
 			dom.append(this.message, dom.$('p')).textContent = model.error.errorDescription;

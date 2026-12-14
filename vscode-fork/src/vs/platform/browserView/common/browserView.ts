@@ -14,6 +14,8 @@ export interface IBrowserViewBounds {
 	width: number;
 	height: number;
 	zoomFactor: number;
+	/** Corner radius in CSS pixels. */
+	borderRadius?: number;
 }
 
 export interface IBrowserViewCaptureScreenshotOptions {
@@ -22,6 +24,8 @@ export interface IBrowserViewCaptureScreenshotOptions {
 }
 
 export interface IBrowserViewState {
+	/** The page lives in a browser-owned native window. */
+	nativeWindow?: boolean;
 	url: string;
 	title: string;
 	canGoBack: boolean;
@@ -32,6 +36,7 @@ export interface IBrowserViewState {
 	isDevToolsOpen: boolean;
 	lastScreenshot: VSBuffer | undefined;
 	lastFavicon: string | undefined;
+	pageBackgroundColor?: string;
 	lastError: IBrowserViewLoadError | undefined;
 	storageScope: BrowserViewStorageScope;
 }
@@ -92,6 +97,10 @@ export interface IBrowserViewTitleChangeEvent {
 
 export interface IBrowserViewFaviconChangeEvent {
 	favicon: string;
+}
+
+export interface IBrowserViewBackgroundColorChangeEvent {
+	color: string | undefined;
 }
 
 export enum BrowserNewPageLocation {
@@ -172,6 +181,7 @@ export const ipcBrowserViewChannelName = 'browserView';
 export const browserViewIsolatedWorldId = 999;
 
 export interface IBrowserViewService {
+	getNativeBrowserTabs(): Promise<readonly { id: string; url: string; title: string; loading: boolean }[]>;
 	/**
 	 * Dynamic events that return an Event for a specific browser view ID.
 	 */
@@ -183,6 +193,7 @@ export interface IBrowserViewService {
 	onDynamicDidKeyCommand(id: string): Event<IBrowserViewKeyDownEvent>;
 	onDynamicDidChangeTitle(id: string): Event<IBrowserViewTitleChangeEvent>;
 	onDynamicDidChangeFavicon(id: string): Event<IBrowserViewFaviconChangeEvent>;
+	onDynamicDidChangeBackgroundColor(id: string): Event<IBrowserViewBackgroundColorChangeEvent>;
 	onDynamicDidRequestNewPage(id: string): Event<IBrowserViewNewPageRequest>;
 	onDynamicDidFindInPage(id: string): Event<IBrowserViewFindInPageResult>;
 	onDynamicDidClose(id: string): Event<void>;
@@ -227,6 +238,9 @@ export interface IBrowserViewService {
 	 * @param url The URL to navigate to
 	 */
 	loadURL(id: string, url: string): Promise<void>;
+
+	/** Show native password import/fill options. Secrets stay in the main process. */
+	showPasswords(id: string): Promise<void>;
 
 	/**
 	 * Get the current URL of a browser view

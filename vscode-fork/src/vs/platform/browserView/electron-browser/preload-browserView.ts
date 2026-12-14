@@ -17,7 +17,102 @@
  */
 (function () {
 
-	const { contextBridge, webFrame } = require('electron');
+	const { contextBridge, webFrame, ipcRenderer } = require('electron');
+
+	// This private channel goes only to this page's main-process owner. Submitted
+	// values are captured before navigation; they never pass through the workbench.
+	if (process.isMainFrame) {
+		// Match compact browser chrome to the surface touching the page's top edge.
+		// Changes are coalesced, and only a changed opaque color crosses IPC.
+		const observePageBackground = () => {
+			const canvas = document.createElement('canvas');
+			canvas.width = canvas.height = 1;
+			const context = canvas.getContext('2d', { willReadFrequently: true });
+			if (!context) { return; }
+			let timer: number | undefined;
+			let previous: string | undefined;
+			const publish = () => {
+				timer = undefined;
+				const scheme = getComputedStyle(document.documentElement).colorScheme;
+				const dark = scheme.includes('dark') && (!scheme.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches);
+				const colors = [0.5, 0.25, 0.75].map(fraction => {
+					const ancestors: Element[] = [];
+					for (let element: Element | null = document.elementFromPoint(Math.floor(innerWidth * fraction), 1) ?? document.documentElement; element; element = element.parentElement) {
+						ancestors.unshift(element);
+					}
+					context.fillStyle = dark ? '#121212' : '#ffffff';
+					context.fillRect(0, 0, 1, 1);
+					for (const element of ancestors) {
+						context.fillStyle = getComputedStyle(element).backgroundColor;
+						context.fillRect(0, 0, 1, 1);
+					}
+					return '#' + Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3).map(value => value.toString(16).padStart(2, '0')).join('');
+				});
+				const color = colors.find(color => colors.filter(candidate => candidate === color).length >= 2) ?? colors[0];
+				if (color !== previous) {
+					previous = color;
+					ipcRenderer.send('vscode:browser-background', color);
+				}
+			};
+			const schedule = () => {
+				if (timer === undefined && !document.hidden) { timer = window.setTimeout(publish, 80); }
+			};
+			new MutationObserver(schedule).observe(document.documentElement, {
+				subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'media', 'disabled']
+			});
+			document.addEventListener('visibilitychange', schedule);
+			document.addEventListener('scroll', schedule, { capture: true, passive: true });
+			document.addEventListener('transitionend', schedule, true);
+			window.addEventListener('resize', schedule, { passive: true });
+			window.addEventListener('load', schedule, { once: true });
+			matchMedia('(prefers-color-scheme: dark)').addEventListener('change', schedule);
+			schedule();
+		};
+		if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', observePageBackground, { once: true }); }
+		else { observePageBackground(); }
+
+		const visibleInput = (input: HTMLInputElement) => !input.disabled && !input.readOnly && !!input.getClientRects().length && getComputedStyle(input).visibility !== 'hidden';
+		const requestSavedAccount = (event: Event) => {
+			const input = event.target;
+			if (!event.isTrusted || !(input instanceof HTMLInputElement) || location.protocol !== 'https:'
+				|| !visibleInput(input)) { return; }
+			const tokens = input.autocomplete.toLowerCase().split(/\s+/);
+			if (tokens.some(token => ['new-password', 'one-time-code'].includes(token))) { return; }
+			if (input.type === 'password') { ipcRenderer.send('vscode:browser-password', 'fill'); return; }
+			if (!['email', 'text'].includes(input.type)) { return; }
+			const passwords = Array.from((input.form ?? document).querySelectorAll<HTMLInputElement>('input[type=password]')).filter(visibleInput);
+			if (passwords.length && !passwords.some(password => !password.autocomplete.toLowerCase().split(/\s+/).some(token => ['new-password', 'one-time-code'].includes(token)))) { return; }
+			// Multi-step sign-in pages may have no password field yet and omit
+			// autocomplete=username. Recognize their email/identifier field too.
+			const identifier = /^(identifier|identifierid|email|e-mail|login|loginid|username|user_name|userid)$/i;
+			if (passwords.length || tokens.includes('username') || input.type === 'email' || identifier.test(input.name) || identifier.test(input.id)) {
+				ipcRenderer.send('vscode:browser-password', 'fill');
+			}
+		};
+		document.addEventListener('focusin', requestSavedAccount, true);
+		// Login sites often autofocus their first field before there is a user
+		// gesture. Clicking that already-focused field must still offer accounts.
+		document.addEventListener('pointerdown', event => {
+			if (event.isPrimary && event.button === 0 && document.activeElement === event.target) { requestSavedAccount(event); }
+		}, true);
+		document.addEventListener('submit', event => {
+			if (event.isTrusted && event.target instanceof HTMLFormElement && location.protocol === 'https:') {
+				const form = event.target;
+				if (new URL(form.action || location.href, location.href).origin !== location.origin) { return; }
+				const inputs = Array.from(form.elements).filter((input): input is HTMLInputElement => input instanceof HTMLInputElement && !input.disabled && !!input.getClientRects().length && getComputedStyle(input).visibility !== 'hidden');
+				const passwords = inputs.filter(input => input.type === 'password' && input.value && !input.autocomplete.toLowerCase().split(/\s+/).includes('one-time-code'));
+				const newPasswords = passwords.filter(input => input.autocomplete.toLowerCase().split(/\s+/).includes('new-password'));
+				const candidates = newPasswords.length ? newPasswords : passwords;
+				if (!candidates.length || new Set(candidates.map(input => input.value)).size !== 1) { return; }
+				const password = candidates[0];
+				const users = inputs.filter(input => ['text', 'email'].includes(input.type) && !!(input.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING));
+				const username = users.find(input => input.autocomplete.toLowerCase().split(/\s+/).includes('username')) || users.find(input => input.type === 'email') || users.at(-1);
+				if (username?.value && username.value.length <= 4096 && password.value.length <= 16_384) {
+					ipcRenderer.send('vscode:browser-password', 'save', { origin: location.origin, username: username.value, password: password.value });
+				}
+			}
+		}, true);
+	}
 
 	// Website titlebars can declare native window-drag regions (including invisible
 	// headers over buttons). Electron then consumes pointer input before the page

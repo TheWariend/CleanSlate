@@ -18,6 +18,7 @@ export interface ICleanSlateAgentManagerWorkspacePickerOptions {
 	readonly entries: readonly ICleanSlateWorkspaceEntry[];
 	readonly selectedEntry: ICleanSlateWorkspaceEntry;
 	readonly projectProvider: CleanSlateAgentManagerProjectProvider;
+	readonly getWorkspaceEntryKey?: (entry: ICleanSlateWorkspaceEntry) => string;
 	readonly onSelectWorkspace: (entry: ICleanSlateWorkspaceEntry) => void;
 	readonly onAddProject: () => void;
 }
@@ -29,8 +30,11 @@ export class CleanSlateAgentManagerWorkspacePickerView extends Disposable {
 
 	show(options: ICleanSlateAgentManagerWorkspacePickerOptions): void {
 		this.hide();
-		const selectedId = options.projectProvider.getWorkspaceEntryKey(options.selectedEntry);
+		const getKey = options.getWorkspaceEntryKey ?? (entry => options.projectProvider.getWorkspaceEntryKey(entry));
+		const selectedId = getKey(options.selectedEntry);
 		const picker = dom.append(options.root, dom.$('.cleanSlate-agent-manager-workspace-picker'));
+		picker.setAttribute('role', 'dialog');
+		picker.setAttribute('aria-label', localize('cleanSlate.agentManager.projectPicker', 'Switch project'));
 		this.picker = picker;
 		const search = dom.append(picker, dom.$('.cleanSlate-agent-manager-workspace-picker-search'));
 		dom.append(search, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.search)}`));
@@ -46,7 +50,7 @@ export class CleanSlateAgentManagerWorkspacePickerView extends Disposable {
 				return;
 			}
 			for (const entry of visibleEntries) {
-				this.renderEntry(list, entry, selectedId, options);
+				this.renderEntry(list, entry, getKey(entry) === selectedId, options);
 			}
 		};
 		render();
@@ -71,6 +75,7 @@ export class CleanSlateAgentManagerWorkspacePickerView extends Disposable {
 		this.pickerDisposables.add(dom.addDisposableListener(options.targetWindow, 'keydown', event => {
 			if ((event as KeyboardEvent).key === 'Escape') {
 				this.hide();
+				options.anchor.focus();
 			}
 		}));
 		options.targetWindow.requestAnimationFrame(() => input.focus());
@@ -85,13 +90,13 @@ export class CleanSlateAgentManagerWorkspacePickerView extends Disposable {
 	private renderEntry(
 		list: HTMLElement,
 		entry: ICleanSlateWorkspaceEntry,
-		selectedId: string,
+		selected: boolean,
 		options: ICleanSlateAgentManagerWorkspacePickerOptions
 	): void {
-		const selected = options.projectProvider.getWorkspaceEntryKey(entry) === selectedId;
 		const item = dom.append(list, dom.$('button.cleanSlate-agent-manager-workspace-picker-item')) as HTMLButtonElement;
 		item.type = 'button';
 		item.classList.toggle('active', selected);
+		item.setAttribute('aria-current', String(selected));
 		item.title = entry.description ?? entry.label;
 		dom.append(item, dom.$(`span${ThemeIcon.asCSSSelector(entry.current ? Codicon.repo : Codicon.folder)}.workspace-picker-icon`));
 		const copy = dom.append(item, dom.$('.workspace-picker-copy'));

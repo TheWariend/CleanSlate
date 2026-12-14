@@ -37,6 +37,7 @@ export interface ICleanSlateComposerViewOptions {
 	readonly onStop?: () => void;
 	readonly onImageAdded: (imageDataUrl: string) => void;
 	readonly onImageRemoved: (index: number) => void;
+	readonly onInteractionModeChange?: (mode: 'agent' | 'chat') => Promise<void>;
 	readonly onReasoningSelector: (anchor: HTMLElement) => void;
 	readonly onPlanModeCommand: () => void;
 	readonly onPlanModeDisabled: () => void;
@@ -64,6 +65,7 @@ export class CleanSlateComposerView {
 	private static readonly CommandPopupMinHeight = 96;
 	private static readonly CommandPopupMaxHeight = 520;
 	private static readonly InputMaxHeight = 240;
+	private static nextInteractionModeGroupId = 0;
 
 	private readonly inputContainer: HTMLElement;
 	private readonly inputBox: HTMLElement;
@@ -73,6 +75,15 @@ export class CleanSlateComposerView {
 	private readonly annotationRefsContainer: HTMLElement;
 	private readonly inputElement: HTMLTextAreaElement;
 	private sendButton!: HTMLButtonElement;
+	private interactionModePicker!: HTMLElement;
+	private interactionModeButton!: HTMLButtonElement;
+	private interactionModeLabel!: HTMLElement;
+	private interactionModeIcon!: HTMLElement;
+	private interactionModeMenu!: HTMLElement;
+	private interactionModeError!: HTMLElement;
+	private isSavingInteractionMode = false;
+	private interactionMode: 'agent' | 'chat' = 'agent';
+	private isGenerating = false;
 	private reasoningDropdown!: HTMLElement;
 	private planModeChip!: HTMLElement;
 	private editModeChip!: HTMLElement;
@@ -200,6 +211,9 @@ export class CleanSlateComposerView {
 	}
 
 	setGenerating(isGenerating: boolean): void {
+		this.isGenerating = isGenerating;
+		this.interactionModeButton.disabled = isGenerating || this.isSavingInteractionMode;
+		if (isGenerating) { this.closeInteractionModeMenu(); }
 		const html = isGenerating
 			? '<i class="codicon codicon-debug-stop"></i>'
 			: '<i class="codicon codicon-arrow-right"></i>';
@@ -240,13 +254,15 @@ export class CleanSlateComposerView {
 
 	setExternalRuntime(agentName: string | undefined, logoPath?: Parameters<typeof FileAccess.asBrowserUri>[0], onModelSelect?: (anchor: HTMLElement) => void, monochromeLogo = false): void {
 		const external = !!agentName;
+		if (external) { this.closeInteractionModeMenu(); }
 		if (!external) { this.externalControls?.remove(); this.externalControls = undefined; }
 		if (!external) {
 			this.reasoningDropdown.onclick = () => this.options.onReasoningSelector(this.reasoningDropdown);
 			this.editModeChip.onclick = () => this.options.onEditModeSelector?.(this.editModeChip);
 		}
+		this.interactionModePicker.style.display = external || !this.options.onInteractionModeChange ? 'none' : '';
 		this.reasoningDropdown.style.display = external ? 'none' : '';
-		this.editModeChip.style.display = external || !this.options.onEditModeSelector ? 'none' : '';
+		this.editModeChip.style.display = external || this.interactionMode === 'chat' || !this.options.onEditModeSelector ? 'none' : '';
 		this.contextWindowButton.style.display = '';
 		this.planModeChip.style.display = 'none';
 		this.modelDropdown.classList.toggle('external-runtime', external);
@@ -282,8 +298,26 @@ export class CleanSlateComposerView {
 		this.reasoningDropdown.title = `Reasoning level: ${label}`;
 	}
 
+	updateInteractionMode(mode: 'agent' | 'chat'): void {
+		this.interactionMode = mode;
+		this.interactionModePicker.dataset.mode = mode;
+		const label = mode === 'chat' ? 'Chat' : 'Agent';
+		this.interactionModeLabel.textContent = label;
+		this.interactionModeIcon.className = `codicon codicon-${mode === 'chat' ? 'comment' : 'sparkle'}`;
+		this.interactionModeButton.setAttribute('aria-label', `Interaction mode: ${label}`);
+		for (const option of this.interactionModeMenu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')) {
+			option.setAttribute('aria-checked', String(option.dataset.mode === mode));
+		}
+		const external = this.modelDropdown.classList.contains('external-runtime');
+		this.editModeChip.style.display = external || mode === 'chat' || !this.options.onEditModeSelector ? 'none' : '';
+		if (mode === 'chat') {
+			this.planModeChip.style.display = 'none';
+			this.hideCommandPopup();
+		}
+	}
+
 	updatePlanMode(isActive: boolean): void {
-		if (this.modelDropdown?.classList.contains('external-runtime')) { this.planModeChip.style.display = 'none'; return; }
+		if (this.interactionMode === 'chat' || this.modelDropdown?.classList.contains('external-runtime')) { this.planModeChip.style.display = 'none'; return; }
 		this.planModeChip.classList.toggle('active', isActive);
 		this.planModeChip.style.display = isActive ? 'inline-flex' : 'none';
 		this.planModeChip.setAttribute('aria-pressed', isActive ? 'true' : 'false');
@@ -552,6 +586,7 @@ export class CleanSlateComposerView {
 	}
 
 	private buildRightFooter(rightFooter: HTMLElement): void {
+		this.buildInteractionModePicker(rightFooter);
 		this.sendButton = dom.append(rightFooter, dom.$('button.cleanSlate-send-button')) as HTMLButtonElement;
 		this.sendButton.type = 'button';
 		this.sendButton.setAttribute('aria-label', 'Send message');
@@ -564,6 +599,144 @@ export class CleanSlateComposerView {
 				this.options.onSubmit();
 			}
 		};
+	}
+
+	private buildInteractionModePicker(parent: HTMLElement): void {
+		const picker = this.interactionModePicker = dom.append(parent, dom.$('div.cleanSlate-interaction-mode'));
+		picker.style.display = this.options.onInteractionModeChange ? '' : 'none';
+		const menuId = `cleanslate-interaction-mode-${++CleanSlateComposerView.nextInteractionModeGroupId}`;
+		const trigger = this.interactionModeButton = dom.append(picker, dom.$<HTMLButtonElement>('button.interaction-mode-trigger'));
+		trigger.type = 'button';
+		trigger.setAttribute('aria-haspopup', 'menu');
+		trigger.setAttribute('aria-expanded', 'false');
+		trigger.setAttribute('aria-controls', menuId);
+		this.interactionModeIcon = dom.append(trigger, dom.$('i.codicon'));
+		this.interactionModeIcon.setAttribute('aria-hidden', 'true');
+		this.interactionModeLabel = dom.append(trigger, dom.$('span.interaction-mode-label'));
+		dom.append(trigger, dom.$('i.codicon.codicon-chevron-down')).setAttribute('aria-hidden', 'true');
+		trigger.onclick = event => {
+			event.preventDefault();
+			this.openInteractionModeMenu();
+		};
+		trigger.onkeydown = event => {
+			if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+				event.preventDefault();
+				this.openInteractionModeMenu(event.key === 'ArrowDown' ? 'first' : 'last');
+			}
+		};
+
+		const menu = this.interactionModeMenu = dom.append(picker, dom.$('div.interaction-mode-menu'));
+		menu.id = menuId;
+		menu.setAttribute('popover', 'auto');
+		menu.setAttribute('role', 'menu');
+		menu.setAttribute('aria-label', 'Interaction mode');
+		trigger.popoverTargetElement = menu;
+		dom.append(menu, dom.$('div.interaction-mode-heading')).textContent = 'Interaction mode';
+		for (const entry of [
+			{ mode: 'chat', label: 'Chat', icon: 'comment', description: 'Ask questions and explore your project' },
+			{ mode: 'agent', label: 'Agent', icon: 'sparkle', description: 'Make changes and run commands' }
+		] as const) {
+			const option = dom.append(menu, dom.$<HTMLButtonElement>('button.interaction-mode-option'));
+			option.type = 'button';
+			option.tabIndex = -1;
+			option.dataset.mode = entry.mode;
+			option.setAttribute('role', 'menuitemradio');
+			option.setAttribute('aria-label', entry.label);
+			dom.append(option, dom.$(`i.interaction-mode-option-icon.codicon.codicon-${entry.icon}`)).setAttribute('aria-hidden', 'true');
+			const copy = dom.append(option, dom.$('span.interaction-mode-copy'));
+			dom.append(copy, dom.$('span.interaction-mode-name')).textContent = entry.label;
+			const description = dom.append(copy, dom.$('span.interaction-mode-description'));
+			description.id = `${menuId}-${entry.mode}-description`;
+			description.textContent = entry.description;
+			option.setAttribute('aria-describedby', description.id);
+			dom.append(option, dom.$('i.interaction-mode-check.codicon.codicon-check')).setAttribute('aria-hidden', 'true');
+			option.onclick = () => {
+				this.closeInteractionModeMenu(true);
+				void this.selectInteractionMode(entry.mode);
+			};
+		}
+		menu.addEventListener('toggle', () => {
+			if (!menu.matches(':popover-open')) { this.closeInteractionModeMenu(); }
+		});
+		picker.addEventListener('focusout', event => {
+			if (!picker.contains(event.relatedTarget as Node | null)) { this.closeInteractionModeMenu(); }
+		});
+		menu.onkeydown = event => {
+			const options = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'));
+			const index = options.indexOf(menu.ownerDocument.activeElement as HTMLButtonElement);
+			if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+				event.preventDefault();
+				const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+				options[next]?.focus();
+			} else if (event.key === 'Escape') {
+				event.preventDefault();
+				event.stopPropagation();
+				this.closeInteractionModeMenu(true);
+			}
+		};
+		this.interactionModeError = dom.append(picker, dom.$('span.interaction-mode-error'));
+		this.interactionModeError.id = `${menuId}-error`;
+		this.interactionModeError.setAttribute('role', 'status');
+		trigger.setAttribute('aria-describedby', this.interactionModeError.id);
+		this.updateInteractionMode(this.interactionMode);
+	}
+
+	private openInteractionModeMenu(focus?: 'first' | 'last'): void {
+		if (this.interactionModeButton.disabled) { return; }
+		const menu = this.interactionModeMenu;
+		if (menu.matches(':popover-open')) {
+			this.closeInteractionModeMenu(true);
+			return;
+		}
+		this.hideCommandPopup();
+		menu.showPopover({ source: this.interactionModeButton });
+		const anchor = this.interactionModeButton.getBoundingClientRect();
+		const viewport = menu.ownerDocument.documentElement;
+		const gap = 8;
+		const margin = 12;
+		const left = Math.max(margin, Math.min(anchor.right - menu.offsetWidth, viewport.clientWidth - menu.offsetWidth - margin));
+		const top = anchor.top >= menu.offsetHeight + gap + margin ? anchor.top - menu.offsetHeight - gap : Math.max(margin, Math.min(anchor.bottom + gap, viewport.clientHeight - menu.offsetHeight - margin));
+		menu.style.left = `${Math.round(left)}px`;
+		menu.style.top = `${Math.round(top)}px`;
+		this.interactionModePicker.classList.add('is-open');
+		this.interactionModeButton.setAttribute('aria-expanded', 'true');
+		const options = menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]');
+		(focus === 'first' ? options[0] : focus === 'last' ? options[options.length - 1] : menu.querySelector<HTMLButtonElement>('[aria-checked="true"]'))?.focus();
+	}
+
+	private closeInteractionModeMenu(restoreFocus = false): void {
+		if (this.interactionModeMenu.matches(':popover-open')) { this.interactionModeMenu.hidePopover(); }
+		this.interactionModePicker.classList.remove('is-open');
+		this.interactionModeButton.setAttribute('aria-expanded', 'false');
+		if (restoreFocus) { this.interactionModeButton.focus(); }
+	}
+
+	private async selectInteractionMode(mode: 'agent' | 'chat'): Promise<void> {
+		if (this.isSavingInteractionMode || this.isGenerating || mode === this.interactionMode) return;
+		const picker = this.interactionModePicker;
+		const document = picker.ownerDocument;
+		const hadFocus = picker.contains(document.activeElement);
+		const previous = this.interactionMode;
+		this.isSavingInteractionMode = true;
+		picker.setAttribute('aria-busy', 'true');
+		picker.removeAttribute('aria-invalid');
+		this.interactionModeButton.disabled = true;
+		this.interactionModeError.textContent = '';
+		try {
+			await this.options.onInteractionModeChange?.(mode);
+			this.updateInteractionMode(mode);
+		} catch (error) {
+			this.updateInteractionMode(previous);
+			picker.setAttribute('aria-invalid', 'true');
+			this.interactionModeError.textContent = error instanceof Error && error.message ? error.message : 'Unable to change mode.';
+		} finally {
+			this.isSavingInteractionMode = false;
+			picker.removeAttribute('aria-busy');
+			this.interactionModeButton.disabled = this.isGenerating;
+			if (hadFocus && document.activeElement === document.body && !this.interactionModeButton.disabled && picker.style.display !== 'none') {
+				this.interactionModeButton.focus();
+			}
+		}
 	}
 
 	private buildAgentSelector(): void {

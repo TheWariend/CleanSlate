@@ -18,6 +18,7 @@ import {
 	IBrowserViewKeyDownEvent,
 	IBrowserViewTitleChangeEvent,
 	IBrowserViewFaviconChangeEvent,
+	IBrowserViewBackgroundColorChangeEvent,
 	IBrowserViewNewPageRequest,
 	IBrowserViewDevToolsStateEvent,
 	IBrowserViewService,
@@ -63,6 +64,7 @@ export interface IBrowserViewWorkbenchService {
 	 * @returns A browser view model that proxies to the main process
 	 */
 	getOrCreateBrowserViewModel(id: string, sessionGroupId?: string): Promise<IBrowserViewModel>;
+	getNativeBrowserTabs(): Promise<readonly { id: string; url: string; title: string; loading: boolean }[]>;
 
 	/**
 	 * Clear all storage data for the global browser session
@@ -81,10 +83,12 @@ export interface IBrowserViewWorkbenchService {
  * This model proxies calls to the main process browser view service using its unique ID.
  */
 export interface IBrowserViewModel extends IDisposable {
+	readonly nativeWindow?: boolean;
 	readonly id: string;
 	readonly url: string;
 	readonly title: string;
 	readonly favicon: string | undefined;
+	readonly pageBackgroundColor: string | undefined;
 	readonly screenshot: VSBuffer | undefined;
 	readonly loading: boolean;
 	readonly focused: boolean;
@@ -105,6 +109,7 @@ export interface IBrowserViewModel extends IDisposable {
 	readonly onDidKeyCommand: Event<IBrowserViewKeyDownEvent>;
 	readonly onDidChangeTitle: Event<IBrowserViewTitleChangeEvent>;
 	readonly onDidChangeFavicon: Event<IBrowserViewFaviconChangeEvent>;
+	readonly onDidChangeBackgroundColor: Event<IBrowserViewBackgroundColorChangeEvent>;
 	readonly onDidRequestNewPage: Event<IBrowserViewNewPageRequest>;
 	readonly onDidFindInPage: Event<IBrowserViewFindInPageResult>;
 	readonly onDidChangeVisibility: Event<IBrowserViewVisibilityEvent>;
@@ -113,6 +118,7 @@ export interface IBrowserViewModel extends IDisposable {
 	readonly onWillDispose: Event<void>;
 
 	initialize(): Promise<void>;
+	showPasswords(): Promise<void>;
 
 	layout(bounds: IBrowserViewBounds): Promise<void>;
 	setVisible(visible: boolean): Promise<void>;
@@ -147,6 +153,7 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 	private _url: string = '';
 	private _title: string = '';
 	private _favicon: string | undefined = undefined;
+	private _pageBackgroundColor: string | undefined;
 	private _screenshot: VSBuffer | undefined = undefined;
 	private _loading: boolean = false;
 	private _focused: boolean = false;
@@ -157,6 +164,7 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 	private _annotationActive: boolean = false;
 	private _error: IBrowserViewLoadError | undefined = undefined;
 	private _storageScope: BrowserViewStorageScope = BrowserViewStorageScope.Ephemeral;
+	private _nativeWindow = false;
 
 	private readonly _onWillDispose = this._register(new Emitter<void>());
 	readonly onWillDispose: Event<void> = this._onWillDispose.event;
@@ -180,6 +188,7 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 	get url(): string { return this._url; }
 	get title(): string { return this._title; }
 	get favicon(): string | undefined { return this._favicon; }
+	get pageBackgroundColor(): string | undefined { return this._pageBackgroundColor; }
 	get loading(): boolean { return this._loading; }
 	get focused(): boolean { return this._focused; }
 	get visible(): boolean { return this._visible; }
@@ -190,6 +199,7 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 	get screenshot(): VSBuffer | undefined { return this._screenshot; }
 	get error(): IBrowserViewLoadError | undefined { return this._error; }
 	get storageScope(): BrowserViewStorageScope { return this._storageScope; }
+	get nativeWindow(): boolean { return this._nativeWindow; }
 
 	get onDidNavigate(): Event<IBrowserViewNavigationEvent> {
 		return this.browserViewService.onDynamicDidNavigate(this.id);
@@ -217,6 +227,10 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 
 	get onDidChangeFavicon(): Event<IBrowserViewFaviconChangeEvent> {
 		return this.browserViewService.onDynamicDidChangeFavicon(this.id);
+	}
+
+	get onDidChangeBackgroundColor(): Event<IBrowserViewBackgroundColorChangeEvent> {
+		return this.browserViewService.onDynamicDidChangeBackgroundColor(this.id);
 	}
 
 	get onDidRequestNewPage(): Event<IBrowserViewNewPageRequest> {
@@ -265,8 +279,10 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 		this._canGoForward = state.canGoForward;
 		this._screenshot = state.lastScreenshot;
 		this._favicon = state.lastFavicon;
+		this._pageBackgroundColor = state.pageBackgroundColor;
 		this._error = state.lastError;
 		this._storageScope = state.storageScope;
+		this._nativeWindow = state.nativeWindow === true;
 
 		// Set up state synchronization
 
@@ -300,6 +316,9 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 
 		this._register(this.onDidChangeFavicon(e => {
 			this._favicon = e.favicon;
+		}));
+		this._register(this.onDidChangeBackgroundColor(e => {
+			this._pageBackgroundColor = e.color;
 		}));
 
 		this._register(this.onDidChangeFocus(({ focused }) => {
@@ -355,6 +374,10 @@ export class BrowserViewModel extends Disposable implements IBrowserViewModel {
 	async reload(): Promise<void> {
 		this.logNavigationTelemetry('reload', this._url);
 		return this.browserViewService.reload(this.id);
+	}
+
+	async showPasswords(): Promise<void> {
+		await this.browserViewService.showPasswords(this.id);
 	}
 
 	async toggleDevTools(): Promise<void> {

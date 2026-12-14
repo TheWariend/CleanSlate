@@ -79,6 +79,7 @@ const vscodeResourceIncludes = [
 	'out-build/vs/workbench/browser/parts/editor/media/*.png',
 	'out-build/vs/workbench/contrib/debug/browser/media/*.png',
 	'out-build/vs/workbench/contrib/cleanSlate/browser/media/*.{png,svg}',
+	'out-build/vs/workbench/contrib/cleanSlate/browser/media/plugins/*.{png,svg}',
 
 	// External Terminal
 	'out-build/vs/workbench/contrib/externalTerminal/**/*.scpt',

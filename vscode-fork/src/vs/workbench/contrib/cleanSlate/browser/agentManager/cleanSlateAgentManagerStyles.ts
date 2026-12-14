@@ -75,6 +75,7 @@ registerThemingParticipant((_theme, collector) => {
 		}
 
 		.cleanSlate-agent-manager-surface {
+			--cleanSlate-workspace-canvas-inset: 6px;
 			--cleanSlate-agent-manager-nav-width: 320px;
 			--cleanSlate-agent-manager-right-width: 440px;
 			--cleanSlate-agent-manager-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -140,11 +141,76 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-agent-manager-surface.integrated-titlebar {
 			--cleanSlate-agent-workspace-titlebar-height: 40px;
 			--cleanSlate-agent-manager-titlebar-content-left: calc(var(--cleanSlate-agent-manager-nav-width) + 18px);
+			--cleanSlate-agent-manager-compact-titlebar-left: 128px;
 			grid-template-rows: var(--cleanSlate-agent-workspace-titlebar-height) minmax(0, 1fr);
+			transition: grid-template-rows 220ms var(--cleanSlate-agent-manager-ease);
+		}
+
+		.cleanSlate-agent-manager-surface.integrated-titlebar:has(> .cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav) {
+			--cleanSlate-agent-manager-compact-titlebar-left: 188px;
 		}
 
 		.cleanSlate-agent-manager-surface.integrated-titlebar.nav-collapsed {
-			--cleanSlate-agent-manager-titlebar-content-left: 128px;
+			--cleanSlate-agent-manager-titlebar-content-left: var(--cleanSlate-agent-manager-compact-titlebar-left);
+		}
+
+		.cleanSlate-browser-chrome-reveal {
+			display: none;
+			position: absolute;
+			top: 0;
+			left: 0;
+			right: 0;
+			height: 4px;
+			z-index: 10;
+			-webkit-app-region: no-drag;
+		}
+
+		.integrated-titlebar.browser-mode.nav-collapsed:not(.settings-panel-open) > .cleanSlate-browser-chrome-reveal {
+			display: block;
+		}
+
+		.cleanSlate-agent-manager-surface.integrated-titlebar.browser-chrome-hidden {
+			--cleanSlate-agent-workspace-titlebar-height: 12px;
+		}
+
+		.browser-chrome-hidden > .cleanSlate-browser-chrome-reveal {
+			height: 14px;
+			cursor: default;
+		}
+
+		.cleanSlate-browser-chrome-reveal::after {
+			content: '';
+			position: absolute;
+			top: 4px;
+			left: calc(50% - 18px);
+			width: 36px;
+			height: 3px;
+			border-radius: 2px;
+			background: var(--vscode-descriptionForeground);
+			opacity: 0;
+			transition: opacity 160ms ease;
+		}
+
+		.browser-chrome-hidden > .cleanSlate-browser-chrome-reveal::after {
+			opacity: .55;
+		}
+
+		.integrated-titlebar > .cleanSlate-agent-manager-integrated-titlebar-nav,
+		.integrated-titlebar > .cleanSlate-agent-manager-integrated-titlebar-main {
+			transition: opacity 160ms ease, transform 220ms var(--cleanSlate-agent-manager-ease), visibility 0s;
+		}
+
+		.integrated-titlebar > .cleanSlate-agent-manager-integrated-titlebar-main {
+			overflow: hidden;
+		}
+
+		.browser-chrome-hidden > .cleanSlate-agent-manager-integrated-titlebar-nav,
+		.browser-chrome-hidden > .cleanSlate-agent-manager-integrated-titlebar-main {
+			visibility: hidden;
+			opacity: 0;
+			transform: translateY(-8px);
+			pointer-events: none;
+			transition: opacity 160ms ease, transform 220ms var(--cleanSlate-agent-manager-ease), visibility 0s 220ms;
 		}
 
 		.cleanSlate-agent-manager-surface.right-pane-visible {
@@ -173,7 +239,7 @@ registerThemingParticipant((_theme, collector) => {
 			box-sizing: border-box;
 			border-right: 0;
 			border-bottom: none;
-			background: var(--cleanSlate-agent-manager-nav-bg);
+			background: transparent;
 			-webkit-app-region: drag;
 		}
 
@@ -217,6 +283,54 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-nav-toggle-inline:hover {
 			background: var(--vscode-toolbar-hoverBackground);
 			color: var(--vscode-foreground);
+		}
+
+		.cleanSlate-agent-manager-history-nav {
+			display: flex;
+			flex: none;
+			align-items: center;
+			gap: 4px;
+		}
+
+		.cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav {
+			position: absolute;
+			top: 3px;
+			right: 10px;
+		}
+
+		.nav-collapsed > .cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav {
+			right: auto;
+			left: 116px;
+		}
+
+		.cleanSlate-agent-manager-history-button {
+			display: grid;
+			place-items: center;
+			width: 28px;
+			height: 28px;
+			padding: 0;
+			border: 0;
+			border-radius: 6px;
+			background: transparent;
+			color: var(--vscode-descriptionForeground);
+			cursor: pointer;
+			-webkit-app-region: no-drag;
+		}
+
+		.cleanSlate-agent-manager-history-button:hover:not(:disabled) {
+			background: var(--vscode-toolbar-hoverBackground);
+			color: var(--vscode-foreground);
+		}
+
+		.cleanSlate-agent-manager-history-button:disabled {
+			opacity: .45;
+			cursor: default;
+		}
+
+		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-history-button:focus-visible,
+		.cleanSlate-agent-manager-host-active .cleanSlate-agent-manager-history-button:focus-visible {
+			outline: 1px solid var(--vscode-focusBorder) !important;
+			outline-offset: -2px;
 		}
 
 		.cleanSlate-agent-manager-surface ::-webkit-scrollbar {
@@ -323,7 +437,7 @@ registerThemingParticipant((_theme, collector) => {
 				align-items: stretch;
 				position: relative;
 				overflow: hidden;
-				margin: 0 6px 6px 0;
+				margin: 0 var(--cleanSlate-workspace-canvas-inset) var(--cleanSlate-workspace-canvas-inset) 0;
 				border-radius: var(--cleanSlate-workspace-canvas-radius);
 				background: var(--cleanSlate-agent-manager-surface-bg);
 			}
@@ -395,9 +509,8 @@ registerThemingParticipant((_theme, collector) => {
 			overflow: hidden;
 			visibility: hidden;
 			opacity: 0;
-			transform: translateX(12px);
 			pointer-events: none;
-			will-change: opacity, transform;
+			will-change: opacity;
 		}
 
 		.cleanSlate-agent-manager-surface.integrated-titlebar .cleanSlate-agent-manager-right-pane {
@@ -407,9 +520,6 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-agent-manager-surface.right-pane-visible .cleanSlate-agent-manager-right-pane {
 			visibility: visible;
 			opacity: 1;
-			/* Editor pickers use viewport coordinates. A transform, even zero,
-			 * makes fixed descendants relative to this pane and clips them. */
-			transform: none;
 			will-change: auto;
 			pointer-events: auto;
 		}
@@ -1342,6 +1452,74 @@ registerThemingParticipant((_theme, collector) => {
 				opacity: 0.82;
 			}
 
+			.cleanSlate-agent-manager-section-label.terminal-project-heading {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				padding-block: 6px 4px;
+			}
+
+			.terminal-project-heading .cleanSlate-workspace-terminal-action {
+				width: 20px;
+				height: 20px;
+			}
+
+			.terminal-mode .cleanSlate-agent-manager-project {
+				grid-template-columns: 18px minmax(0, 1fr) 22px;
+			}
+
+			.terminal-mode .cleanSlate-agent-manager-project-new-chat {
+				display: none;
+			}
+
+			.terminal-mode .cleanSlate-agent-manager-project.active:not(:hover):has(+ .cleanSlate-agent-manager-project-chats .cleanSlate-terminal-sidebar-tab.active) {
+				background: transparent;
+			}
+
+			.cleanSlate-terminal-sidebar-tab {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				width: 100%;
+				min-width: 0;
+				min-height: 25px;
+				padding: 0 8px;
+				border: 0;
+				border-radius: 5px;
+				background: transparent;
+				color: var(--cleanSlate-agent-manager-text-soft);
+				font: inherit;
+				font-size: 12px;
+				text-align: left;
+				cursor: pointer;
+			}
+
+			.cleanSlate-terminal-sidebar-tab:hover {
+				background: var(--cleanSlate-agent-manager-hover-bg);
+			}
+
+			.cleanSlate-terminal-sidebar-tab.active {
+				background: var(--cleanSlate-agent-manager-active-bg);
+				color: var(--cleanSlate-agent-manager-text);
+			}
+
+			.cleanSlate-terminal-sidebar-tab .cleanSlate-terminal-mark {
+				font-size: 13px;
+			}
+
+			.cleanSlate-terminal-sidebar-label {
+				flex: 1;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+
+			.cleanSlate-terminal-sidebar-count {
+				color: var(--cleanSlate-agent-manager-text-muted);
+				font-size: 11px;
+				font-variant-numeric: tabular-nums;
+			}
+
 			.cleanSlate-agent-manager-project-group {
 				min-width: 0;
 				margin-bottom: 3px;
@@ -1941,7 +2119,8 @@ registerThemingParticipant((_theme, collector) => {
 
 		.cleanSlate-agent-manager-thread-close,
 		.cleanSlate-agent-manager-new-thread,
-		.cleanSlate-agent-manager-new-browser {
+		.cleanSlate-agent-manager-new-browser,
+		.cleanSlate-agent-manager-terminal-launcher {
 			display: inline-flex;
 			align-items: center;
 			justify-content: center;
@@ -1969,14 +2148,16 @@ registerThemingParticipant((_theme, collector) => {
 		}
 
 		.cleanSlate-agent-manager-new-thread,
-		.cleanSlate-agent-manager-new-browser {
+		.cleanSlate-agent-manager-new-browser,
+		.cleanSlate-agent-manager-terminal-launcher {
 			width: 30px;
 			height: 30px;
 		}
 
 		.cleanSlate-agent-manager-thread-close:hover,
 		.cleanSlate-agent-manager-new-thread:hover,
-		.cleanSlate-agent-manager-new-browser:hover {
+		.cleanSlate-agent-manager-new-browser:hover,
+		.cleanSlate-agent-manager-terminal-launcher:hover {
 			background: var(--cleanSlate-agent-manager-hover-bg);
 			color: var(--cleanSlate-agent-manager-text);
 		}
@@ -1984,18 +2165,314 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-thread-select:focus-visible,
 		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-thread-close:focus-visible,
 		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-new-thread:focus-visible,
-		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-new-browser:focus-visible {
+		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-new-browser:focus-visible,
+		.cleanSlate-agent-manager-surface .cleanSlate-agent-manager-terminal-launcher:focus-visible,
+		.cleanSlate-agent-manager-surface .cleanSlate-terminal-sidebar-tab:focus-visible,
+		.cleanSlate-agent-manager-surface .cleanSlate-workspace-terminal-project:focus-visible,
+		.cleanSlate-agent-manager-surface .cleanSlate-workspace-terminal-action:focus-visible {
 			outline: 1px solid var(--vscode-focusBorder) !important;
 			outline-offset: -2px;
 		}
 
 		.cleanSlate-agent-manager-chat[hidden],
+		.cleanSlate-workspace-terminals[hidden],
+		.cleanSlate-workspace-terminal-toolbar[hidden],
+		.cleanSlate-workspace-terminal-action[hidden],
 		.cleanSlate-workspace-browser[hidden],
 		.cleanSlate-workspace-browser-message[hidden],
 		.cleanSlate-browser-start[hidden],
 		.cleanSlate-workspace-browser-address[hidden],
 		.cleanSlate-agent-manager-thread-close[hidden] {
 			display: none !important;
+		}
+
+		.cleanSlate-workspace-terminals,
+		.cleanSlate-workspace-terminal-pane {
+			display: flex;
+			flex-direction: column;
+			min-width: 0;
+			min-height: 0;
+			overflow: hidden;
+		}
+
+		.cleanSlate-workspace-terminals {
+			flex: 1;
+			border-radius: inherit;
+		}
+
+		.cleanSlate-workspace-terminal-toolbar-host {
+			display: none;
+			flex: 1 1 0;
+			min-width: 0;
+		}
+
+		.cleanSlate-workspace-terminal-toolbar-host:has(> .cleanSlate-workspace-terminal-toolbar:not([hidden])) {
+			display: flex;
+			align-self: stretch;
+		}
+
+		.cleanSlate-agent-manager-header:has(> .cleanSlate-workspace-terminal-toolbar-host > :not([hidden])) > .cleanSlate-agent-manager-titlebar,
+		.terminal-mode .cleanSlate-agent-manager-header-actions > .cleanSlate-agent-manager-right-tab-add {
+			display: none;
+		}
+
+		.cleanSlate-workspace-terminal-toolbar {
+			display: flex;
+			align-items: center;
+			flex: 1 1 auto;
+			min-width: 0;
+			gap: 6px;
+		}
+
+		.cleanSlate-agent-manager-surface.terminal-mode {
+			--cleanSlate-terminal-background: var(--vscode-terminal-background, var(--cleanSlate-agent-manager-panel-bg));
+			--cleanSlate-terminal-chrome: color-mix(in srgb, var(--cleanSlate-agent-manager-text) 6%, var(--cleanSlate-terminal-background));
+		}
+
+		.cleanSlate-workspace-terminal-project-title,
+		.cleanSlate-workspace-terminal-pane-title,
+		.cleanSlate-workspace-terminal-pane-directory,
+		.cleanSlate-workspace-terminal-pane-branch {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		.cleanSlate-workspace-terminal-project {
+			display: inline-flex;
+			align-items: center;
+			gap: 7px;
+			flex: 0 1 auto;
+			min-width: 0;
+			max-width: min(190px, 38%);
+			height: 29px;
+			padding: 0 9px;
+			border: 1px solid transparent;
+			border-radius: 7px;
+			background: color-mix(in srgb, var(--cleanSlate-agent-manager-text) 8%, var(--cleanSlate-agent-manager-surface-bg));
+			color: var(--cleanSlate-agent-manager-text);
+			font: 500 12px var(--vscode-font-family);
+			cursor: pointer;
+			-webkit-app-region: no-drag;
+		}
+
+		.cleanSlate-workspace-terminal-project:hover {
+			background: color-mix(in srgb, var(--cleanSlate-agent-manager-text) 12%, var(--cleanSlate-agent-manager-surface-bg));
+		}
+
+		.cleanSlate-workspace-terminal-project .codicon {
+			flex: 0 0 auto;
+			font-size: 13px;
+			color: var(--cleanSlate-agent-manager-text-muted);
+		}
+
+		.cleanSlate-workspace-terminal-tabs {
+			flex: 0 1 auto;
+			align-self: stretch;
+			align-items: flex-end;
+			max-width: none;
+			gap: 4px;
+		}
+
+		.cleanSlate-workspace-terminal-tabs:empty {
+			display: none;
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-tab {
+			flex: 0 0 auto;
+			width: auto;
+			min-width: 0;
+			max-width: 248px;
+			height: 35px;
+			border-radius: 9px 9px 0 0;
+			background: transparent;
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-tab:only-child {
+			flex-shrink: 1;
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-tab:hover {
+			background: color-mix(in srgb, var(--cleanSlate-agent-manager-text) 8%, var(--cleanSlate-agent-manager-surface-bg));
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-tab.active {
+			border-color: var(--vscode-contrastBorder, transparent);
+			background: var(--cleanSlate-terminal-chrome);
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-select {
+			gap: 8px;
+			padding-inline: 10px 5px;
+			font-weight: 500;
+		}
+
+		.cleanSlate-workspace-terminal-tabs .cleanSlate-agent-manager-thread-close {
+			width: 19px;
+			height: 19px;
+			margin-right: 4px;
+			border-radius: 4px;
+		}
+
+		.cleanSlate-terminal-mark {
+			display: inline-grid;
+			place-items: center;
+			flex: 0 0 auto;
+			width: 15px;
+			height: 15px;
+			font-size: 14px;
+			color: var(--cleanSlate-agent-manager-text-muted);
+		}
+
+		.cleanSlate-terminal-mark[data-terminal-agent] {
+			background-color: currentColor;
+			mask-repeat: no-repeat;
+			mask-position: center;
+			mask-size: contain;
+			color: var(--cleanSlate-agent-manager-text);
+		}
+
+		.cleanSlate-terminal-mark[data-terminal-agent="claude"] {
+			color: #cc795d;
+		}
+
+		.cleanSlate-terminal-mark[data-terminal-agent="cleanslate"] {
+			/* The app icon includes transparent padding around the faceted mark. */
+			mask-size: 210%;
+			mask-mode: luminance;
+		}
+
+		.cleanSlate-workspace-terminal-actions,
+		.cleanSlate-workspace-terminal-pane-actions {
+			display: flex;
+			gap: 2px;
+			flex: 0 0 auto;
+		}
+
+		.cleanSlate-workspace-terminal-actions {
+			margin-inline-start: auto;
+		}
+
+		.cleanSlate-workspace-terminal-action {
+			display: inline-grid;
+			place-items: center;
+			flex: 0 0 auto;
+			width: 24px;
+			height: 24px;
+			padding: 0;
+			border: 0;
+			border-radius: 5px;
+			background: transparent;
+			color: var(--cleanSlate-agent-manager-text-muted);
+			cursor: pointer;
+			-webkit-app-region: no-drag;
+		}
+
+		.cleanSlate-workspace-terminal-action:hover {
+			background: var(--cleanSlate-agent-manager-hover-bg);
+			color: var(--cleanSlate-agent-manager-text);
+		}
+
+		.cleanSlate-workspace-terminal-viewport,
+		.cleanSlate-workspace-terminal-host {
+			position: relative;
+			flex: 1 1 0;
+			min-width: 0;
+			min-height: 0;
+			background: var(--cleanSlate-terminal-background);
+		}
+
+		.cleanSlate-workspace-terminal-viewport {
+			overflow: auto;
+			border: 1px solid var(--cleanSlate-agent-manager-border);
+			border-radius: inherit;
+		}
+
+		.cleanSlate-workspace-terminal-host {
+			margin: 4px 7px 3px;
+			overflow: hidden;
+		}
+
+		.cleanSlate-workspace-terminal-pane {
+			width: 100%;
+			height: 100%;
+		}
+
+		.cleanSlate-workspace-terminal-pane-header {
+			display: flex;
+			align-items: center;
+			gap: 7px;
+			flex: 0 0 34px;
+			min-width: 0;
+			padding: 0 6px 0 10px;
+			border-bottom: 1px solid var(--cleanSlate-agent-manager-border);
+			background: var(--cleanSlate-agent-manager-surface-bg);
+			font-size: 12px;
+			color: var(--cleanSlate-agent-manager-text-muted);
+		}
+
+		.cleanSlate-workspace-terminal-pane.active .cleanSlate-workspace-terminal-pane-header {
+			background: var(--cleanSlate-terminal-chrome);
+		}
+
+		.cleanSlate-workspace-terminal-pane-title {
+			flex: 0 1 auto;
+			font-weight: 600;
+		}
+
+		.cleanSlate-workspace-terminal-pane-context {
+			display: flex;
+			align-items: baseline;
+			flex: 1 1 0;
+			min-width: 0;
+			color: var(--cleanSlate-agent-manager-text-muted);
+		}
+
+		.cleanSlate-workspace-terminal-pane-directory {
+			direction: rtl;
+			text-align: left;
+		}
+
+		.cleanSlate-workspace-terminal-pane-branch {
+			max-width: 60%;
+		}
+
+		.cleanSlate-workspace-terminal-pane-branch:empty {
+			display: none;
+		}
+
+		.cleanSlate-workspace-terminal-pane-branch::before {
+			content: '·';
+			margin-inline: 6px;
+		}
+
+		.cleanSlate-workspace-terminal-pane.active .cleanSlate-workspace-terminal-pane-title {
+			color: var(--cleanSlate-agent-manager-text);
+		}
+
+		.cleanSlate-workspace-terminal-viewport .monaco-sash:not(.hover):not(.active)::before {
+			background: var(--cleanSlate-agent-manager-border);
+		}
+
+		.cleanSlate-workspace-terminal-viewport .monaco-sash.vertical:not(.hover):not(.active)::before {
+			width: 1px;
+			left: calc(50% - .5px);
+		}
+
+		.cleanSlate-workspace-terminal-viewport .monaco-sash.horizontal:not(.hover):not(.active)::before {
+			height: 1px;
+			top: calc(50% - .5px);
+		}
+
+		.cleanSlate-workspace-terminal-status {
+			display: grid;
+			place-items: center;
+			min-height: 100%;
+			padding: 12px;
+			box-sizing: border-box;
+			color: var(--cleanSlate-agent-manager-text-muted);
+			font-size: 12px;
 		}
 
 		.cleanSlate-workspace-browser {
@@ -2010,6 +2487,14 @@ registerThemingParticipant((_theme, collector) => {
 
 		.cleanSlate-agent-manager-surface.browser-mode,
 		.browser-mode .cleanSlate-agent-manager-integrated-titlebar-main { background: var(--cleanSlate-agent-manager-nav-bg); }
+
+		.cleanSlate-agent-manager-right-pane.browser-chat {
+			border-radius: var(--cleanSlate-workspace-canvas-radius);
+		}
+
+		.integrated-titlebar.browser-mode > .cleanSlate-agent-manager-right-pane.browser-chat {
+			margin: 0 var(--cleanSlate-workspace-canvas-inset) var(--cleanSlate-workspace-canvas-inset) 0;
+		}
 
 		.cleanSlate-workspace-browser-toolbar {
 			display: flex;
@@ -2424,7 +2909,6 @@ registerThemingParticipant((_theme, collector) => {
 		}
 
 			.cleanSlate-agent-manager-chat.cleanSlate-chat-view {
-				--cleanSlate-agent-manager-bottom-height: 150px;
 				--cleanSlate-agent-manager-content-width: 1080px;
 				flex: 1 1 0;
 				width: 100%;
@@ -2512,7 +2996,7 @@ registerThemingParticipant((_theme, collector) => {
 				display: none;
 				min-width: 0;
 				min-height: 0;
-				background: var(--vscode-editor-background);
+				background: var(--cleanSlate-agent-manager-nav-bg);
 				pointer-events: all;
 				overflow: hidden;
 			}
@@ -2520,6 +3004,29 @@ registerThemingParticipant((_theme, collector) => {
 			.cleanSlate-agent-manager-settings-overlay.visible {
 				display: block;
 			}
+
+		/* Tint the sidebar and titlebar once across the entire settings surface. */
+		.cleanSlate-agent-manager-settings-overlay .cleanSlate-settings-sidebar {
+			background: transparent;
+		}
+
+		/* Remove the app layers behind Settings so the sidebar reveals native material. */
+		.settings-panel-open > .cleanSlate-agent-manager-nav,
+		.settings-panel-open > .cleanSlate-agent-manager-main,
+		.settings-panel-open > .cleanSlate-agent-manager-right-pane,
+		.settings-panel-open > .cleanSlate-agent-manager-integrated-titlebar-nav,
+		.settings-panel-open > .cleanSlate-agent-manager-integrated-titlebar-main,
+		.settings-panel-open > .cleanSlate-agent-manager-resize-handle,
+		.settings-panel-open > .cleanSlate-agent-manager-right-resize-handle,
+		.settings-panel-open > .cleanSlate-agent-manager-startup-loading {
+			visibility: hidden;
+			pointer-events: none;
+		}
+
+		.cleanSlate-agent-manager-settings-overlay .cleanSlate-settings-content {
+			margin: var(--cleanSlate-agent-workspace-titlebar-height, 6px) var(--cleanSlate-workspace-canvas-inset, 6px) var(--cleanSlate-workspace-canvas-inset, 6px) 0;
+			border-radius: var(--cleanSlate-workspace-canvas-radius, 12px);
+		}
 
 			.cleanSlate-agent-manager-settings-save-status {
 				position: absolute;
@@ -2574,15 +3081,15 @@ registerThemingParticipant((_theme, collector) => {
 				min-height: 0;
 				min-width: 0;
 				display: grid;
-				grid-template-columns: 320px minmax(0, 1fr);
+				grid-template-columns: var(--cleanSlate-agent-manager-nav-width, 320px) minmax(0, 1fr);
 				overflow: hidden;
 			}
 
 			.cleanSlate-settings-sidebar {
 				box-sizing: border-box;
 				padding: 64px 12px 24px;
-				background: var(--vscode-sideBar-background);
-				border-right: 1px solid var(--vscode-editorGroup-border, var(--vscode-sideBar-border));
+				background: var(--cleanSlate-agent-manager-nav-bg, var(--cleanSlate-sidebar-background, var(--vscode-sideBar-background)));
+				border-right: 0;
 				overflow-y: auto;
 				scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
 				scrollbar-width: thin;
@@ -2632,12 +3139,13 @@ registerThemingParticipant((_theme, collector) => {
 			gap: 10px;
 			padding: 0 10px;
 			border: 0;
-			border-radius: 5px;
+			border-radius: var(--cleanSlate-agent-manager-row-radius, 7px);
 			background: transparent;
 			color: var(--vscode-descriptionForeground);
 			text-align: left;
 			font: inherit;
 			cursor: pointer;
+			transition: background-color 120ms ease, color 120ms ease;
 		}
 
 		.cleanSlate-settings-nav-item:hover {
@@ -2646,9 +3154,18 @@ registerThemingParticipant((_theme, collector) => {
 		}
 
 		.cleanSlate-settings-nav-item.active {
-			background: var(--vscode-list-activeSelectionBackground, color-mix(in srgb, var(--vscode-focusBorder) 18%, transparent));
-			color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
-			box-shadow: inset 2px 0 0 var(--vscode-focusBorder);
+			background: var(--cleanSlate-agent-manager-active-bg, var(--vscode-list-inactiveSelectionBackground, color-mix(in srgb, var(--vscode-foreground) 10%, transparent)));
+			color: var(--vscode-foreground);
+		}
+
+		.cleanSlate-settings-nav-item:focus-visible,
+		.cleanSlate-settings-back:focus-visible {
+			outline: 1px solid var(--vscode-focusBorder) !important;
+			outline-offset: -1px;
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			.cleanSlate-settings-nav-item { transition: none; }
 		}
 
 			.cleanSlate-settings-content {
@@ -2658,6 +3175,7 @@ registerThemingParticipant((_theme, collector) => {
 				overflow-y: auto;
 				overflow-x: hidden;
 				padding: 56px 48px 160px;
+				background: var(--cleanSlate-agent-manager-panel-bg, var(--vscode-editor-background));
 				scroll-behavior: smooth;
 				scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
 				scrollbar-width: thin;
@@ -2733,7 +3251,7 @@ registerThemingParticipant((_theme, collector) => {
 
 			.cleanSlate-settings-group {
 				min-width: 0;
-				background: color-mix(in srgb, var(--vscode-foreground) 4.5%, transparent);
+				background: var(--cs-surface, var(--vscode-input-background));
 				border-radius: 12px;
 				overflow: visible;
 			}
@@ -2790,7 +3308,7 @@ registerThemingParticipant((_theme, collector) => {
 			background: var(--vscode-input-background);
 			color: var(--vscode-input-foreground);
 			border: 1px solid var(--vscode-input-border, transparent);
-			border-radius: 5px;
+			border-radius: 8px;
 			font-size: 12px;
 			font-family: var(--vscode-font-family);
 			outline: none;
@@ -3065,16 +3583,6 @@ registerThemingParticipant((_theme, collector) => {
 			display: none;
 		}
 
-		.cleanSlate-agent-manager-main > .cleanSlate-agent-manager-chat:has(> .cleanSlate-agent-manager-transcript .cleanSlate-chat-messages:empty) > .cleanSlate-agent-manager-agent-carousel {
-			position: relative;
-			left: auto;
-			bottom: auto;
-			transform: none;
-			order: -1;
-			flex: 0 0 auto;
-			margin-bottom: 24px;
-		}
-
 			.cleanSlate-agent-manager-bottom .cleanSlate-chat-input-container {
 				flex: 0 0 auto;
 				width: 100%;
@@ -3315,7 +3823,7 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-agent-manager-agent-carousel {
 			position: absolute;
 			left: 50%;
-			bottom: calc(var(--cleanSlate-agent-manager-bottom-height, 150px) + 34px);
+			bottom: calc(100% + 24px);
 			transform: translateX(-50%);
 			z-index: 1000001;
 			width: 216px;
@@ -3478,6 +3986,11 @@ registerThemingParticipant((_theme, collector) => {
 			}
 		}
 
+		@keyframes cleanSlateAgentManagerFadeIn {
+			from { opacity: 0; }
+			to { opacity: 1; }
+		}
+
 		@media (prefers-reduced-motion: no-preference) {
 			.returning-to-thread:not(.browser-mode) .cleanSlate-agent-manager-nav {
 				animation: cleanSlateThreadSidebarEnter 280ms var(--cleanSlate-agent-manager-ease) backwards;
@@ -3493,7 +4006,8 @@ registerThemingParticipant((_theme, collector) => {
 			}
 
 			.cleanSlate-agent-manager-surface {
-				animation: cleanSlateAgentManagerSurfaceEnter 180ms var(--cleanSlate-agent-manager-ease);
+				/* Fixed-position pickers use viewport coordinates while the surface opens. */
+				animation: cleanSlateAgentManagerFadeIn 180ms var(--cleanSlate-agent-manager-ease);
 			}
 
 			.cleanSlate-agent-manager-nav,
@@ -3521,6 +4035,9 @@ registerThemingParticipant((_theme, collector) => {
 
 		@media (prefers-reduced-motion: reduce) {
 			.cleanSlate-browser-start,
+			.cleanSlate-browser-chrome-reveal::after,
+			.cleanSlate-agent-manager-integrated-titlebar-nav,
+			.cleanSlate-agent-manager-integrated-titlebar-main,
 			.cleanSlate-browser-sidebar .codicon-modifier-spin,
 			.cleanSlate-agent-manager-surface,
 			.cleanSlate-agent-manager-nav,
@@ -3554,7 +4071,16 @@ registerThemingParticipant((_theme, collector) => {
 
 		@media (max-width: 760px) {
 			.cleanSlate-agent-manager-surface.integrated-titlebar {
-				--cleanSlate-agent-manager-titlebar-content-left: 128px;
+				--cleanSlate-agent-manager-titlebar-content-left: var(--cleanSlate-agent-manager-compact-titlebar-left);
+			}
+
+			.cleanSlate-agent-manager-integrated-titlebar-nav {
+				width: var(--cleanSlate-agent-manager-compact-titlebar-left);
+			}
+
+			.cleanSlate-agent-manager-integrated-titlebar-nav > .cleanSlate-agent-manager-history-nav {
+				right: auto;
+				left: 116px;
 			}
 
 			.cleanSlate-agent-manager-surface,

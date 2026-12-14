@@ -1,0 +1,51 @@
+# Dependabot version updates.
+#
+# Covers CleanSlate's own code: the npm workspace root, the two published
+# packages (each keeps its own lockfile for standalone installs and releases),
+# and the GitHub Actions workflows.
+#
+# vscode-fork/ is deliberately left out. Its dependencies track upstream VS Code
+# and are updated when the fork is synced, not one package at a time.
+
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directories:
+      - "/"
+      - "/packages/cleanslate-sdk"
+      - "/packages/cleanslate-cli"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    # Dependabot applies this limit to each directory separately, so npm can
+    # have at most 6 open PRs (2 per directory).
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+    groups:
+      # One PR per directory for all minor and patch bumps.
+      npm-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+      # A major bump to a dependency shared by several directories lands as one
+      # PR that updates every directory, instead of one PR per directory.
+      npm-major:
+        group-by: dependency-name
+        update-types:
+          - "major"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"

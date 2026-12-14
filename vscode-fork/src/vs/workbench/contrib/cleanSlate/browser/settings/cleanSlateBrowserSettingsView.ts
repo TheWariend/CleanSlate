@@ -8,15 +8,17 @@ import { Codicon } from '../../../../../base/common/codicons.js';
 import { Disposable, MutableDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { IBrowserImportSource, IDefaultBrowserState, IBrowserIntegrationHost } from '../../../../../platform/native/common/browserIntegration.js';
-import { IStorageService } from '../../../../../platform/storage/common/storage.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
 import { localize } from '../../../../../nls.js';
 import { CLEANSLATE_ACTION_BUTTON_STYLES, createCleanSlateActionButton } from '../cleanSlateActionButton.js';
 import { CleanSlateBrowserImportDialog } from './cleanSlateBrowserImportDialog.js';
+import { cleanSlateBrowserSetupKey } from '../agentManager/cleanSlateBrowserData.js';
 
 export interface ICleanSlateBrowserSettingsServices {
 	readonly nativeHost: IBrowserIntegrationHost;
 	readonly storage: IStorageService;
 	readonly startBrowsing?: () => void;
+	readonly managePasswords?: () => Promise<void>;
 }
 
 export class CleanSlateBrowserSettingsView extends Disposable {
@@ -61,6 +63,7 @@ export class CleanSlateBrowserSettingsView extends Disposable {
 			.cleanSlate-browser-settings .cs-browser-default-actions button:not(.cleanSlate-action-button):first-child:hover:enabled { background:color-mix(in srgb,var(--vscode-foreground) 13%,transparent); }
 			.cleanSlate-browser-settings .cs-browser-default-actions .cs-browser-refresh { font-size:12px; padding:6px 10px; }
 			.cleanSlate-browser-settings .cs-browser-local-note { font-size:11px; }
+			.cleanSlate-browser-settings .cs-browser-password-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 8px; }
 			.cleanSlate-browser-settings .cs-browser-scan-status { display:flex; align-items:center; gap:8px; min-height:18px; margin-top:16px; font-size:12px; color:var(--vscode-descriptionForeground); }
 			.cleanSlate-browser-settings .cs-browser-source-skeleton { min-height:94px; display:flex; align-items:center; gap:16px; padding:18px; border:1px solid color-mix(in srgb,var(--vscode-foreground) 9%,transparent); border-radius:6px; }
 			.cleanSlate-browser-settings .cs-browser-skeleton-icon { width:56px; height:56px; flex:0 0 auto; border-radius:6px; background:color-mix(in srgb,var(--vscode-foreground) 7%,transparent); }
@@ -117,7 +120,7 @@ export class CleanSlateBrowserSettingsView extends Disposable {
 					if (profiles[0].icon?.startsWith('data:image/')) { const image = dom.append(row, dom.$('img')) as HTMLImageElement; image.src = profiles[0].icon; image.alt = ''; }
 					else { dom.append(row, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.globe)}`)); }
 					const copy = dom.append(row, dom.$('.cs-browser-source-copy')); dom.append(copy, dom.$('strong')).textContent = profiles[0].browser;
-					dom.append(copy, dom.$('small')).textContent = profiles.length === 1 ? profiles[0].profile : localize('browser.profileCount', '{0} profiles', profiles.length);
+					dom.append(copy, dom.$('small')).textContent = profiles.every(source => source.requiresAccess) ? localize('browser.importBrowserData', 'Import browser data') : profiles.length === 1 ? profiles[0].profile : localize('browser.profileCount', '{0} profiles', profiles.length);
 					dom.append(row, dom.$(`span.cs-browser-source-chevron${ThemeIcon.asCSSSelector(Codicon.chevronRight)}`));
 				}
 				if (!groups.size) { dom.append(grid, dom.$('p')).textContent = localize('browser.noProfiles', 'No supported profiles found in the usual locations. Choose a profile folder to look elsewhere.'); }
@@ -129,6 +132,30 @@ export class CleanSlateBrowserSettingsView extends Disposable {
 		button(alternatives, localize('browser.chooseFolder', 'Choose a profile folder…'), () => this.openImport(root, { action: 'folder' }));
 		button(alternatives, localize('browser.fromHTML', 'From a bookmarks HTML file…'), () => this.openImport(root, { action: 'file' }));
 		dom.append(root, dom.$('p.cs-browser-local-note')).textContent = localize('browser.localImport', 'Imported data stays on this computer. Your source browser is unchanged.');
+		const passwords = dom.append(root, dom.$('section.cs-browser-passwords'));
+		passwords.style.marginTop = '24px';
+		dom.append(passwords, dom.$('h3')).textContent = localize('browser.savedPasswords', 'Saved passwords');
+		dom.append(passwords, dom.$('p')).textContent = localize('browser.savedPasswordsHelp', 'Focus a login field to choose an account saved in CleanSlate.');
+		dom.append(passwords, dom.$('p')).textContent = localize('browser.passwordSavingHelp', 'CleanSlate offers to save and update passwords when you sign in. Saved passwords are encrypted on this computer.');
+		dom.append(passwords, dom.$('p')).textContent = localize('browser.passwordImportHelp', 'Import saved accounts from a password CSV export. For direct Chrome or Dia transfer, select its browser profile above.');
+		const passwordActions = dom.append(passwords, dom.$('.cs-browser-password-actions'));
+		const passwordStatus = dom.append(passwords, dom.$('p.cs-browser-password-status'));
+		passwordStatus.setAttribute('role', 'status');
+		button(passwordActions, localize('browser.importPasswordsFile', 'Import passwords from a file…'), async () => {
+			passwordStatus.textContent = '';
+			try {
+				const result = await services.nativeHost.importBrowserPasswordsCSV();
+				if (!disposed && result) { passwordStatus.textContent = localize('browser.passwordImportResult', '{0} passwords imported. {1} entries skipped.', result.imported, result.skipped + result.unsupported); }
+			} catch {
+				if (!disposed) { passwordStatus.textContent = localize('browser.passwordImportError', 'Couldn’t import passwords. Choose a Chrome or Apple Passwords CSV export and unlock your system password store.'); }
+			}
+		});
+		if (services.managePasswords) {
+			button(passwordActions, localize('browser.managePasswords', 'Manage passwords…'), async () => {
+				try { await services.managePasswords!(); }
+				catch { if (!disposed) { passwordStatus.textContent = localize('browser.passwordManagerError', 'Couldn’t open saved passwords. Open a browser tab and try again.'); } }
+			});
+		}
 		const defaults = dom.append(root, dom.$('section.cs-browser-default'));
 		const copy = dom.append(defaults, dom.$('.cs-browser-default-copy'));
 
@@ -158,6 +185,9 @@ export class CleanSlateBrowserSettingsView extends Disposable {
 	}
 
 	private openImport(parent: HTMLElement, initial?: { sources?: readonly IBrowserImportSource[]; browserId?: string; action?: 'file' | 'folder' }): void {
-		if (!this.importer.value) { this.importer.value = new CleanSlateBrowserImportDialog(parent, this.services, () => this.importer.clear(), initial); }
+		if (!this.importer.value) {
+			this.importer.value = new CleanSlateBrowserImportDialog(parent, this.services, () => this.importer.clear(), initial);
+			this.services.storage.store(cleanSlateBrowserSetupKey, true, StorageScope.APPLICATION, StorageTarget.MACHINE);
+		}
 	}
 }

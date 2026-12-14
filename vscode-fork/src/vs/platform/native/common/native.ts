@@ -14,7 +14,7 @@ import { IV8Profile } from '../../profiling/common/profiling.js';
 import { AuthInfo, Credentials } from '../../request/common/request.js';
 import { IPartsSplash } from '../../theme/common/themeService.js';
 import { IColorScheme, IOpenedAuxiliaryWindow, IOpenedMainWindow, IOpenEmptyWindowOptions, IOpenWindowOptions, IPoint, IRectangle, IWindowOpenable } from '../../window/common/window.js';
-import { BrowserImportKind, IBrowserBookmarkImport, IBrowserImportSource, IBrowserProfileImport, IDefaultBrowserState } from './browserIntegration.js';
+import { BrowserImportKind, IBrowserBookmarkImport, IBrowserImportSource, IBrowserPasswordImport, IBrowserProfileImport, IDefaultBrowserState } from './browserIntegration.js';
 
 export interface IToastOptions {
 	readonly id: string;
@@ -123,6 +123,7 @@ export interface ICommonNativeHostService {
 	getBrowserImportSources(): Promise<IBrowserImportSource[]>;
 	chooseBrowserImportFolder(): Promise<IBrowserImportSource[] | undefined>;
 	importBrowserData(sourceIds: readonly string[], kinds: readonly BrowserImportKind[]): Promise<IBrowserProfileImport[]>;
+	importBrowserPasswordsCSV(): Promise<IBrowserPasswordImport | undefined>;
 	importBrowserBookmarks(sourceId: string): Promise<IBrowserBookmarkImport>;
 	importBrowserBookmarksHTML(): Promise<IBrowserBookmarkImport | undefined>;
 	getDefaultBrowserState(): Promise<IDefaultBrowserState>;
@@ -158,8 +159,9 @@ export interface ICommonNativeHostService {
 	 * Only supported on Windows and macOS. Updates the window controls to match the title bar size.
 	 *
 	 * @param options `backgroundColor` and `foregroundColor` are only supported on Windows
+	 * and `windowButtonsVisible` is only supported on macOS.
 	 */
-	updateWindowControls(options: INativeHostOptions & { height?: number; backgroundColor?: string; foregroundColor?: string }): Promise<void>;
+	updateWindowControls(options: INativeHostOptions & { height?: number; backgroundColor?: string; foregroundColor?: string; windowButtonsVisible?: boolean }): Promise<void>;
 
 	updateWindowAccentColor(color: 'default' | 'off' | string, inactiveColor: string | undefined): Promise<void>;
 

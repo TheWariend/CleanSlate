@@ -394,6 +394,8 @@ export interface ICleanSlateHostedAgentRunRequest {
 }
 
 export interface ICleanSlateConfiguration {
+    /** Interaction selected by the host. Defaults to the existing agent behavior. */
+    interactionMode?: 'agent' | 'chat';
     provider: AIProvider;
     providers?: ICleanSlateProviderConfigurations;
     model?: string;
@@ -871,8 +873,9 @@ export interface MCPTool {
 export interface IMCPClientService {
     _serviceBrand: undefined;
     getTools(token?: CancellationToken): Promise<MCPTool[]>;
+    getTool?(toolName: string, token?: CancellationToken): Promise<MCPTool | undefined>;
     executeTool(toolName: string, input: any, token?: CancellationToken): Promise<any>;
-    refreshServers(token?: CancellationToken): Promise<void>;
+    refreshServers(token?: CancellationToken): Promise<MCPTool[] | void>;
 }
 // --- Artifact Service ---
 
@@ -1080,6 +1083,8 @@ export interface ICleanSlateMainService {
 
     /** Accept a run owned by the application process, independently of IPC clients. */
     startHostedAgentRun?(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate>;
+    /** Explicit Chat capability. Older agent hosts must reject this request. */
+    startHostedChatRun?(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate>;
 
     /**
      * Perform a standard (buffered) request from the Node process to bypass CORS.

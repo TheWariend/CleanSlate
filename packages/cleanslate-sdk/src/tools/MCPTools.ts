@@ -26,7 +26,7 @@ export async function requestMcpToolApproval(tool: MCPTool, input: any, context:
 
 export const mcpListToolsTool: CleanSlateTool = {
 	name: 'mcp_list_tools',
-	description: 'List tools exposed by configured Model Context Protocol servers. Use this before calling external tools such as GitHub, Jira, search, databases, or custom MCP servers.',
+	description: 'List tools exposed by connected CleanSlate account plugins and configured Model Context Protocol servers. Use this to discover callable tools for GitHub, Notion, or other plugins.',
 	category: 'system',
 	parametersSchema: {
 		type: 'object',
@@ -43,11 +43,9 @@ export const mcpListToolsTool: CleanSlateTool = {
 			};
 		}
 
-		if (input?.refresh) {
-			await context.mcpClientService.refreshServers(cancellationTokenFromAbortSignal(context.signal));
-		}
-
-		const tools = await context.mcpClientService.getTools(cancellationTokenFromAbortSignal(context.signal));
+		const token = cancellationTokenFromAbortSignal(context.signal);
+		const refreshed = input?.refresh ? await context.mcpClientService.refreshServers(token) : undefined;
+		const tools = refreshed ?? await context.mcpClientService.getTools(token);
 		return {
 			success: true,
 			count: tools.length,
@@ -87,8 +85,11 @@ export const mcpCallTool: CleanSlateTool = {
 		}
 
 		const token = cancellationTokenFromAbortSignal(context.signal);
-		const tools = await context.mcpClientService.getTools(token);
-		const tool = tools.find(candidate => candidate.name === input.toolName || candidate.originalName === input.toolName) ?? {
+		const mcp = context.mcpClientService;
+		const discovered = mcp.getTool
+			? await mcp.getTool(input.toolName, token)
+			: (await mcp.getTools(token)).find(candidate => candidate.name === input.toolName || candidate.originalName === input.toolName);
+		const tool = discovered ?? {
 			name: input.toolName,
 			description: '',
 			inputSchema: {}
@@ -102,9 +103,9 @@ export const mcpCallTool: CleanSlateTool = {
 			};
 		}
 
-		const result = await context.mcpClientService.executeTool(input.toolName, input.input ?? {}, token);
+		const result = await context.mcpClientService.executeTool(tool.name, input.input ?? {}, token);
 		return {
-			success: true,
+			success: result?.isError !== true && result?.success !== false,
 			toolName: input.toolName,
 			result
 		};

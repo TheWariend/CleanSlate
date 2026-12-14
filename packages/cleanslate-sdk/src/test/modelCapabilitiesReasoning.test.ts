@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import type { ICleanSlateModelsDevModelMetadata } from '../protocol/cleanSlateAI.js';
 import {
 	resolveCleanSlateModelCapabilities,
+	resolveCleanSlateModelFamily,
 	resolveCleanSlateReasoningLevelOptions
 } from '../protocol/cleanSlateModelCapabilities.js';
 
@@ -118,4 +119,61 @@ test('budget-style families routed through OpenRouter are untouched by catalog m
 		}
 	});
 	assert.equal(caps.reasoningEffort, undefined, 'claude uses thinking budgets, not reasoning_effort');
+});
+
+test('managed GPT names retain OpenAI branding and reasoning across renames', () => {
+	const efforts = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+	for (const model of ['gpt-6-astra', 'gpt-6-luna', 'gpt-6.1-sol', 'openai/gpt-next-preview', ' GPT-FUTURE ']) {
+		assert.equal(resolveCleanSlateModelFamily('cleanslate', model), 'openai-reasoning', model);
+		const caps = resolveCleanSlateModelCapabilities({ provider: 'cleanslate', model, reasoningLevel: 'max' });
+		assert.equal(caps.useMaxCompletionTokens, true, model);
+		assert.equal(caps.reasoningEffort, 'max', model);
+		assert.deepEqual(caps.supportedReasoningEfforts, efforts, model);
+		const options = resolveCleanSlateReasoningLevelOptions({ provider: 'cleanslate', model });
+		assert.deepEqual(options.filter(option => option.native).map(option => option.level), efforts, model);
+	}
+});
+
+test('managed GPT requests and picker use the catalog effort vocabulary when available', () => {
+	const request = {
+		provider: 'cleanslate' as const,
+		model: 'gpt-next-preview',
+		modelsDevMetadata: {
+			id: 'gpt-next-preview',
+			provider: 'cleanslate',
+			reasoning: true,
+			reasoningEfforts: ['low', 'high', 'max'] as ICleanSlateModelsDevModelMetadata['reasoningEfforts']
+		}
+	};
+	for (const reasoningLevel of ['low', 'high', 'max'] as const) {
+		const caps = resolveCleanSlateModelCapabilities({ ...request, reasoningLevel });
+		assert.equal(caps.reasoningEffort, reasoningLevel);
+		assert.deepEqual(caps.supportedReasoningEfforts, ['low', 'high', 'max']);
+	}
+	const options = resolveCleanSlateReasoningLevelOptions(request);
+	assert.deepEqual(options.filter(option => option.enabled).map(option => option.level), ['none', 'low', 'high', 'max']);
+});
+
+test('managed GPT fallback preserves legacy efforts and separate GPT OSS handling', () => {
+	assert.deepEqual(
+		resolveCleanSlateModelCapabilities({ provider: 'openai', model: 'gpt-5' }).supportedReasoningEfforts,
+		['minimal', 'low', 'medium', 'high']
+	);
+	assert.deepEqual(
+		resolveCleanSlateModelCapabilities({ provider: 'openai', model: 'gpt-5.1' }).supportedReasoningEfforts,
+		['none', 'low', 'medium', 'high']
+	);
+	assert.deepEqual(
+		resolveCleanSlateModelCapabilities({ provider: 'cleanslate', model: 'gpt-5.6-terra' }).supportedReasoningEfforts,
+		['none', 'low', 'medium', 'high', 'xhigh', 'max']
+	);
+	assert.equal(
+		resolveCleanSlateModelCapabilities({ provider: 'cleanslate', model: 'openai/gpt-oss-120b' }).supportedReasoningEfforts,
+		undefined
+	);
+	assert.deepEqual(
+		resolveCleanSlateReasoningLevelOptions({ provider: 'openai', model: 'gpt-4.1' })
+			.filter(option => option.enabled).map(option => option.level),
+		['none']
+	);
 });

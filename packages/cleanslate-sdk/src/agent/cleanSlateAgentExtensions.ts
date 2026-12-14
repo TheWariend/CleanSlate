@@ -9,7 +9,7 @@ import type { CleanSlateStreamPart } from './cleanSlateAgentTypes.js';
 export const CLEANSLATE_AGENT_EXTENSION_API_VERSION = 1 as const;
 
 export type CleanSlateAgentExtensionPermission = 'context:read' | 'stream:read';
-export type CleanSlateAgentRunEntryPoint = 'run' | 'plan' | 'approvePlan' | 'resumePendingQuestion';
+export type CleanSlateAgentRunEntryPoint = 'run' | 'chat' | 'plan' | 'approvePlan' | 'resumePendingQuestion';
 
 export interface ICleanSlateAgentExtensionRun {
 	readonly sessionId: string;

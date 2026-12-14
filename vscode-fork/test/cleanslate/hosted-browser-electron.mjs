@@ -1,6 +1,6 @@
 // Run with the development Electron executable. Uses an isolated profile,
 // a scripted model, and a local HTML file; it never calls a model provider.
-import { app, BrowserWindow, WebContentsView } from 'electron';
+import { app, BrowserWindow, WebContentsView, session as electronSession } from 'electron';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,13 +14,20 @@ import { URI } from '../../out/vs/base/common/uri.js';
 import { Emitter } from '../../out/vs/base/common/event.js';
 import { createNodeProviderConfiguration } from '@cleanslate/sdk/node/cleanSlateNodeAgentRuntime.js';
 import { CleanSlateNodeBrowserAutomation } from '@cleanslate/sdk/node/cleanSlateNodeBrowserAutomation.js';
+import { resolveBrowserDebugPort } from '../../out/vs/platform/browserView/node/browserDebugging.js';
+
+// Match application startup, before ready. Port=0 incorrectly flags ordinary tabs as WebDriver.
+const browserDebugPort = await resolveBrowserDebugPort();
+app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
+app.commandLine.appendSwitch('remote-debugging-port', String(browserDebugPort));
+process.env.CLEANSLATE_BROWSER_CDP_PORT = String(browserDebugPort);
 
 async function main() {
 const root = await mkdtemp(join(tmpdir(), 'cleanslate-browser-host-'));
 app.setPath('userData', root);
-app.commandLine.appendSwitch('remote-debugging-port', '0');
 const deadline = setTimeout(() => { console.error('Integrated browser test timed out'); app.exit(1); }, 30000);
 let service;
+let owners;
 let window;
 let exitCode = 0;
 try {
@@ -28,12 +35,18 @@ try {
 	window = new BrowserWindow({ show: false, width: 1000, height: 750 });
 	await window.loadURL('data:text/html,<title>Agent Manager test view</title>');
 	const views = new Map();
-	const owners = Object.create(BrowserViewMainService.prototype);
-	owners.agentOwnedViews = new Set();
-	owners.browserViews = {
-		get: id => views.has(id) ? { setVisible: visible => views.get(id).setVisible(visible) } : undefined,
-		deleteAndDispose: id => { const view = views.get(id); if (view) { window.contentView.removeChildView(view); view.webContents.close(); views.delete(id); } }
-	};
+	owners = new BrowserViewMainService({ userDataPath: root, appRoot: app.getAppPath() });
+	const viewSession = electronSession.fromPartition('browser-compatibility-test');
+	owners.configureSession(viewSession);
+	const ordinary = new WebContentsView({ webPreferences: { session: viewSession, sandbox: true, contextIsolation: true } });
+	await ordinary.webContents.loadURL('data:text/html,<title>Ordinary browsing tab</title>');
+	const identity = await ordinary.webContents.executeJavaScript('({ userAgent: navigator.userAgent, webdriver: navigator.webdriver })');
+	assert.equal(identity.webdriver, false, 'Ordinary tabs must not be globally marked as WebDriver');
+	assert.doesNotMatch(identity.userAgent, /Electron\//);
+	assert.match(identity.userAgent, /Chrome\/\d+/);
+	assert.equal(identity.userAgent, viewSession.getUserAgent());
+	ordinary.webContents.close();
+	console.log('Passed: ordinary embedded pages retain the actual Chromium user agent without Electron tokens or a global WebDriver flag.');
 	const log = { trace() {}, debug() {}, info() {}, warn() {}, error() {} };
 	const persistence = new CleanSlateThreadPersistenceStore({ userRoamingDataHome: URI.file(root) }, log);
 	try {
@@ -59,8 +72,16 @@ try {
 	service.threadPersistenceStore = { archiveSession: async () => {} };
 	service.getModelsDevModelMetadata = async () => undefined;
 	owners.getOrCreateBrowserView = async id => {
-		const view = new WebContentsView();
+		const view = new WebContentsView({ webPreferences: { session: viewSession } });
 		views.set(id, view);
+		owners.browserViews.set(id, {
+			setVisible: visible => view.setVisible(visible),
+			dispose: () => {
+				window.contentView.removeChildView(view);
+				view.webContents.close();
+				views.delete(id);
+			}
+		});
 		window.contentView.addChildView(view);
 		view.setBounds({ x: 0, y: 0, width: 1000, height: 750 });
 		view.webContents.on('did-frame-finish-load', (_event, main) => {
@@ -117,6 +138,7 @@ try {
 	assert.equal(payload.timeline.find(block => block.toolName === 'browser_open').browserStatus, 'completed');
 	const pageId = view.webContents.id;
 	const page = await service.browserService.pageForView(final.live.browser.viewId);
+	assert.equal(await page.evaluate(() => navigator.webdriver), false, 'Agent CDP attachment must still work with the corrected startup configuration');
 	const automation = new CleanSlateNodeBrowserAutomation({ createPage: async () => ({ page, id: final.live.browser.viewId }) });
 	await automation.open(pathToFileURL(game).href);
 	const snapshot = await automation.snapshot('ide');
@@ -159,8 +181,9 @@ try {
 } finally {
 	clearTimeout(deadline);
 	service?.dispose();
+	owners?.dispose();
 	window?.destroy();
-	await rm(root, { recursive: true, force: true });
+	await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 	app.exit(exitCode);
 }
 }

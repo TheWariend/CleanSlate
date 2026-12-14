@@ -9,8 +9,10 @@ import { createHash } from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { basename, dirname, join } from '../../../base/common/path.js';
-import { browserBookmark, BrowserImportKind, IBrowserBookmarkImport, IBrowserHistoryEntry, IBrowserImportSource, IBrowserProfileImport, parseChromiumBookmarks } from '../common/browserIntegration.js';
+import { isEqualOrParent } from '../../../base/common/extpath.js';
+import { browserBookmark, BrowserImportKind, IBrowserBookmarkImport, IBrowserHistoryEntry, IBrowserImportSource, IBrowserPasswordImport, IBrowserProfileImport, parseChromiumBookmarks } from '../common/browserIntegration.js';
 import { parseChromiumSession } from './browserSessionImport.js';
+import { chromiumPasswordSource } from '../../browserView/node/browserPasswordImport.js';
 
 interface ISource extends IBrowserImportSource { readonly file: string; readonly accountBookmarks: string; readonly historyFile: string; readonly sessionFile?: string }
 
@@ -58,9 +60,9 @@ async function sessionAvailability(path: string | undefined): Promise<{ availabl
 	} catch { return { available: false, reason: 'The saved tab session could not be read. Close the source browser and scan again.' }; }
 }
 
-export interface IInstalledBrowserApplication { readonly name: string; readonly path: string; readonly id: string; readonly iconPath?: string }
+export interface IInstalledBrowserApplication { readonly name: string; readonly path: string; readonly id: string; readonly aliases?: readonly string[]; readonly iconPath?: string }
 
-/** Uses registered URL schemes in app metadata, without a browser-brand allowlist. */
+/** Browsers register both web URLs and HTML viewing, without a browser-brand allowlist. */
 export async function discoverInstalledBrowserApplications(home: string, roots: readonly string[] = ['/Applications', '/System/Applications', join(home, 'Applications')]): Promise<IInstalledBrowserApplication[]> {
 	if (process.platform !== 'darwin') { return []; }
 	const applications: IInstalledBrowserApplication[] = [];
@@ -72,9 +74,16 @@ export async function discoverInstalledBrowserApplications(home: string, roots: 
 			try {
 				const { stdout } = await promisify(execFile)('plutil', ['-convert', 'json', '-o', '-', join(path, 'Contents', 'Info.plist')], { timeout: 2000, maxBuffer: 1024 * 1024 });
 				const info = JSON.parse(stdout);
-				if (!Array.isArray(info.CFBundleURLTypes) || !['http', 'https'].every(scheme => info.CFBundleURLTypes.some((type: { CFBundleURLSchemes?: string[] }) => type.CFBundleURLSchemes?.includes(scheme)))) { continue; }
+				const webURLs = Array.isArray(info.CFBundleURLTypes) && ['http', 'https'].every(scheme => info.CFBundleURLTypes.some((type: { CFBundleURLSchemes?: string[]; LSHandlerRank?: string }) => type.LSHandlerRank !== 'None' && Array.isArray(type.CFBundleURLSchemes) && type.CFBundleURLSchemes.includes(scheme)));
+				// Electron apps, editors and media players may also handle HTTP(S).
+				// Require HTML viewing so their app data is not offered as browser data.
+				const htmlViewer = Array.isArray(info.CFBundleDocumentTypes) && info.CFBundleDocumentTypes.some((type: { CFBundleTypeRole?: string; LSItemContentTypes?: string[]; CFBundleTypeExtensions?: string[] }) => type.CFBundleTypeRole === 'Viewer' && (
+					Array.isArray(type.LSItemContentTypes) && type.LSItemContentTypes.some(value => ['public.html', 'public.xhtml'].includes(value)) ||
+					Array.isArray(type.CFBundleTypeExtensions) && type.CFBundleTypeExtensions.some(value => /^(html?|xhtml?)$/i.test(value))
+				));
+				if (!webURLs || !htmlViewer) { continue; }
 				const icon = typeof info.CFBundleIconFile === 'string' ? basename(info.CFBundleIconFile) : undefined;
-				applications.push({ name: info.CFBundleDisplayName || info.CFBundleName || name.slice(0, -4), path, id: info.CFBundleIdentifier || name, iconPath: icon ? join(path, 'Contents', 'Resources', /\.[a-z0-9]+$/i.test(icon) ? icon : `${icon}.icns`) : undefined });
+				applications.push({ name: info.CFBundleDisplayName || info.CFBundleName || name.slice(0, -4), path, id: info.CFBundleIdentifier || name, aliases: typeof info.CFBundleName === 'string' ? [info.CFBundleName] : [], iconPath: icon ? join(path, 'Contents', 'Resources', /\.[a-z0-9]+$/i.test(icon) ? icon : `${icon}.icns`) : undefined });
 			} catch { /* An inaccessible app does not prevent discovery of other apps. */ }
 		}
 	}
@@ -98,13 +107,13 @@ export function matchBrowserApplication(label: string, applications: readonly II
 	const key = normalize(label);
 	if (!key) { return undefined; }
 	return applications.find(app => normalize(app.name) === key)
+		?? applications.find(app => app.aliases?.some(alias => normalize(alias) === key))
 		?? applications.find(app => normalize(app.id) === key)
 		?? applications.find(app => normalize(app.path.split('/').pop()!.replace(/\.app$/, '')) === key)
-		?? applications.find(app => app.id.toLowerCase().split('.').includes(label.toLowerCase()))
-		?? applications.find(app => key.length > 3 && normalize(app.name).endsWith(key));
+		?? applications.find(app => normalize(app.id.split('.').pop()!) === key);
 }
 
-export async function discoverBrowserImportSources(home = homedir(), platform = process.platform, environment: NodeJS.ProcessEnv = process.env, extraRoots: readonly string[] = []): Promise<ISource[]> {
+export async function discoverBrowserImportSources(home = homedir(), platform = process.platform, environment: NodeJS.ProcessEnv = process.env, extraRoots: readonly string[] = [], applications?: readonly IInstalledBrowserApplication[]): Promise<ISource[]> {
 	// These are OS configuration locations, not a list of browser products.
 	const roots = platform === 'darwin' ? [join(home, 'Library', 'Application Support')]
 		: platform === 'win32' ? [environment['LOCALAPPDATA'] || join(home, 'AppData', 'Local'), environment['APPDATA'] || join(home, 'AppData', 'Roaming')]
@@ -113,35 +122,59 @@ export async function discoverBrowserImportSources(home = homedir(), platform = 
 	const seen = new Set<string>();
 	const queue = [...roots, ...extraRoots].map(path => ({ path, depth: 0 }));
 	const ignored = /^(Cache|Caches|Code Cache|GPUCache|Service Worker|node_modules|Extensions|Crashpad|logs|Local Storage|IndexedDB|Session Storage|System Profile)$/i;
+	const browserLabel = (base: string) => /^(User Data|UserData)$/i.test(basename(base)) ? basename(dirname(base)) : basename(base);
 	for (let visited = 0; queue.length && visited < 4000; visited++) {
 		const next = queue.shift()!;
 		if (seen.has(next.path)) { continue; }
 		seen.add(next.path);
 		let entries: import('fs').Dirent[];
-		try { entries = await fs.readdir(next.path, { withFileTypes: true }); } catch { continue; }
+		try { entries = await fs.readdir(next.path, { withFileTypes: true }); }
+		catch (error) {
+			if (applications && ['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+				let base = next.path;
+				let application = matchBrowserApplication(browserLabel(base), applications);
+				if (!application) { base = dirname(base); application = matchBrowserApplication(browserLabel(base), applications); }
+				if (application) {
+					const id = createHash('sha256').update(`access:${base}`).digest('hex').slice(0, 32);
+					if (!sources.some(source => source.id === id)) {
+						sources.push({ id, browserId: createHash('sha256').update(base).digest('hex').slice(0, 24), browser: application.name, profile: '', requiresAccess: true,
+							available: { bookmarks: false, history: false, tabs: false, passwords: false },
+							file: join(base, 'Bookmarks'), accountBookmarks: join(base, 'AccountBookmarks'), historyFile: join(base, 'History') });
+					}
+				}
+			}
+			continue;
+		}
 		const files = new Set(entries.filter(entry => entry.isFile()).map(entry => entry.name));
-		const hasData = files.has('Bookmarks') || files.has('AccountBookmarks') || files.has('History') || files.has('Current Session') || files.has('Last Session') || files.has('Preferences') && entries.some(entry => entry.isDirectory() && entry.name === 'Sessions');
+		const hasData = files.has('Bookmarks') || files.has('AccountBookmarks') || files.has('History') || files.has('Login Data') || files.has('Login Data For Account') || files.has('Current Session') || files.has('Last Session') || files.has('Preferences') && entries.some(entry => entry.isDirectory() && entry.name === 'Sessions');
 		const isProfile = hasData && (files.has('Preferences') || files.has('Bookmarks') || files.has('AccountBookmarks') || await readable(join(dirname(next.path), 'Local State')));
 		if (isProfile) {
 			const base = files.has('Local State') ? next.path : dirname(next.path);
 			const name = next.path === base ? '' : basename(next.path);
-			const baseLabel = /^(User Data|UserData)$/i.test(basename(base)) ? basename(dirname(base)) : basename(base);
+			const baseLabel = browserLabel(base);
+			// Automatic results must belong to an installed browser. Explicitly
+			// chosen folders can still import portable or uninstalled browsers.
+			if (applications && !matchBrowserApplication(baseLabel, applications) && !extraRoots.some(root => isEqualOrParent(next.path, root, platform === 'win32'))) { continue; }
 			const browserId = createHash('sha256').update(base).digest('hex').slice(0, 24);
 			let info: Record<string, { name?: string }> = {};
 			try { info = JSON.parse(await readBrowserImportFile(join(base, 'Local State')))?.profile?.info_cache ?? {}; } catch { /* The directory name remains usable. */ }
 			const file = join(next.path, 'Bookmarks'); const accountBookmarks = join(next.path, 'AccountBookmarks'); const historyFile = join(next.path, 'History');
 			const tabsFile = await sessionFile(next.path); const tabs = await sessionAvailability(tabsFile);
+			const supportsPasswords = !!chromiumPasswordSource(next.path, home, platform);
+			const passwords = supportsPasswords && (await readable(join(next.path, 'Login Data')) || await readable(join(next.path, 'Login Data For Account')));
 			sources.push({ id: createHash('sha256').update(next.path).digest('hex').slice(0, 32), browserId, browser: baseLabel,
 				profile: typeof info[name]?.name === 'string' ? info[name].name!.slice(0, 256) : name || 'Default',
-				available: { bookmarks: await readable(file) || await readable(accountBookmarks), history: await readable(historyFile), tabs: tabs.available },
-				tabsUnavailable: tabs.reason, file, accountBookmarks, historyFile, sessionFile: tabsFile });
+				available: { bookmarks: await readable(file) || await readable(accountBookmarks), history: await readable(historyFile), tabs: tabs.available, passwords },
+				tabsUnavailable: tabs.reason, passwordsUnavailable: supportsPasswords ? undefined : 'Direct password transfer is available for Chrome and Dia on macOS. You can use a password CSV export for other browsers.',
+				file, accountBookmarks, historyFile, sessionFile: tabsFile });
 			continue;
 		}
 		if (next.depth < 4) {
 			for (const entry of entries) { if (entry.isDirectory() && !entry.name.startsWith('.') && !ignored.test(entry.name)) { queue.push({ path: join(next.path, entry.name), depth: next.depth + 1 }); } }
 		}
 	}
-	return sources.sort((a, b) => a.browser.localeCompare(b.browser) || a.profile.localeCompare(b.profile));
+	const readableBrowsers = new Set(sources.filter(source => !source.requiresAccess).map(source => source.browserId));
+	return sources.filter(source => !source.requiresAccess || !readableBrowsers.has(source.browserId)).sort((a, b) => a.browser.localeCompare(b.browser) || a.profile.localeCompare(b.profile));
 }
 
 export async function importBrowserBookmarks(sourceId: string, home = homedir()): Promise<IBrowserBookmarkImport> {
@@ -150,8 +183,8 @@ export async function importBrowserBookmarks(sourceId: string, home = homedir())
 	return readBookmarks(source);
 }
 
-export function publicBrowserImportSource({ id, browserId, browser, profile, available, tabsUnavailable }: IBrowserImportSource): IBrowserImportSource {
-	return { id, browserId, browser, profile, available, tabsUnavailable };
+export function publicBrowserImportSource({ id, browserId, browser, profile, requiresAccess, available, tabsUnavailable, passwordsUnavailable }: IBrowserImportSource): IBrowserImportSource {
+	return { id, browserId, browser, profile, requiresAccess, available, tabsUnavailable, passwordsUnavailable };
 }
 
 async function readBookmarks(source: ISource): Promise<IBrowserBookmarkImport> {
@@ -220,25 +253,39 @@ async function readHistoryDatabase(path: string, readonly = true): Promise<IBrow
 }
 
 /** Reads selected categories without modifying any of the source browser's files. */
-export async function importBrowserData(sourceIds: readonly string[], kinds: readonly BrowserImportKind[], home = homedir(), extraRoots: readonly string[] = []): Promise<IBrowserProfileImport[]> {
-	if (!sourceIds.length || sourceIds.length > 50 || !kinds.length || kinds.some(kind => !['tabs', 'bookmarks', 'history'].includes(kind))) { throw new Error('Choose browser profiles and data to import.'); }
+export async function importBrowserData(sourceIds: readonly string[], kinds: readonly BrowserImportKind[], home = homedir(), extraRoots: readonly string[] = [], importPasswords?: (profile: string) => Promise<IBrowserPasswordImport>): Promise<IBrowserProfileImport[]> {
+	if (!sourceIds.length || sourceIds.length > 50 || !kinds.length || kinds.some(kind => !['tabs', 'bookmarks', 'history', 'passwords'].includes(kind))) { throw new Error('Choose browser profiles and data to import.'); }
 	const sources = await discoverBrowserImportSources(home, process.platform, process.env, extraRoots);
-	const results: IBrowserProfileImport[] = [];
-	for (const id of new Set(sourceIds)) {
+	// Resolve the whole selection before reading any profile data.
+	const selected = [...new Set(sourceIds)].map(id => {
 		const source = sources.find(source => source.id === id);
 		if (!source) { throw new Error('A selected browser profile is no longer available. Scan for browsers again.'); }
-		const result: { source: IBrowserImportSource; bookmarks?: IBrowserBookmarkImport; tabs?: ReturnType<typeof parseChromiumSession>; history?: IBrowserHistoryEntry[]; issues: { kind: BrowserImportKind; message: string }[] } = { source: publicBrowserImportSource(source), issues: [] };
+		return source;
+	});
+	const results: IBrowserProfileImport[] = [];
+	for (const source of selected) {
+		const result: { source: IBrowserImportSource; bookmarks?: IBrowserBookmarkImport; tabs?: ReturnType<typeof parseChromiumSession>; history?: IBrowserHistoryEntry[]; passwords?: IBrowserPasswordImport; issues: { kind: BrowserImportKind; message: string }[] } = { source: publicBrowserImportSource(source), issues: [] };
 		for (const kind of new Set(kinds)) {
 			// Categories are selected across profiles. An absent category in one
 			// profile is normal, and is already shown in the availability step.
-			if (!source.available[kind]) { continue; }
+			if (!source.available[kind]) {
+				if (kind === 'passwords' && !selected.some(profile => profile.available.passwords)) {
+					result.issues.push({ kind, message: source.passwordsUnavailable ?? 'No readable password database was found in the selected profiles. Scan for browsers and try again.' });
+				}
+				continue;
+			}
 			try {
 				if (kind === 'bookmarks') { result.bookmarks = await readBookmarks(source); }
 				if (kind === 'history') { result.history = await readBrowserHistory(source.historyFile); }
 				if (kind === 'tabs') { result.tabs = parseChromiumSession(await readLimitedFile(source.sessionFile!, 50 * 1024 * 1024)); }
+				if (kind === 'passwords') {
+					if (!importPasswords) { throw new Error('Password migration is unavailable.'); }
+					result.passwords = await importPasswords(dirname(source.file));
+				}
 			} catch (error) {
 				const code = (error as NodeJS.ErrnoException).code;
-				const message = code === 'EACCES' || code === 'EPERM' ? 'CleanSlate does not have permission to read this data.'
+				const message = kind === 'passwords' ? `Passwords could not be imported. Allow macOS password access, or close ${source.browser} and retry. You can also use a password CSV export.`
+					: code === 'EACCES' || code === 'EPERM' ? 'CleanSlate does not have permission to read this data.'
 					: code === 'ENOENT' ? 'This data is no longer available. Scan for browsers again.'
 						: kind === 'history' && (code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED') ? 'Browsing history is busy. Wait a moment, or close the source browser and try again.'
 							: kind === 'history' && (code === 'SQLITE_CORRUPT' || code === 'SQLITE_NOTADB' || code === 'SQLITE_ERROR') ? 'This history database is damaged or uses an unsupported format.'

@@ -16,6 +16,7 @@ import { IAuxiliaryWindowsMainService } from '../../auxiliaryWindow/electron-mai
 import { IAuxiliaryWindow } from '../../auxiliaryWindow/electron-main/auxiliaryWindow.js';
 import { isMacintosh } from '../../../base/common/platform.js';
 import { BrowserViewUri } from '../common/browserViewUri.js';
+import { IBrowserViewBackgroundColorChangeEvent } from '../common/browserView.js';
 
 /** Key combinations that are used in system-level shortcuts. */
 const nativeShortcuts = new Set([
@@ -58,6 +59,7 @@ export class BrowserView extends Disposable {
 
 	private _lastScreenshot: VSBuffer | undefined = undefined;
 	private _lastFavicon: string | undefined = undefined;
+	private _pageBackgroundColor: string | undefined;
 	private _lastError: IBrowserViewLoadError | undefined = undefined;
 	private _lastUserGestureTimestamp: number = -Infinity;
 	private _automationPointerPoint: { x: number; y: number } | undefined;
@@ -67,6 +69,7 @@ export class BrowserView extends Disposable {
 
 	private _window: IBaseWindow | undefined;
 	private _isSendingKeyEvent = false;
+	private _borderRadius = 0;
 
 	private readonly _onDidNavigate = this._register(new Emitter<IBrowserViewNavigationEvent>());
 	readonly onDidNavigate: Event<IBrowserViewNavigationEvent> = this._onDidNavigate.event;
@@ -91,6 +94,8 @@ export class BrowserView extends Disposable {
 
 	private readonly _onDidChangeFavicon = this._register(new Emitter<IBrowserViewFaviconChangeEvent>());
 	readonly onDidChangeFavicon: Event<IBrowserViewFaviconChangeEvent> = this._onDidChangeFavicon.event;
+	private readonly _onDidChangeBackgroundColor = this._register(new Emitter<IBrowserViewBackgroundColorChangeEvent>());
+	readonly onDidChangeBackgroundColor = this._onDidChangeBackgroundColor.event;
 
 	private readonly _onDidRequestNewPage = this._register(new Emitter<IBrowserViewNewPageRequest>());
 	readonly onDidRequestNewPage: Event<IBrowserViewNewPageRequest> = this._onDidRequestNewPage.event;
@@ -100,6 +105,8 @@ export class BrowserView extends Disposable {
 
 	private readonly _onDidClose = this._register(new Emitter<void>());
 	readonly onDidClose: Event<void> = this._onDidClose.event;
+	private readonly _onDidRequestPassword = this._register(new Emitter<{ kind: 'fill' | 'save'; login?: { origin: string; username: string; password: string } }>());
+	readonly onDidRequestPassword = this._onDidRequestPassword.event;
 
 	constructor(
 		public readonly id: string,
@@ -194,6 +201,25 @@ export class BrowserView extends Disposable {
 
 	private setupEventListeners(): void {
 		const webContents = this._view.webContents;
+		webContents.on('ipc-message', (event, channel, kind, candidate) => {
+			if (channel === 'vscode:browser-background' && event.senderFrame === webContents.mainFrame
+				&& typeof kind === 'string' && /^#[\da-f]{6}$/i.test(kind) && kind !== this._pageBackgroundColor) {
+				this._pageBackgroundColor = kind;
+				this._onDidChangeBackgroundColor.fire({ color: kind });
+			}
+			if (channel === 'vscode:browser-password' && (kind === 'fill' || kind === 'save')
+				&& event.senderFrame === webContents.mainFrame && this.storageScope !== BrowserViewStorageScope.Ephemeral
+				&& this._view.getVisible() && this._lastUserGestureTimestamp > Date.now() - 5000) {
+				if (kind === 'fill') { this._onDidRequestPassword.fire({ kind }); }
+				else if (candidate && typeof candidate === 'object' && typeof candidate.origin === 'string' && typeof candidate.username === 'string' && typeof candidate.password === 'string'
+					&& candidate.username.length <= 4096 && candidate.password.length <= 16_384 && candidate.password.length > 0) {
+					try {
+						const source = new URL(event.senderFrame.url);
+						if (source.protocol === 'https:' && source.origin === candidate.origin) { this._onDidRequestPassword.fire({ kind, login: candidate }); }
+					} catch { /* Ignore malformed or detached-frame requests. */ }
+				}
+			}
+		});
 
 		webContents.on('console-message', details => {
 			this._consoleEntries.push({
@@ -320,6 +346,10 @@ export class BrowserView extends Disposable {
 
 		// Navigation events (when URL actually changes)
 		webContents.on('did-navigate', fireNavigationEvent);
+		webContents.on('did-navigate', () => {
+			this._pageBackgroundColor = undefined;
+			this._onDidChangeBackgroundColor.fire({ color: undefined });
+		});
 		webContents.on('did-navigate-in-page', fireNavigationEvent);
 
 		// Focus events
@@ -566,6 +596,7 @@ export class BrowserView extends Disposable {
 			isDevToolsOpen: webContents.isDevToolsOpened(),
 			lastScreenshot: this._lastScreenshot,
 			lastFavicon: this._lastFavicon,
+			pageBackgroundColor: this._pageBackgroundColor,
 			lastError: this._lastError,
 			storageScope: this.storageScope
 		};
@@ -603,6 +634,11 @@ export class BrowserView extends Disposable {
 		const current = this._view.getBounds();
 		if (current.x !== nextBounds.x || current.y !== nextBounds.y || current.width !== nextBounds.width || current.height !== nextBounds.height) {
 			this._view.setBounds(nextBounds);
+		}
+		const borderRadius = Math.round((bounds.borderRadius ?? 0) * bounds.zoomFactor);
+		if (this._borderRadius !== borderRadius) {
+			this._view.setBorderRadius(borderRadius);
+			this._borderRadius = borderRadius;
 		}
 	}
 
@@ -942,6 +978,8 @@ export class BrowserView extends Disposable {
 	getWebContentsView(): WebContentsView {
 		return this._view;
 	}
+
+	get ownerWindow(): Electron.BaseWindow | undefined { return this._window?.win ?? undefined; }
 
 	override dispose(): void {
 		// Remove from parent window

@@ -198,7 +198,7 @@ export class CleanSlateTranscriptRenderer {
 		if (!isStreaming) {
 			const children = Array.from(transcript.children) as HTMLElement[];
 			const finalAnswer = children.filter(element => element.matches('.type-assistant_text')).at(-1);
-			const activity = children.filter(element => element !== finalAnswer && !element.matches('.type-summary, .type-finish, .type-turn, .status-failed, .status-interrupted') && !element.querySelector('.status-failed, .status-interrupted'));
+			const activity = children.filter(element => element !== finalAnswer && !element.matches('.type-summary, .type-finish, .type-turn, .kind-plugin-tool, .status-failed, .status-interrupted') && !element.querySelector('.status-failed, .status-interrupted'));
 			// Narration alone is already readable. Only offer a work disclosure when
 			// the turn actually contains reasoning or tool activity.
 			if (activity.some(element => !element.matches('.type-assistant_text'))) {
@@ -267,7 +267,7 @@ export class CleanSlateTranscriptRenderer {
         }
 
         if (block.type === 'tool') {
-            return block.externalTool === true;
+            return block.externalTool === true || block.toolName?.startsWith('mcp_') === true;
         }
 
         if (block.type === 'turn') {
@@ -670,6 +670,7 @@ export class CleanSlateTranscriptRenderer {
         blockEl!.classList.toggle('is-active', activeBlockId === block.id);
         blockEl!.classList.toggle('kind-web-search', block.type === 'web' && block.webToolName === 'web_search');
         blockEl!.classList.toggle('kind-web-fetch', block.type === 'web' && block.webToolName === 'web_fetch');
+        blockEl!.classList.toggle('kind-plugin-tool', block.type === 'tool' && block.toolName?.startsWith('mcp_') === true);
 
         switch (block.type) {
             case 'summary':
@@ -1832,12 +1833,14 @@ export class CleanSlateTranscriptRenderer {
         const previousDetails = el.querySelector('details');
         previousDetails?.remove();
 		el.dataset.renderKey = '';
+        const label = this.formatExternalToolLabel(block);
+        const pluginIcon = block.toolName?.startsWith('mcp_') ? (/^Plugin · GitHub\b/i.test(label) ? 'codicon-github' : 'codicon-plug') : undefined;
         this.updateToolActivityRow(
             el,
             status,
             block.isStreaming === true,
-            this.formatExternalToolLabel(block),
-            (browserPresentation ? 'codicon-globe' : getCleanSlateHostToolPresentation(block.content ?? '', status === 'running', block.toolName)?.icon) ?? (block.externalTool && ['edit', 'delete', 'move'].includes(block.toolName ?? '') ? 'codicon-edit' : block.toolName === 'spawn_worker' ? 'codicon-hubot' : block.toolName === 'fetch' ? 'codicon-globe' : block.toolName === 'read' ? 'codicon-file' : block.toolName === 'search' ? 'codicon-search' : 'codicon-tools'),
+            label,
+            pluginIcon ?? (browserPresentation ? 'codicon-globe' : getCleanSlateHostToolPresentation(block.content ?? '', status === 'running', block.toolName)?.icon) ?? (block.externalTool && ['edit', 'delete', 'move'].includes(block.toolName ?? '') ? 'codicon-edit' : block.toolName === 'spawn_worker' ? 'codicon-hubot' : block.toolName === 'fetch' ? 'codicon-globe' : block.toolName === 'read' ? 'codicon-file' : block.toolName === 'search' ? 'codicon-search' : 'codicon-tools'),
             `tool:${block.toolName || ''}`,
             block.awaitingApproval === true
         );
@@ -1918,7 +1921,9 @@ export class CleanSlateTranscriptRenderer {
         const failed = status === 'failed';
         const interrupted = status === 'interrupted';
         const running = !interrupted && (status === 'running' || isStreaming);
-        const iconClass = failed
+        const iconClass = completedIconClass === 'codicon-github'
+            ? completedIconClass
+            : failed
             ? 'codicon-error'
             : interrupted
                 ? 'codicon-debug-stop'

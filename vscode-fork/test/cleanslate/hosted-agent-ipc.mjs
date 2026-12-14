@@ -106,6 +106,45 @@ try {
 	assert.equal(providerCalls, 2);
 	subscription.dispose();
 	console.log('Passed: desktop host factory, SDK file write after view detachment, IPC reconnect, canonical saves and handoff, no tool replay or credential persistence.');
+
+    const chatConfiguration = { ...createNodeProviderConfiguration({ provider: 'openai', model: 'test', apiKey: 'test' }), interactionMode: 'chat', ragEnabled: false };
+    const chatRequest = { session: { id: 'desktop-chat', title: 'Chat', savedAt: Date.now(), workDir: directory, history: [] }, text: 'Create hello.py', configuration: chatConfiguration };
+    const legacyCommands = [];
+    const legacyClient = new CleanSlateMainChannelClient({
+        listen: () => () => ({ dispose() {} }),
+        call: async command => { legacyCommands.push(command); throw new Error(`Call not found: ${command}`); }
+    });
+    await assert.rejects(legacyClient.startHostedAgentRun(chatRequest), /Quit and reopen CleanSlate/);
+    assert.deepEqual(legacyCommands, ['startHostedChatRun'], 'an old host must never receive a Chat request through the Agent command');
+
+    let accidentalAgentCalls = 0;
+    const legacyServer = new CleanSlateMainChannel({ startHostedAgentRun: async () => { accidentalAgentCalls++; } });
+    assert.throws(() => legacyServer.call({}, 'startHostedChatRun', [chatRequest], CancellationToken.None), /Chat hosting is unavailable/);
+    assert.equal(accidentalAgentCalls, 0);
+
+    let chatCalls = 0;
+    service.openAICompatibleChatStream = options => {
+        chatCalls++;
+        assert.equal(options.options.tools.some(tool => ['write_file', 'execute_command', 'prepare_pull_request'].includes(tool.name)), false);
+        const emitter = new Emitter();
+        setTimeout(() => {
+            const value = chatCalls === 1
+                ? { type: 'tool_call', call: { id: 'chat-write', toolName: 'write_file', input: { file_path: join(directory, 'hello.py'), content: 'print("Hello, World!")', open: false } } }
+                : { type: 'text', content: 'Here is a Python example: print("Hello, World!")', phase: 'final_answer' };
+            emitter.fire('data: ' + JSON.stringify(value) + '\n\n');
+            emitter.fire(null);
+        }, 0);
+        return emitter.event;
+    };
+    await after.startHostedAgentRun(chatRequest);
+    await service.agentHost.whenSettled(chatRequest.session.id);
+    const chatSnapshot = service.agentHost.getSnapshot(chatRequest.session.id);
+    assert.equal(chatSnapshot.session.agentRuntimeState.mode, 'Chat');
+    assert.match(JSON.stringify(chatSnapshot.session.agentRuntimeState), /chat_mode_tool_blocked/);
+    await assert.rejects(readFile(join(directory, 'hello.py')), { code: 'ENOENT' });
+    assert.equal(chatCalls, 2);
+    console.log('Passed: explicit Chat IPC, rejected stale hosts, read-only schemas, and a blocked file write with an in-chat code reply.');
+
 } finally {
 	clearTimeout(timeout);
 	service.dispose();

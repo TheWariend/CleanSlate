@@ -75,7 +75,7 @@ export class CleanSlateChatSidebarViewModel {
 			reasoningLevel: this.sessionProvider.getCurrentReasoningLevel(),
 			phase: this.sessionProvider.getPhase(),
 			isGenerating: this.sessionProvider.getIsGenerating(),
-			canApprovePlan: this.sessionProvider.canApprovePlan(),
+			canApprovePlan: this.canApprovePlan(),
 			title: this.sessionProvider.getCurrentTitle(),
 			currentWorkItem: this.sessionProvider.getCurrentWorkItem(),
 			currentAgent: this.sessionProvider.getCurrentAgent(),
@@ -115,6 +115,11 @@ export class CleanSlateChatSidebarViewModel {
 
 	syncExecutionStateFromSettings(): void {
 		this.sessionProvider.setExecutionState(this.getPlanMode(), this.getReasoningLevel());
+	}
+
+	updateInteractionMode(mode: 'agent' | 'chat'): Promise<void> {
+		if (this.getIsGenerating()) return Promise.reject(new Error('Wait for the current reply before changing modes.'));
+		return this.settingsProvider.updateInteractionMode(mode);
 	}
 
 	updatePlanMode(planMode: boolean): Promise<void> {
@@ -199,7 +204,7 @@ export class CleanSlateChatSidebarViewModel {
 	}
 
 	canApprovePlan(): boolean {
-		return this.sessionProvider.canApprovePlan();
+		return this.settingsProvider.getState().interactionMode === 'agent' && this.sessionProvider.canApprovePlan();
 	}
 
 	getPendingImages(): readonly string[] {

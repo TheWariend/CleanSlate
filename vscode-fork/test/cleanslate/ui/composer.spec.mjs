@@ -100,3 +100,154 @@ test('composer and approval appearance @visual', async ({ page }) => {
 	await page.evaluate(() => qa.command.update({ id: 'visual', command: 'npm run build', cwd: '/qa/project' }));
 	await expect(page.locator('.cleanSlate-chat-input-container')).toHaveScreenshot('composer-approval.png');
 });
+
+
+test('interaction picker explains modes and switches between Chat and Agent', async ({ page }) => {
+	const picker = page.locator('.cleanSlate-interaction-mode');
+	const trigger = picker.getByRole('button', { name: /^Interaction mode:/ });
+	const menu = picker.getByRole('menu', { name: 'Interaction mode' });
+	const chat = menu.getByRole('menuitemradio', { name: 'Chat', exact: true });
+	const agent = menu.getByRole('menuitemradio', { name: 'Agent', exact: true });
+	await expectUsable(trigger);
+	await expect(menu).toBeHidden();
+	await trigger.click();
+	await expectUsable(chat);
+	await expectUsable(agent);
+	await expect(agent).toHaveAttribute('aria-checked', 'true');
+	await expect(chat).toHaveAccessibleDescription('Ask questions and explore your project');
+	await expect(agent).toHaveAccessibleDescription('Make changes and run commands');
+	await chat.click();
+	await expect(picker).toHaveAttribute('data-mode', 'chat');
+	await expect(trigger).toHaveAccessibleName('Interaction mode: Chat');
+	await expect(menu).toBeHidden();
+	await expect(trigger).toBeFocused();
+	await expect(page.locator('.cleanSlate-edit-mode-chip')).toBeHidden();
+	await page.evaluate(() => qa.composer.updatePlanMode(true));
+	await expect(page.locator('.cleanSlate-plan-mode-chip')).toBeHidden();
+	await trigger.click();
+	await expect(chat).toHaveAttribute('aria-checked', 'true');
+	await agent.click();
+	await expect(picker).toHaveAttribute('data-mode', 'agent');
+	await expect(trigger).toHaveAccessibleName('Interaction mode: Agent');
+	await expectUsable(page.locator('.cleanSlate-edit-mode-chip'));
+	await expect.poll(() => page.evaluate(() => qa.events.filter(event => event.name === 'interactionMode').map(event => event.args[0]))).toEqual(['chat', 'agent']);
+});
+
+test('interaction picker locks during a reply and follows the native runtime', async ({ page }) => {
+	const picker = page.locator('.cleanSlate-interaction-mode');
+	const trigger = picker.getByRole('button', { name: /^Interaction mode:/ });
+	const menu = picker.getByRole('menu', { name: 'Interaction mode' });
+	await trigger.click();
+	await page.evaluate(() => qa.composer.setGenerating(true));
+	await expect(trigger).toBeDisabled();
+	await expect(menu).toBeHidden();
+	await page.evaluate(() => qa.composer.setGenerating(false));
+	await expect(trigger).toBeEnabled();
+	await trigger.click();
+	await menu.getByRole('menuitemradio', { name: 'Chat', exact: true }).click();
+	await expect(picker).toHaveAttribute('data-mode', 'chat');
+	await trigger.click();
+	await page.evaluate(() => qa.composer.setExternalRuntime('External QA'));
+	await expect(picker).toBeHidden();
+	await expect(menu).toBeHidden();
+	await page.evaluate(() => qa.composer.setExternalRuntime(undefined));
+	await expectUsable(trigger);
+	await expect(trigger).toHaveAccessibleName('Interaction mode: Chat');
+	await expect(page.locator('.cleanSlate-edit-mode-chip')).toBeHidden();
+});
+
+test('interaction picker restores its selection if saving the preference fails', async ({ page }) => {
+	const picker = page.locator('.cleanSlate-interaction-mode');
+	const trigger = picker.getByRole('button', { name: /^Interaction mode:/ });
+	await page.evaluate(() => {
+		qa.composer.options.onInteractionModeChange = () => new Promise((_, reject) => {
+			qa.failModeChange = () => reject(new Error('Mode could not be saved.'));
+		});
+	});
+	await trigger.click();
+	await picker.getByRole('menuitemradio', { name: 'Chat', exact: true }).click();
+	await expect(picker).toHaveAttribute('aria-busy', 'true');
+	await expect(trigger).toBeDisabled();
+	await page.evaluate(() => qa.failModeChange());
+	await expect(trigger).toHaveAccessibleName('Interaction mode: Agent');
+	await expect(trigger).toBeEnabled();
+	await expect(trigger).toBeFocused();
+	await expect(picker).toHaveAttribute('aria-invalid', 'true');
+	await expect(picker.getByRole('status')).toHaveText('Mode could not be saved.');
+	await expect(page.locator('.cleanSlate-edit-mode-chip')).toBeVisible();
+});
+
+test('interaction picker supports keyboard navigation, selection and dismissal', async ({ page }) => {
+	const picker = page.locator('.cleanSlate-interaction-mode');
+	const trigger = picker.getByRole('button', { name: /^Interaction mode:/ });
+	const menu = picker.getByRole('menu', { name: 'Interaction mode' });
+	const chat = menu.getByRole('menuitemradio', { name: 'Chat', exact: true });
+	const agent = menu.getByRole('menuitemradio', { name: 'Agent', exact: true });
+	await trigger.focus();
+	await page.keyboard.press('ArrowDown');
+	await expect(chat).toBeFocused();
+	await page.keyboard.press('ArrowUp');
+	await expect(agent).toBeFocused();
+	await page.keyboard.press('Home');
+	await expect(chat).toBeFocused();
+	await page.keyboard.press('End');
+	await expect(agent).toBeFocused();
+	await page.keyboard.press('ArrowUp');
+	await page.keyboard.press('Enter');
+	await expect(trigger).toHaveAccessibleName('Interaction mode: Chat');
+	await expect(trigger).toBeFocused();
+	await page.keyboard.press('Space');
+	await expect(chat).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(menu).toBeHidden();
+	await expect(trigger).toBeFocused();
+	await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+	await page.keyboard.press('Tab');
+	await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeFocused();
+	await trigger.click();
+	await page.keyboard.press('Tab');
+	await expect(menu).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeFocused();
+});
+
+test('interaction picker appearance @visual', async ({ page }) => {
+	const picker = page.locator('.cleanSlate-interaction-mode');
+	const trigger = picker.getByRole('button', { name: /^Interaction mode:/ });
+	const menu = picker.getByRole('menu', { name: 'Interaction mode' });
+	const send = page.getByRole('button', { name: 'Send message', exact: true });
+	await expectUsable(trigger);
+	await expectUsable(send);
+	await trigger.click();
+	const menuBounds = await menu.boundingBox();
+	const pickerBounds = await picker.boundingBox();
+	const sendBounds = await send.boundingBox();
+	const x = Math.floor(menuBounds.x) - 12;
+	const y = Math.floor(menuBounds.y) - 12;
+	const right = Math.ceil(sendBounds.x + sendBounds.width) + 12;
+	const bottom = Math.ceil(pickerBounds.y + pickerBounds.height) + 12;
+	await expect(page).toHaveScreenshot('interaction-mode-picker.png', { clip: { x, y, width: right - x, height: bottom - y } });
+});
+
+test('interaction picker stays readable and dismisses outside without changing modes', async ({ page }) => {
+	const picker = page.locator('.cleanSlate-interaction-mode');
+	const trigger = picker.getByRole('button', { name: /^Interaction mode:/ });
+	const menu = picker.getByRole('menu', { name: 'Interaction mode' });
+	await page.evaluate(() => document.documentElement.style.setProperty('--vscode-font-family', 'initial'));
+	for (const size of [12, 14, 16]) {
+		await picker.evaluate((element, size) => { element.style.fontSize = `${size}px`; }, size);
+		await expectUsable(trigger);
+		await trigger.click();
+		await expectUsable(menu.getByRole('menuitemradio', { name: 'Chat', exact: true }));
+		await expectUsable(menu.getByRole('menuitemradio', { name: 'Agent', exact: true }));
+		expect(await menu.locator('.interaction-mode-copy > span').evaluateAll(labels => labels.every(label => label.scrollWidth <= label.clientWidth))).toBe(true);
+		await page.mouse.click(8, 8);
+		await expect(menu).toBeHidden();
+		await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+	}
+	await trigger.click();
+	await trigger.click();
+	await expect(menu).toBeHidden();
+	await expect(picker).toHaveAttribute('data-mode', 'agent');
+	await expect.poll(() => page.evaluate(() => qa.events.filter(event => event.name === 'interactionMode'))).toEqual([]);
+	await expectUsable(page.getByRole('button', { name: 'Send message', exact: true }));
+});

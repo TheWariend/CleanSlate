@@ -30,6 +30,8 @@ import { CancellationTokenSource } from '../core/cancellation.js';
 import { estimateCleanSlateFileReadTokens } from '../tools/cleanSlateFileReadPolicy.js';
 import type { ICleanSlatePullRequestMetadata } from '../tools/PreparePullRequestTool.js';
 import { getCleanSlateBrowserOptInLines } from '../tools/cleanSlateBrowserPolicy.js';
+import { isCleanSlateChatToolAllowed } from './cleanSlateChatMode.js';
+import { CLEANSLATE_CHAT_INSTRUCTION } from '../composer/modes/chat.mode.js';
 
 type IExecutionToolExecution = ICleanSlateStreamingToolExecution;
 type IExecutionToolStreamEvent = CleanSlateStreamingToolEvent;
@@ -42,6 +44,8 @@ interface IExecutionQueryState {
      * the turn (the model is talking to the user) — no completion machinery.
      */
     planMode: boolean;
+    chatMode: boolean;
+    chatToolNames: ReadonlySet<string>;
     /** File targets extracted from the approved implementation plan handoff, if any. */
     plannedFileTargets: string[];
     turnCount: number;
@@ -181,23 +185,27 @@ export class CleanSlateExecutionQueryEngine {
         signal?: AbortSignal,
         runOptions: IExecutionQueryRunOptions = {}
     ): AsyncIterable<CleanSlateStreamPart> {
-        const runPhase = runOptions.phase === AgentPhase.PLANNING ? AgentPhase.PLANNING : AgentPhase.EXECUTION;
-        const planMode = runPhase === AgentPhase.PLANNING;
-        const promptMode = planMode
+        const chatMode = runOptions.interactionMode === 'chat';
+        const runPhase = !chatMode && runOptions.phase === AgentPhase.PLANNING ? AgentPhase.PLANNING : AgentPhase.EXECUTION;
+        const planMode = !chatMode && runPhase === AgentPhase.PLANNING;
+        const streamPhase = chatMode ? 'CHAT' : runPhase;
+        const promptMode = chatMode ? 'Chat' : planMode
             ? (typeof uiMode === 'string' && uiMode.trim().length > 0 ? uiMode : 'Planning')
             : 'Execution';
-        const logLabel = runOptions.logLabel || (planMode ? 'PLANNING' : 'EXECUTION');
+        const logLabel = runOptions.logLabel || streamPhase;
         const markCompletedOnFinish = !runOptions.stopOnPhaseTransition;
 
         const queryState: IExecutionQueryState = {
             objective: originalUserMessage,
             planMode,
-            plannedFileTargets: planMode ? [] : this.extractPlannedFileTargets(messages),
+            chatMode,
+            chatToolNames: new Set((this.options.getTools?.() ?? ALL_TOOLS).filter(isCleanSlateChatToolAllowed).map(tool => tool.name)),
+            plannedFileTargets: planMode || chatMode ? [] : this.extractPlannedFileTargets(messages),
             turnCount: 1,
             recoveryNoToolTurns: 0,
             noToolTurns: 0
         };
-        const persistedPendingRecovery = planMode ? undefined : activeTaskSessionService.getPendingRecovery();
+        const persistedPendingRecovery = planMode || chatMode ? undefined : activeTaskSessionService.getPendingRecovery();
         if (persistedPendingRecovery?.prompt) {
             queryState.pendingRecoveryPrompt = persistedPendingRecovery.prompt;
         }
@@ -258,6 +266,7 @@ export class CleanSlateExecutionQueryEngine {
                     objective: originalUserMessage,
                     mode: promptMode,
                     planMode,
+                    chatMode,
                     initialContext,
                     mentionedFiles,
                     deferredSemanticContext: runOptions.deferredSemanticContext,
@@ -265,7 +274,7 @@ export class CleanSlateExecutionQueryEngine {
                 });
             }
 
-            const turnId = `${runPhase}-${visibleTurnIndex}`;
+            const turnId = `${streamPhase}-${visibleTurnIndex}`;
             let currentResponse = '';
             const streamedToolCalls: ParsedToolCall[] = [];
             const streamedToolCallKeys = new Set<string>();
@@ -294,7 +303,7 @@ export class CleanSlateExecutionQueryEngine {
             }
             const providerMessages = this.buildMessagesForProvider(messages, visibleTurnIndex, logLabel, toolDefinitionChars);
             const contextUsage = this.getEstimatedContextUsage(providerMessages, toolDefinitionChars);
-            yield { type: 'assistant_turn_start', phase: runPhase, turnId, turnIndex: visibleTurnIndex };
+            yield { type: 'assistant_turn_start', phase: streamPhase, turnId, turnIndex: visibleTurnIndex };
             yield { type: 'context_usage', turnId, ...contextUsage };
             this.refreshFileReadBudget(providerMessages, turnNativeTools);
             const modelCancellation = new CancellationTokenSource(cancellationTokenFromAbortSignal(signal));
@@ -412,7 +421,7 @@ export class CleanSlateExecutionQueryEngine {
                 modelCancellation.dispose(true);
             }
 
-            yield { type: 'assistant_turn_complete', phase: runPhase, turnId, turnIndex: visibleTurnIndex };
+            yield { type: 'assistant_turn_complete', phase: streamPhase, turnId, turnIndex: visibleTurnIndex };
             this.recordModelTurnCompleted();
 
             if (finishedDuringModelStream) {
@@ -468,7 +477,7 @@ export class CleanSlateExecutionQueryEngine {
 						sawConfirmedMutation = true;
                     }
 
-                    const recoveryPrompt = this.editPolicy.buildFailedEditRecoveryPrompt(execution.toolCall, execution.result);
+                    const recoveryPrompt = queryState.chatMode ? undefined : this.editPolicy.buildFailedEditRecoveryPrompt(execution.toolCall, execution.result);
                     if (recoveryPrompt) {
                         recoveryPrompts.push(recoveryPrompt);
                     }
@@ -526,7 +535,7 @@ export class CleanSlateExecutionQueryEngine {
 							sawConfirmedMutation = true;
                         }
 
-                        const recoveryPrompt = this.editPolicy.buildFailedEditRecoveryPrompt(execution.toolCall, execution.result);
+                        const recoveryPrompt = queryState.chatMode ? undefined : this.editPolicy.buildFailedEditRecoveryPrompt(execution.toolCall, execution.result);
                         if (recoveryPrompt) {
                             recoveryPrompts.push(recoveryPrompt);
 						}
@@ -563,7 +572,7 @@ export class CleanSlateExecutionQueryEngine {
 					messages.push({ role: 'assistant', content: currentResponse });
 					yield {
 						type: 'task_complete',
-						result: {
+						result: chatMode ? { phase: 'CHAT', interactionMode: 'chat', summary: currentResponse } : {
 							phase: AgentPhase.EXECUTION,
 							executionFlow,
 							verified: true,
@@ -645,6 +654,15 @@ export class CleanSlateExecutionQueryEngine {
 
                 queryState.turnCount++;
                 continue;
+            }
+
+            if (chatMode && currentResponse.trim().length > 0) {
+                messages.push({ role: 'assistant', content: currentResponse });
+                activeTaskSessionService.recordAssistantTurn(currentResponse);
+                activeTaskSessionService.recordAssistantSummary(currentResponse);
+                if (markCompletedOnFinish) activeTaskSessionService.markCompleted();
+                yield { type: 'task_complete', result: { phase: 'CHAT', interactionMode: 'chat', summary: currentResponse } };
+                return;
             }
 
             if (planMode) {
@@ -742,7 +760,9 @@ export class CleanSlateExecutionQueryEngine {
             // A turn that serialized tool syntax into text is a specific failure
             // with a specific correction — the generic "return tool calls"
             // nudge leaves the model believing its call ran.
-            const noToolPrompt = detectSerializedToolCallSyntax(currentResponse)
+            const noToolPrompt = chatMode
+                ? 'The previous response contained no usable assistant reply. Answer the current user in normal assistant text, or use an exposed read-only tool if needed. Chat mode cannot perform actions.'
+                : detectSerializedToolCallSyntax(currentResponse)
                 ? buildSerializedToolCallRecoveryPrompt()
                 : this.buildNoToolRecoveryPrompt(guardState.successfulToolResultsInPhase > 0);
             messages.push({ role: 'assistant', content: assistantMemoryContent() });
@@ -974,6 +994,7 @@ export class CleanSlateExecutionQueryEngine {
         objective,
         mode,
         planMode,
+        chatMode,
         initialContext,
         mentionedFiles,
         deferredSemanticContext,
@@ -983,6 +1004,7 @@ export class CleanSlateExecutionQueryEngine {
         objective: string;
         mode: string;
         planMode?: boolean;
+        chatMode?: boolean;
         initialContext: any;
         mentionedFiles: string;
         deferredSemanticContext?: ICleanSlateDeferredContext;
@@ -993,7 +1015,7 @@ export class CleanSlateExecutionQueryEngine {
             ? this.options.buildPromptContextForMode(freshContext, mode, signal)
             : this.options.buildPromptContext(freshContext, signal));
 		void initialContext;
-        const systemDirective = planMode
+        const systemDirective = chatMode ? CLEANSLATE_CHAT_INSTRUCTION : planMode
             ? this.buildPlanModeDirective()
 			: this.buildSystemDirective();
 		if (systemDirective.trim().length > 0) {
@@ -1182,6 +1204,7 @@ export class CleanSlateExecutionQueryEngine {
     }
 
 	private getNativeToolDefinitionsForTurn(nativeTools: IChatToolDefinition[], queryState: IExecutionQueryState): IChatToolDefinition[] {
+		if (queryState.chatMode) return nativeTools.filter(tool => queryState.chatToolNames.has(tool.name));
 		if (!queryState.planMode) {
 			// The loop stops when an assistant turn contains no tool calls, and
 			// task-finished is emitted host-side. No model-facing completion
@@ -1227,6 +1250,19 @@ export class CleanSlateExecutionQueryEngine {
             return;
         }
 
+        // Enforce Chat limits at execution time as well as in the provider schema.
+        if (queryState.chatMode && !queryState.chatToolNames.has(toolCall.toolName)) {
+            const result = {
+                success: false,
+                code: 'chat_mode_tool_blocked',
+                message: `Tool "${toolCall.toolName}" is not available in Chat mode.`,
+                recoveryHint: 'Answer in assistant text or use an exposed read-only tool. Actions require the host to select agent mode.'
+            };
+            toolCallLedger.recordResult(toolCall, result);
+            yield this.nativeToolTranscript.attachToolCallId({ type: 'tool_result', toolName: toolCall.toolName, result }, toolCall.id);
+            return;
+        }
+
         // Plan-mode write barrier. The provider
         // only sees the read-only tool list, but tool calls parsed from text
         // bypass that filter — this is the hard guarantee that plan mode
@@ -1256,7 +1292,7 @@ export class CleanSlateExecutionQueryEngine {
                 message: `Tool call "${toolCall.toolName}" was rejected by the execution ledger.`
             };
             toolCallLedger.recordResult(toolCall, result);
-            const recoveryPrompt = this.editPolicy.buildFailedEditRecoveryPrompt(toolCall, result);
+            const recoveryPrompt = queryState.chatMode ? undefined : this.editPolicy.buildFailedEditRecoveryPrompt(toolCall, result);
             if (recoveryPrompt) {
                 this.appendPendingRecoveryPrompt(queryState, recoveryPrompt);
             }
@@ -1345,7 +1381,7 @@ export class CleanSlateExecutionQueryEngine {
                 if (this.options.executionSupport.isConfirmedMutationResult(executableToolCall.toolName, executableToolCall.input, part.result)) {
                     queryState.pullRequest = undefined;
                 }
-                const recoveryPrompt = this.editPolicy.buildFailedEditRecoveryPrompt(executableToolCall, part.result);
+                const recoveryPrompt = queryState.chatMode ? undefined : this.editPolicy.buildFailedEditRecoveryPrompt(executableToolCall, part.result);
                 if (recoveryPrompt) {
                     this.appendPendingRecoveryPrompt(queryState, recoveryPrompt);
                 }

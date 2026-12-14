@@ -19,11 +19,14 @@ export interface ICleanSlateAgentManagerShellBuildOptions {
 	readonly disposables: DisposableStore;
 	readonly isLeftNavVisible: () => boolean;
 	readonly onToggleLeftNav: () => void;
+	readonly onNavigateHistory?: (direction: -1 | 1) => void;
 	readonly onNewChat: () => void;
 	readonly onNewThread: () => void;
 	readonly onNewBrowserTab: () => void;
+	readonly onOpenTerminalWorkspace?: () => void;
 	readonly onSearchInput: () => void;
 	readonly onOpenSettings: () => void;
+	readonly onOpenPlugins?: () => void;
 	readonly onSignIn: () => Promise<void>;
 	readonly onSignOut: () => Promise<void>;
 	readonly onExitToEditor: () => void;
@@ -34,11 +37,13 @@ export interface ICleanSlateAgentManagerShellParts {
 	readonly leftNav: HTMLElement;
 	readonly newChatButton: HTMLButtonElement;
 	readonly leftNavToggleButton?: HTMLButtonElement;
+	readonly historyNavigation?: { readonly back: HTMLButtonElement; readonly forward: HTMLButtonElement };
 	readonly searchInput: HTMLInputElement;
 	readonly workspaceList: HTMLElement;
 	readonly navResizeHandle: HTMLElement;
 	readonly main: HTMLElement;
 	readonly threadTabs: HTMLElement;
+	readonly terminalToolbarHost: HTMLElement;
 	readonly updateButton: HTMLButtonElement;
 	readonly rightPaneToggleButton: HTMLButtonElement;
 	readonly rightResizeHandle: HTMLElement;
@@ -63,15 +68,21 @@ export class CleanSlateAgentManagerShellView {
 	build(root: HTMLElement, options: ICleanSlateAgentManagerShellBuildOptions): ICleanSlateAgentManagerShellParts {
 		let leftNavToggleButton: HTMLButtonElement | undefined;
 		let threadTabs!: HTMLElement;
+		let terminalToolbarHost!: HTMLElement;
 		let updateButton!: HTMLButtonElement;
 		let rightPaneToggleButton!: HTMLButtonElement;
+		const historyNavigation = options.onNavigateHistory && this.buildHistoryNavigation(options.onNavigateHistory);
 
 		if (options.integratedTitlebar) {
 			const titlebarNav = dom.append(root, dom.$('.cleanSlate-agent-manager-integrated-titlebar-nav'));
 			const titlebarMain = dom.append(root, dom.$('.cleanSlate-agent-manager-integrated-titlebar-main'));
 			leftNavToggleButton = this.buildTitlebarToggle(titlebarNav, options);
+			if (historyNavigation) {
+				titlebarNav.appendChild(historyNavigation.element);
+			}
 			const header = this.buildHeader(titlebarMain, true, options);
 			threadTabs = header.threadTabs;
+			terminalToolbarHost = header.terminalToolbarHost;
 			updateButton = header.updateButton;
 			rightPaneToggleButton = header.rightPaneToggleButton;
 		} else {
@@ -84,8 +95,9 @@ export class CleanSlateAgentManagerShellView {
 		const main = dom.append(root, dom.$('main.cleanSlate-agent-manager-main'));
 
 		if (!options.integratedTitlebar) {
-			const header = this.buildHeader(options.titlebarHeaderHost ?? main, Boolean(options.titlebarHeaderHost), options);
+			const header = this.buildHeader(options.titlebarHeaderHost ?? main, Boolean(options.titlebarHeaderHost), options, historyNavigation?.element);
 			threadTabs = header.threadTabs;
+			terminalToolbarHost = header.terminalToolbarHost;
 			updateButton = header.updateButton;
 			rightPaneToggleButton = header.rightPaneToggleButton;
 		}
@@ -99,11 +111,13 @@ export class CleanSlateAgentManagerShellView {
 			leftNav,
 			newChatButton: navParts.newChatButton,
 			leftNavToggleButton,
+			historyNavigation,
 			searchInput: navParts.searchInput,
 			workspaceList: navParts.workspaceList,
 			navResizeHandle,
 			main,
 			threadTabs,
+			terminalToolbarHost,
 			updateButton,
 			rightPaneToggleButton,
 			rightResizeHandle,
@@ -186,6 +200,25 @@ export class CleanSlateAgentManagerShellView {
 		return navToggle;
 	}
 
+	private buildHistoryNavigation(onNavigate: (direction: -1 | 1) => void) {
+		const element = dom.$('.cleanSlate-agent-manager-history-nav', {
+			role: 'group', 'aria-label': localize('cleanSlate.agentManager.workspaceHistory', 'Workspace history')
+		});
+		const addButton = (label: string, icon: ThemeIcon, direction: -1 | 1) => {
+			const button = dom.append(element, dom.$<HTMLButtonElement>('button.cleanSlate-agent-manager-history-button'));
+			button.type = 'button';
+			button.disabled = true;
+			button.title = label;
+			button.setAttribute('aria-label', label);
+			dom.append(button, dom.$(`span${ThemeIcon.asCSSSelector(icon)}`, { 'aria-hidden': 'true' }));
+			button.onclick = () => onNavigate(direction);
+			return button;
+		};
+		const back = addButton(localize('cleanSlate.agentManager.historyBack', 'Back'), Codicon.chevronLeft, -1);
+		const forward = addButton(localize('cleanSlate.agentManager.historyForward', 'Forward'), Codicon.chevronRight, 1);
+		return { element, back, forward };
+	}
+
 	private buildLeftNav(leftNav: HTMLElement, options: ICleanSlateAgentManagerShellBuildOptions): { readonly newChatButton: HTMLButtonElement; readonly searchInput: HTMLInputElement; readonly workspaceList: HTMLElement; readonly accountButton: HTMLButtonElement; readonly accountAvatar: HTMLElement; readonly accountName: HTMLElement; readonly accountPopover: HTMLElement; readonly accountPopoverAvatar: HTMLElement; readonly accountPopoverName: HTMLElement; readonly accountPopoverEmail: HTMLElement; readonly accountSignedIn: HTMLElement; readonly accountSignedOut: HTMLElement; readonly updateMenuItem: HTMLButtonElement; readonly updateBadge: HTMLElement } {
 		const newChat = dom.append(leftNav, dom.$('button.cleanSlate-agent-manager-nav-button.cleanSlate-agent-manager-new-chat')) as HTMLButtonElement;
 		newChat.type = 'button';
@@ -205,6 +238,14 @@ export class CleanSlateAgentManagerShellView {
 		newChat.append(composeIcon);
 		dom.append(newChat, dom.$('span')).textContent = localize('cleanSlate.agentManager.newChat', 'New chat');
 		newChat.onclick = options.onNewChat;
+
+		if (options.onOpenPlugins) {
+			const plugins = dom.append(leftNav, dom.$('button.cleanSlate-agent-manager-nav-button.cleanSlate-agent-manager-plugins')) as HTMLButtonElement;
+			plugins.type = 'button';
+			dom.append(plugins, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.extensions)}`));
+			dom.append(plugins, dom.$('span')).textContent = localize('cleanSlate.agentManager.plugins', 'Plugins');
+			plugins.onclick = options.onOpenPlugins;
+		}
 
 		const search = dom.append(leftNav, dom.$('.cleanSlate-agent-manager-search'));
 		dom.append(search, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.search)}`));
@@ -353,10 +394,14 @@ export class CleanSlateAgentManagerShellView {
 	private buildHeader(
 		parent: HTMLElement,
 		inWindowTitlebar: boolean,
-		options: ICleanSlateAgentManagerShellBuildOptions
-	): { readonly threadTabs: HTMLElement; readonly updateButton: HTMLButtonElement; readonly rightPaneToggleButton: HTMLButtonElement } {
+		options: ICleanSlateAgentManagerShellBuildOptions,
+		historyNavigation?: HTMLElement
+	): { readonly threadTabs: HTMLElement; readonly terminalToolbarHost: HTMLElement; readonly updateButton: HTMLButtonElement; readonly rightPaneToggleButton: HTMLButtonElement } {
 		const header = dom.append(parent, dom.$('.cleanSlate-agent-manager-header'));
 		header.classList.toggle('in-window-titlebar', inWindowTitlebar);
+		if (historyNavigation) {
+			header.appendChild(historyNavigation);
+		}
 		const titlebar = dom.append(header, dom.$('.cleanSlate-agent-manager-titlebar'));
 		const threadTabs = dom.append(titlebar, dom.$('.cleanSlate-agent-manager-thread-tabs'));
 		threadTabs.setAttribute('role', 'tablist');
@@ -373,7 +418,16 @@ export class CleanSlateAgentManagerShellView {
 		browserTab.setAttribute('aria-label', browserTab.title);
 		dom.append(browserTab, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.globe)}`));
 		browserTab.onclick = options.onNewBrowserTab;
+		if (options.onOpenTerminalWorkspace) {
+			const openTerminals = dom.append(titlebar, dom.$<HTMLButtonElement>('button.cleanSlate-agent-manager-terminal-launcher'));
+			openTerminals.type = 'button';
+			openTerminals.title = localize('cleanSlate.agentManager.openTerminalWorkspace', 'Open project terminals');
+			openTerminals.setAttribute('aria-label', openTerminals.title);
+			dom.append(openTerminals, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.terminal)}`));
+			openTerminals.onclick = options.onOpenTerminalWorkspace;
+		}
 
+		const terminalToolbarHost = dom.append(header, dom.$('.cleanSlate-workspace-terminal-toolbar-host'));
 		const actions = dom.append(header, dom.$('.cleanSlate-agent-manager-header-actions'));
 		const updateButton = dom.append(actions, dom.$('button.cleanSlate-agent-manager-update.hidden')) as HTMLButtonElement;
 		updateButton.type = 'button';
@@ -392,6 +446,6 @@ export class CleanSlateAgentManagerShellView {
 		dom.append(rightPaneToggleButton, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.layoutSidebarRightOff)}`));
 		rightPaneToggleButton.onclick = options.onToggleRightPane;
 
-		return { threadTabs, updateButton, rightPaneToggleButton };
+		return { threadTabs, terminalToolbarHost, updateButton, rightPaneToggleButton };
 	}
 }

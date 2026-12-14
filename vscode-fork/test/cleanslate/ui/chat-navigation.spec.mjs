@@ -1,4 +1,274 @@
-import { test, expect } from './fixtures.mjs';
+import { test, expect, expectUsable } from './fixtures.mjs';
+
+async function mountWorkspaceHistory(page) {
+	await page.evaluate(async () => {
+		await import('/qa/browser-fixtures.mjs');
+		const { DisposableStore } = await import('/vs/base/common/lifecycle.js');
+		const { CleanSlateAgentWorkspaceOverlay } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateAgentWorkspaceOverlay.js');
+		const { CleanSlateAgentManagerShellView } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateAgentManagerShellView.js');
+		const { CleanSlateAgentManagerThreadTabsView } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateAgentManagerThreadTabsView.js');
+		const { CleanSlateWorkspaceTerminals } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateWorkspaceTerminals.js');
+		const root = document.getElementById('fixture');
+		root.className = 'cleanSlate-agent-manager-surface integrated-titlebar';
+		const projects = [{ id: 'app', label: 'App' }, { id: 'docs', label: 'Docs' }];
+		const sessions = ['First chat', 'Second chat', 'Third chat'].map((title, index) => ({
+			id: `chat-${index}`, title, workspace: projects[index % 2], savedAt: 1, history: [{ role: 'user', content: title }]
+		}));
+		let current = sessions[0];
+		const errors = [];
+		const browserTabs = new Map();
+		const manager = Object.create(CleanSlateAgentWorkspaceOverlay.prototype);
+		const shell = new CleanSlateAgentManagerShellView().build(root, {
+			integratedTitlebar: true, disposables: new DisposableStore(),
+			isLeftNavVisible: () => !root.classList.contains('nav-collapsed'),
+			onToggleLeftNav: () => root.classList.toggle('nav-collapsed'),
+			onNavigateHistory: direction => manager.navigateWorkspaceHistory(direction),
+			onOpenTerminalWorkspace: () => manager.showWorkspaceTerminalTab(),
+			onOpenPlugins: () => manager.showCustomizePage(),
+			onNewBrowserTab: () => {
+				browserTabs.set('browser-tab', { id: 'browser-tab', browser: true, running: false });
+				manager.showWorkspaceBrowserTab('browser-tab');
+			},
+			onNewChat: () => manager.showNewChatAgentPicker(), onNewThread: () => manager.startNewChat(), onSearchInput() {}, onOpenSettings() {},
+			onSignIn: async () => {}, onSignOut: async () => {}, onExitToEditor() {}, onToggleRightPane() {},
+		});
+		const workspaceTerminals = new CleanSlateWorkspaceTerminals({}, {}, {}, () => {}, () => {});
+		const pendingCwd = new Promise(() => {});
+		workspaceTerminals.mount(shell.main, shell.terminalToolbarHost);
+		Object.assign(manager, {
+			root, targetWindow: window, historyNavigation: shell.historyNavigation, workspaceHistory: [], workspaceHistoryIndex: -1,
+			workspaceSelectionRequest: 0, projectTreeRenderRequest: 0, workspaceTerminalsActive: false, threadTabsElement: shell.threadTabs,
+			threadTabsView: new CleanSlateAgentManagerThreadTabsView(), threadContentId: shell.main.id = 'history-content',
+			workspaceEntries: projects, selectedWorkspaceEntry: projects[0], sessionCache: new Map(sessions.map(session => [session.id, session])),
+			openWorkspaceTabIds: sessions.map(session => session.id), deletedSessionIds: new Set(),
+			projectProvider: { getWorkspaceEntryForSession: session => session.workspace, getWorkspaceEntryKey: project => project.id },
+			sidebarViewModel: { getActiveSessionId: () => current.id, isSessionRunning: () => false,
+				runWithRestoringSession: run => run(), restoreSession: session => { current = session; }, getTranscriptHistory: () => [] },
+			workspaceBrowser: {
+				getTabs: () => [...browserTabs.values()], hasTab: id => browserTabs.has(id), closeTab: id => browserTabs.delete(id),
+				activate(id) { this.activeTabId = id; }, setVisible() {},
+			},
+			browserAutomationService: { setOpenBrowserVisible: async () => {} },
+			instantiationService: { invokeFunction: () => undefined }, cleanSlateMainService: { discoverExternalAgentPlugins: async () => ({ entries: [], warnings: [] }) },
+			storageService: { getBoolean: (_key, _scope, fallback) => fallback, getNumber: (_key, _scope, fallback) => fallback },
+			workspaceTerminals, composerView: { focus() {} },
+			composerDraftController: { persistDraft() {}, switchToActiveSession() {} }, historyProvider: { archiveSessionIfChanged() {} },
+			notificationService: { error: message => errors.push(message) }, hydrateSession: async session => session,
+			isDeletedSession: session => manager.deletedSessionIds.has(session.id), rememberActiveThread: () => current,
+			dismissAgentPicker() {}, rememberSessions() {}, rememberActiveSessionForWorkspace() {}, hideWorkspaceSelector() {},
+			cancelBrowserPaneLayout() {}, invalidateWorkspaceDataCache() {}, saveRightPaneStateForActiveSession() {},
+			restoreRightPaneStateForActiveSession() {}, restoreCurrentSessionView() {}, adoptVisibleIdeBrowserForActiveSessionIfNeeded() {},
+			updateComposerWorkspaceLabel() {}, updateProjectTreeActiveState() {}, updateRightPaneChrome() {}, layoutRightPane() {}, renderSessions() {},
+			setRightPaneWidth() {}, hideBrowserChatPopups() {}, maybeShowBrowserImport: async () => {},
+			updateWorkspaceTerminalView: () => {
+				if (!manager.workspaceTerminalsActive) { return; }
+				const project = manager.selectedWorkspaceEntry;
+				shell.main.dataset.terminalProject = project.id;
+				workspaceTerminals.show({ key: project.id, label: project.label, resolveCwd: () => pendingCwd });
+			},
+			refreshChrome: () => manager.renderThreadTabs()
+		});
+		manager.renderThreadTabs();
+		manager.recordWorkspaceLocation();
+		globalThis.workspaceHistoryQA = { manager, projects, sessions, errors };
+	});
+}
+
+test('titlebar arrows revisit chats and terminal projects through workspace history', async ({ page }) => {
+	await mountWorkspaceHistory(page);
+	const history = page.getByRole('group', { name: 'Workspace history' });
+	const back = history.getByRole('button', { name: 'Back', exact: true });
+	const forward = history.getByRole('button', { name: 'Forward', exact: true });
+	const firstChat = page.getByRole('tab', { name: 'First chat' });
+	const secondChat = page.getByRole('tab', { name: 'Second chat' });
+	const terminalLauncher = page.getByRole('button', { name: 'Open project terminals' });
+	const projectPicker = page.getByRole('button', { name: /^Switch project from / });
+	await expect(back).toBeDisabled();
+	await expect(forward).toBeDisabled();
+	const sidebar = await page.locator('.cleanSlate-agent-manager-nav').boundingBox();
+	const group = await history.boundingBox();
+	expect(sidebar.x + sidebar.width - group.x - group.width).toBeCloseTo(10, 0);
+
+	await secondChat.click();
+	await expect(secondChat).toHaveAttribute('aria-selected', 'true');
+	await expectUsable(back);
+	await back.press('Enter');
+	await expect(firstChat).toHaveAttribute('aria-selected', 'true');
+	await expect(back).toBeDisabled();
+	await forward.click();
+	await expect(secondChat).toHaveAttribute('aria-selected', 'true');
+
+	await terminalLauncher.click();
+	const main = page.locator('.cleanSlate-agent-manager-main');
+	await expect(main).toHaveAttribute('data-terminal-project', 'docs');
+	expect(await history.boundingBox()).toEqual(group);
+	await expectUsable(projectPicker);
+	expect((await projectPicker.boundingBox()).x).toBeGreaterThan(group.x + group.width);
+	await page.evaluate(() => workspaceHistoryQA.manager.selectWorkspace(workspaceHistoryQA.projects[0]));
+	await expect(main).toHaveAttribute('data-terminal-project', 'app');
+	await back.click();
+	await expect(main).toHaveAttribute('data-terminal-project', 'docs');
+	await back.click();
+	await expect(secondChat).toHaveAttribute('aria-selected', 'true');
+	await expect(page.locator('.cleanSlate-agent-manager-surface')).not.toHaveClass(/terminal-mode/);
+	expect(await history.boundingBox()).toEqual(group);
+
+	await page.getByRole('tab', { name: 'Third chat' }).click();
+	await expect(forward).toBeDisabled();
+	await page.setViewportSize({ width: 680, height: 760 });
+	await expectUsable(back);
+	const compactGroup = await history.boundingBox();
+	const tabs = await page.getByRole('tablist', { name: 'Threads' }).boundingBox();
+	expect(compactGroup.x + compactGroup.width).toBeLessThan(tabs.x);
+	await terminalLauncher.click();
+	await expectUsable(projectPicker);
+	expect(await history.boundingBox()).toEqual(compactGroup);
+	expect((await projectPicker.boundingBox()).x).toBeGreaterThan(compactGroup.x + compactGroup.width);
+});
+
+test('new chat reuses one unsent thread per project and preserves its draft when changing agents', async ({ page }) => {
+	await mountWorkspaceHistory(page);
+	await page.evaluate(async () => {
+		const { URI } = await import('/vs/base/common/uri.js');
+		const { DisposableStore } = await import('/vs/base/common/lifecycle.js');
+		const { CleanSlateAgentManagerProjectProvider } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateAgentManagerProjectProvider.js');
+		const { CleanSlateAgentManagerSessionMapper } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateAgentManagerSessionMapper.js');
+		const { CleanSlateAgentManagerComposerDraftController } = await import('/vs/workbench/contrib/cleanSlate/browser/agentManager/cleanSlateAgentManagerComposerDraftController.js');
+		const { CleanSlateChatComposerProvider } = await import('/vs/workbench/contrib/cleanSlate/browser/chat/providers/cleanSlateChatComposerProvider.js');
+		const { manager } = workspaceHistoryQA;
+		const methods = Object.getPrototypeOf(manager);
+		const projects = ['one', 'two'].map(name => {
+			const folderUri = URI.file(`/qa/${name}/workspace`);
+			return { id: folderUri.toString(), label: 'workspace', folderUri, current: name === 'one' };
+		});
+		const main = document.getElementById('history-content');
+		const bottomHost = main.appendChild(document.createElement('div'));
+		bottomHost.style.cssText = 'position:relative;margin:auto 20px 20px';
+		const input = bottomHost.appendChild(document.createElement('textarea'));
+		input.setAttribute('aria-label', 'Draft message');
+		const sessionMapper = new CleanSlateAgentManagerSessionMapper();
+		const composerProvider = new CleanSlateChatComposerProvider();
+		const viewModel = manager.sidebarViewModel;
+		let count = 0;
+		let current;
+		const createThread = metadata => viewModel.restoreSession({ id: `new-${++count}`, title: 'New thread', savedAt: Date.now(), history: [], ...metadata });
+		const composerView = { focus: () => input.focus(), getValue: () => input.value, setValue: value => { input.value = value; }, setGenerating() {} };
+		Object.assign(manager, {
+			projectProvider: new CleanSlateAgentManagerProjectProvider(), sessionMapper, selectedWorkspaceEntry: projects[0], workspaceEntries: projects,
+			sessionCache: new Map(), openWorkspaceTabIds: [], workspaceHistory: [], workspaceHistoryIndex: -1,
+			instantiationService: { invokeFunction: async () => true },
+			rememberActiveThread: methods.rememberActiveThread,
+			rememberSessions: sessions => sessions.forEach(session => manager.sessionCache.set(session.id, session)),
+			historyProvider: { ...manager.historyProvider, getWorkspaceName: () => 'workspace' },
+			cleanSlateMainService: { listExternalAgents: async () => [{ id: 'example', name: 'Example agent', available: true }] },
+			sessionProvider: { hasCurrentSessionContent: () => sessionMapper.hasVisibleSessionContent(current), buildCurrentSessionSummary: () => current },
+			composerView, composerDraftController: new CleanSlateAgentManagerComposerDraftController(viewModel, () => composerView),
+			chatSurface: main, bottomHost, dismissAgentPicker: methods.dismissAgentPicker, agentPickerRequest: 0, agentPickerDisposables: new DisposableStore(),
+			externalAgentDescriptors: new Map(), externalModelRequests: new Map(), externalModelNames: new Map(), externalControls: new Map(),
+			transcriptView: { clear() {} }, planPanelView: { clear() {} }, planningQuestionView: { clear() {} },
+			planApprovalView: { resetDismissed() {}, hide() {} }, commandApprovalView: { hide() {} },
+			syncComposerWithCurrentSession() {}, renderImagePreviews() {}, renderSelectionReferences() {}
+		});
+		Object.assign(viewModel, {
+			getActiveSessionId: () => current.id, getCurrentSessionSnapshot: () => current,
+			restoreSession: session => { current = session; composerProvider.setActiveSession(session.id); },
+			getIsGenerating: () => false, startNewChat: createThread,
+			clearPendingImages: () => composerProvider.clearPendingImages(), clearPendingSelectionReferences: () => composerProvider.clearPendingSelectionReferences()
+		});
+		createThread(manager.toSessionWorkspaceMetadata(projects[0]));
+		composerProvider.addPendingImage('data:image/png;base64,AA==');
+		manager.composerDraftController.switchToActiveSession();
+		manager.renderThreadTabs();
+		Object.assign(workspaceHistoryQA, { draftProjects: projects, composerProvider });
+	});
+	const tabs = page.getByRole('tablist', { name: 'Threads', exact: true }).getByRole('tab');
+	const draft = page.getByRole('textbox', { name: 'Draft message' });
+	const newThread = page.getByRole('button', { name: 'New thread', exact: true });
+	await draft.fill('Draft for project one');
+	await newThread.click();
+	await expect(tabs).toHaveCount(1);
+	await expect(draft).toHaveValue('Draft for project one');
+
+	await page.evaluate(() => workspaceHistoryQA.manager.startNewChatInProject(workspaceHistoryQA.draftProjects[1]));
+	await expect(tabs).toHaveCount(2);
+	await expect(draft).toHaveValue('');
+	await draft.fill('Draft for project two');
+	await page.evaluate(() => workspaceHistoryQA.manager.startNewChatInProject(workspaceHistoryQA.draftProjects[0]));
+	await expect(tabs).toHaveCount(2);
+	await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+	await expect(draft).toHaveValue('Draft for project one');
+
+	await page.getByRole('button', { name: 'New chat', exact: true }).click();
+	await page.getByRole('tab', { name: 'Example agent', exact: true }).click();
+	await expect(tabs).toHaveCount(2);
+	await expect(draft).toHaveValue('Draft for project one');
+	expect(await page.evaluate(() => workspaceHistoryQA.manager.sidebarViewModel.getCurrentSessionSnapshot().externalAgent?.agentId)).toBe('example');
+	expect(await page.evaluate(() => workspaceHistoryQA.composerProvider.getPendingImages())).toEqual(['data:image/png;base64,AA==']);
+	await page.evaluate(() => {
+		const { manager } = workspaceHistoryQA;
+		const current = manager.sidebarViewModel.getCurrentSessionSnapshot();
+		manager.sidebarViewModel.restoreSession({ ...current, history: [{ role: 'user', content: 'Sent message' }] });
+		manager.renderThreadTabs();
+	});
+	await newThread.click();
+	await expect(tabs).toHaveCount(3);
+	await expect(draft).toHaveValue('');
+	await tabs.nth(1).click();
+	await newThread.click();
+	await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+	await expect(draft).toHaveValue('Draft for project two');
+});
+
+test('failed history restoration keeps the current view and deleted chats are skipped', async ({ page }) => {
+	await mountWorkspaceHistory(page);
+	const history = page.getByRole('group', { name: 'Workspace history' });
+	const back = history.getByRole('button', { name: 'Back', exact: true });
+	const forward = history.getByRole('button', { name: 'Forward', exact: true });
+	const secondChat = page.getByRole('tab', { name: 'Second chat' });
+	await secondChat.click();
+	await expect(secondChat).toHaveAttribute('aria-selected', 'true');
+	await page.evaluate(() => {
+		const { manager } = workspaceHistoryQA;
+		manager.hydrateSession = () => new Promise((_resolve, reject) => { workspaceHistoryQA.rejectNavigation = reject; });
+	});
+	await back.click();
+	await expect(back).toBeDisabled();
+	await expect(forward).toBeDisabled();
+	await page.evaluate(() => workspaceHistoryQA.rejectNavigation(new Error('Test load failure')));
+	await expect(back).toBeEnabled();
+	await expect(secondChat).toHaveAttribute('aria-selected', 'true');
+	expect(await page.evaluate(() => workspaceHistoryQA.errors)).toEqual(['Could not open chat: Test load failure']);
+	await page.evaluate(() => {
+		const { manager, sessions } = workspaceHistoryQA;
+		manager.deletedSessionIds.add(sessions[0].id);
+		manager.renderThreadTabs();
+	});
+	await expect(back).toBeDisabled();
+});
+
+test('workspace history returns to Plugins and skips a closed browser tab', async ({ page }) => {
+	await mountWorkspaceHistory(page);
+	const history = page.getByRole('group', { name: 'Workspace history' });
+	const back = history.getByRole('button', { name: 'Back', exact: true });
+	const forward = history.getByRole('button', { name: 'Forward', exact: true });
+	const pluginHeading = page.getByRole('heading', { name: 'Plugins', exact: true });
+	const browserTab = page.getByRole('tab', { name: 'Browser', exact: true });
+	const firstChat = page.getByRole('tab', { name: 'First chat' });
+	await page.getByRole('button', { name: /Plugins$/ }).click();
+	await expect(pluginHeading).toBeVisible();
+	await page.getByRole('button', { name: 'New browser tab', exact: true }).click();
+	await expect(pluginHeading).toHaveCount(0);
+	await expect(browserTab).toHaveAttribute('aria-selected', 'true');
+	await back.click();
+	await expect(pluginHeading).toBeVisible();
+	await back.click();
+	await expect(pluginHeading).toHaveCount(0);
+	await expect(firstChat).toHaveAttribute('aria-selected', 'true');
+	await page.evaluate(() => workspaceHistoryQA.manager.closeThreadTab('browser-tab'));
+	await forward.click();
+	await expect(pluginHeading).toBeVisible();
+	await expect(forward).toBeDisabled();
+});
 
 async function mountHistory(page) {
 	return page.evaluate(async () => {

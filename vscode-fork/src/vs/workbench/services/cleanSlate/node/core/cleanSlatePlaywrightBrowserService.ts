@@ -35,6 +35,8 @@ interface ILocatorInput {
 export class CleanSlatePlaywrightBrowserService extends Disposable {
 	private browser: Browser | undefined;
 	private connectPromise: Promise<Browser> | undefined;
+	private readonly nativeConnections = new Map<string, Promise<Browser>>();
+	private readonly nativeWatchedPages = new WeakSet<Page>();
 	private readonly selectors = new Map<string, Map<string, string>>();
 
 	constructor(
@@ -327,15 +329,30 @@ export class CleanSlatePlaywrightBrowserService extends Disposable {
 	}
 
 	async pageForView(viewId: string): Promise<Page> {
+		let markerId = viewId;
+		let nativeEndpoint: string | undefined;
+		try {
+			const native = JSON.parse(await fs.readFile(path.join(this.userDataPath, 'Native Browser', 'automation.json'), 'utf8')) as { port?: number; views?: Record<string, string> };
+			if (Number.isInteger(native.port) && native.port! > 0 && native.port! <= 65535 && (viewId.startsWith('cef:') || typeof native.views?.[viewId] === 'string')) {
+				markerId = native.views?.[viewId] ?? viewId;
+				nativeEndpoint = `http://127.0.0.1:${native.port}`;
+			}
+		} catch { /* This build may use the Electron browser backend. */ }
 		const deadline = Date.now() + 8_000;
 		let lastPageUrls: string[] = [];
 		while (Date.now() < deadline) {
-			const browser = await this.connectedBrowser();
+			const nativeKey = nativeEndpoint ? `${nativeEndpoint}\n${markerId}` : undefined;
+			const browser = nativeEndpoint ? await this.connectedNativeBrowser(nativeEndpoint, nativeKey!) : await this.connectedBrowser();
 			const pages = browser.contexts().flatMap(context => context.pages()).filter(page => !page.isClosed());
 			lastPageUrls = pages.map(page => page.url());
 			for (const page of pages) {
+				if (nativeEndpoint && !/^(https?:|about:blank$)/i.test(page.url())) { continue; }
 				const marker = await page.evaluate('globalThis.__cleanSlateBrowserViewId').catch(() => undefined);
-				if (marker === viewId) {
+				if (marker === markerId) {
+					if (nativeKey && !this.nativeWatchedPages.has(page)) {
+						this.nativeWatchedPages.add(page);
+						page.once('close', () => this.closeNativeConnection(nativeKey, browser));
+					}
 					page.setDefaultTimeout(10_000);
 					page.setDefaultNavigationTimeout(30_000);
 					return page;
@@ -344,6 +361,30 @@ export class CleanSlatePlaywrightBrowserService extends Disposable {
 			await new Promise(resolve => setTimeout(resolve, 100));
 		}
 		throw new Error(`Playwright could not find the live CleanSlate BrowserView "${viewId}". Open the browser surface and retry. Visible CDP pages: ${lastPageUrls.join(', ') || 'none'}`);
+	}
+
+	private connectedNativeBrowser(endpoint: string, key: string): Promise<Browser> {
+		let connection = this.nativeConnections.get(key);
+		if (!connection) {
+			// CEF Chrome windows created after a connection are not automatically
+			// attached like ordinary Chrome tabs. Preserve a connection per view.
+			connection = chromium.connectOverCDP(endpoint, { timeout: 10_000 });
+			this.nativeConnections.set(key, connection);
+			void connection.then(browser => browser.once('disconnected', () => {
+				if (this.nativeConnections.get(key) === connection) { this.nativeConnections.delete(key); }
+			}), () => { if (this.nativeConnections.get(key) === connection) { this.nativeConnections.delete(key); } });
+		}
+		return connection;
+	}
+
+	private closeNativeConnection(key: string, expected?: Browser): void {
+		const connection = this.nativeConnections.get(key);
+		void connection?.then(async browser => {
+			if ((!expected || browser === expected) && this.nativeConnections.get(key) === connection) {
+				this.nativeConnections.delete(key);
+				await browser.close();
+			}
+		}).catch(() => undefined);
 	}
 
 	private async connectedBrowser(): Promise<Browser> {
@@ -392,6 +433,11 @@ export class CleanSlatePlaywrightBrowserService extends Disposable {
 	}
 
 	private async resolveCdpEndpoint(): Promise<string> {
+		const configuredPort = process.env['CLEANSLATE_BROWSER_CDP_PORT'];
+		if (configuredPort && /^\d+$/.test(configuredPort) && Number(configuredPort) > 0 && Number(configuredPort) <= 65535) {
+			return `http://127.0.0.1:${configuredPort}`;
+		}
+		// Explicit --remote-debugging-port=0 and older hosts use Chromium's file.
 		const activePortPath = path.join(this.userDataPath, 'DevToolsActivePort');
 		const deadline = Date.now() + 8_000;
 		while (Date.now() < deadline) {
@@ -431,6 +477,7 @@ export class CleanSlatePlaywrightBrowserService extends Disposable {
 
 	override dispose(): void {
 		void this.browser?.close().catch(() => undefined);
+		for (const key of this.nativeConnections.keys()) { this.closeNativeConnection(key); }
 		this.browser = undefined;
 		super.dispose();
 	}

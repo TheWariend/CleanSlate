@@ -404,10 +404,14 @@ export abstract class BaseWindow extends Disposable implements IBaseWindow {
 
 	private static readonly windowControlHeightStateStorageKey = 'windowControlHeight';
 
-	updateWindowControls(options: { height?: number; backgroundColor?: string; foregroundColor?: string }): void {
+	updateWindowControls(options: { height?: number; backgroundColor?: string; foregroundColor?: string; windowButtonsVisible?: boolean }): void {
 		const win = this.win;
 		if (!win) {
 			return;
+		}
+
+		if (isMacintosh && options.windowButtonsVisible !== undefined) {
+			win.setWindowButtonVisibility(options.windowButtonsVisible);
 		}
 
 		// Cache the height for speeds lookups on startup

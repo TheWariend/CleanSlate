@@ -141,9 +141,13 @@ jobs:
         if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
         run: xvfb-run -a npm run test:desktop
 
-      - name: Test embedded browser and SQLite persistence
+      - name: Test native browser tabs and SQLite persistence
         if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
         run: xvfb-run -a .build/electron/cleanslate test/cleanslate/hosted-browser-electron.mjs --no-sandbox
+
+      - name: Test password saving and import
+        if: ${{ !cancelled() && steps.electron.outcome == 'success' }}
+        run: xvfb-run -a .build/electron/cleanslate test/cleanslate/browser-passwords-electron.mjs --no-sandbox
 
       - name: Check introduced whitespace errors
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -215,6 +219,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: editor-modules
+
+      - name: Test saved password suggestions without a desktop
+        working-directory: vscode-fork
+        run: node test/cleanslate/browser-password-suggestions.mjs
+
+      - name: Test isolated-world password filling
+        working-directory: vscode-fork
+        run: node test/cleanslate/browser-password-fill-browser.mjs
 
       - name: Run browser scenarios and screenshot comparisons
         working-directory: vscode-fork

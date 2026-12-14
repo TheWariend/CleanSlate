@@ -203,6 +203,7 @@ export class BrowserEditor extends EditorPane {
 
 	private _navigationBar!: BrowserNavigationBar;
 	private _browserContainer!: HTMLElement;
+	private _nativeWindowInfo!: HTMLElement;
 	private _placeholderScreenshot!: HTMLElement;
 	private _overlayPauseContainer!: HTMLElement;
 	private _overlayPauseHeading!: HTMLElement;
@@ -292,6 +293,16 @@ export class BrowserEditor extends EditorPane {
 		this._browserContainer = $('.browser-container');
 		this._browserContainer.tabIndex = 0; // make focusable
 		root.appendChild(this._browserContainer);
+		this._nativeWindowInfo = $('.browser-native-window-info');
+		this._nativeWindowInfo.style.cssText = 'display:none;position:absolute;inset:0;align-items:center;justify-content:center;gap:12px;flex-direction:column;padding:24px;text-align:center';
+		const nativeLabel = $('p');
+		nativeLabel.textContent = localize('browser.nativeWindowHelp', 'This page is open in your CleanSlate browser window.');
+		const nativeButton = $<HTMLButtonElement>('button');
+		nativeButton.type = 'button';
+		nativeButton.textContent = localize('browser.showNativeWindow', 'Show browser window');
+		this._register(addDisposableListener(nativeButton, 'click', () => this.runBrowserViewOperation('BrowserEditor.focusNative', this._model?.focus())));
+		this._nativeWindowInfo.append(nativeLabel, nativeButton);
+		this._browserContainer.appendChild(this._nativeWindowInfo);
 
 		// Create placeholder screenshot (background placeholder when WebContentsView is hidden)
 		this._placeholderScreenshot = $('.browser-placeholder-screenshot');
@@ -476,6 +487,15 @@ export class BrowserEditor extends EditorPane {
 	}
 
 	private updateVisibility(): void {
+		const native = this._model?.nativeWindow === true;
+		this._nativeWindowInfo.style.display = native ? 'flex' : 'none';
+		if (native) {
+			this._welcomeContainer.style.display = 'none';
+			this._errorContainer.style.display = 'none';
+			this._placeholderScreenshot.style.display = 'none';
+			this._overlayPauseContainer.classList.remove('visible');
+			return;
+		}
 		const hasUrl = !!this._model?.url;
 		const hasError = !!this._model?.error;
 		const isViewingPage = !hasError && hasUrl;
@@ -631,6 +651,10 @@ export class BrowserEditor extends EditorPane {
 
 	async reload(): Promise<void> {
 		return this._model?.reload();
+	}
+
+	async showPasswords(): Promise<void> {
+		return this._model?.showPasswords();
 	}
 
 	async toggleDevTools(): Promise<void> {
@@ -896,7 +920,7 @@ export class BrowserEditor extends EditorPane {
 	}
 
 	private async doScreenshot(): Promise<void> {
-		if (!this._model) {
+		if (!this._model || this._model.nativeWindow) {
 			return;
 		}
 
