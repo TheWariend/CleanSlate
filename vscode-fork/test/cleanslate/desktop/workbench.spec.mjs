@@ -890,11 +890,15 @@ test.describe('browser integration', () => {
 		await dialog.getByRole('button', { name: 'Import', exact: true }).click();
 		await expect(dialog).toContainText('Duplicate entries skipped (3). Other entries skipped (1).');
 		await dialog.getByRole('button', { name: 'Import another', exact: true }).click();
+		// With browsers found, the HTML import sits in the collapsed compatibility section.
+		await dialog.getByText('Browser compatibility', { exact: true }).click();
 		await dialog.getByRole('button', { name: 'From a bookmarks HTML file…', exact: true }).click();
 		await expect(dialog).toContainText('1 imported');
 		await expect(dialog).toContainText('Duplicate entries skipped (1).');
 		await dialog.getByRole('button', { name: 'Import another', exact: true }).click();
 		await app.evaluate(() => { globalThis.cancelBrowserImport = true; });
+		// With browsers found, the HTML import sits in the collapsed compatibility section.
+		await dialog.getByText('Browser compatibility', { exact: true }).click();
 		await dialog.getByRole('button', { name: 'From a bookmarks HTML file…', exact: true }).click();
 		await expect(dialog.getByRole('heading', { name: 'Import browser data', exact: true })).toBeVisible();
 		await page.keyboard.press('Escape');
@@ -1092,7 +1096,7 @@ test.describe('browser profiles with missing categories', () => {
 		await skipBrowserOnboarding(page);
 		await manager.getByRole('button', { name: 'Import browser data…', exact: true }).click();
 		const dialog = page.getByRole('dialog', { name: 'Import browser data', exact: true });
-		for (const heading of ['Your data is ready', 'Everything is already here']) {
+		for (const heading of ['Your data is ready', 'No new entries imported']) {
 			await dialog.getByRole('button', { name: 'Example Navigator', exact: true }).click();
 			await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
 			await dialog.getByRole('button', { name: '2 profiles selected', exact: true }).click();
