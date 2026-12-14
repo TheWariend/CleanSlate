@@ -142,11 +142,12 @@ export class CleanSlateNodeMcpClient implements IMCPClientService {
 			},
 			stderr: 'pipe'
 		});
-		// Resolves once the server process has exited. Set before `connect`, which chains its own handler after this one.
+		const client = new Client({ name: 'cleanslate-cli', version: '0.1.0' }, { capabilities: {} });
+		// Resolves once the server process has exited. The client owns the transport's callbacks
+		// and reports the transport closing through its own `onclose`.
 		let processExited!: () => void;
 		const exited = new Promise<void>(resolve => processExited = resolve);
-		transport.onclose = () => processExited();
-		const client = new Client({ name: 'cleanslate-cli', version: '0.1.0' }, { capabilities: {} });
+		client.onclose = () => processExited();
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(new Error(`MCP discovery timed out for "${definition.name}".`)), CleanSlateNodeMcpClient.DISCOVERY_TIMEOUT_MS);
 		const cancellation = token.onCancellationRequested(() => controller.abort(new Error('MCP connection cancelled.')));
