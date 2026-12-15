@@ -10,7 +10,7 @@ name: npm Publish
 # pushes publish nothing. After a publish the package is tagged
 # cleanslate-<sdk|cli>-vX, as releases were tagged by hand before, and
 # github-actions[bot] records it on main with a
-# "release(sdk|cli): publish version X" commit.
+# "release(sdk|cli): publish version X" commit, merged through a pull request.
 
 on:
   push:
@@ -21,9 +21,11 @@ on:
       - packages/cleanslate-cli/package.json
   workflow_dispatch:
 
-# contents: write pushes the release tag and the release commit to main.
+# contents: write pushes the release tag; pull-requests: write lets the bot
+# record the release on main through a pull request.
 permissions:
   contents: write
+  pull-requests: write
   id-token: write
 
 # One publish at a time, never cancelled half way.
@@ -144,26 +146,15 @@ jobs:
           done
 
           # Record each release on main. The commit is empty: the prepare-version
-          # commit already holds the version bump. Pushes made with the workflow
-          # token do not start new workflow runs, so this cannot loop.
+          # commit already holds the version bump. main only takes pull requests,
+          # so github-actions[bot] opens one and merges it itself.
           if [ "$published" -gt 0 ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898583+github-actions[bot]@users.noreply.github.com"
-            for attempt in 1 2 3; do
-              git fetch --quiet origin main
-              git checkout --quiet -B release-record FETCH_HEAD
-              for entry in "${released[@]}"; do
-                set -- $entry
-                git commit --quiet --allow-empty -m "release(${1#cleanslate-}): publish version $2"
-              done
-              if git push origin HEAD:main; then
-                break
-              fi
-              if [ "$attempt" -eq 3 ]; then
-                echo "::warning::Published, but could not push the release commit to main."
-              fi
-              sleep $((attempt * 5))
+            messages=()
+            for entry in "${released[@]}"; do
+              set -- $entry
+              messages+=("release(${1#cleanslate-}): publish version $2")
             done
+            "$GITHUB_WORKSPACE/.github/scripts/record-release.sh" "${messages[@]}"
           fi
 
           if [ "$published" -eq 0 ]; then
