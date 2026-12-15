@@ -60,16 +60,15 @@ for attempt in 1 2 3; do
     exit 0
   fi
 
-  # Rebase keeps the bot's commits and messages as they are on main. Squash
-  # and merge are fallbacks in case GitHub will not rebase empty commits.
-  for method in rebase squash merge; do
-    if gh api -X PUT "repos/$repo/pulls/$pr/merge" -f merge_method="$method" -f sha="$head" \
-         -f commit_title="$title" >/dev/null 2>&1; then
-      git push --quiet origin --delete "$branch" >/dev/null 2>&1 || true
-      echo "Recorded the release on main through pull request #$pr ($method)."
-      exit 0
-    fi
-  done
+  # A merge commit is the only method that keeps empty commits: rebase and
+  # squash merge an empty pull request without changing main.
+  if merged="$(gh api -X PUT "repos/$repo/pulls/$pr/merge" -f merge_method=merge -f sha="$head" \
+       -f commit_title="$title" -f commit_message="Merge pull request #$pr from $branch" --jq .sha)" &&
+     git fetch --quiet origin "$merged" && git merge-base --is-ancestor "$head" "$merged"; then
+    git push --quiet origin --delete "$branch" >/dev/null 2>&1 || true
+    echo "Recorded the release on main through pull request #$pr."
+    exit 0
+  fi
 
   # main probably moved while the pull request was open: start again on top.
   cleanup
