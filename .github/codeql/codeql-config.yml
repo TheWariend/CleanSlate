@@ -1,0 +1,25 @@
+name: CleanSlate CodeQL config
+
+# vscode-fork is a fork of VS Code: about 6,700 TypeScript files, nearly all of
+# them upstream code that Microsoft already scans. Scanning all of it would take
+# well over an hour per run and report upstream findings we don't own. So we
+# scan our own code: the SDK and CLI packages, the browser build, the workflows,
+# and the CleanSlate parts of the editor (the cleanSlate folders and files).
+paths:
+  - packages
+  - browser
+  - .github
+  - vscode-fork/src/vs/workbench/contrib/cleanSlate
+  - vscode-fork/src/vs/workbench/services/cleanSlate
+  - vscode-fork/src/vs/editor/browser/cleanSlate
+  - vscode-fork/src/vs/editor/common/cleanSlate
+  - vscode-fork/src/vs/**/*CleanSlate*.ts
+  - vscode-fork/src/vs/**/cleanSlate*.ts
+  - vscode-fork/build/cleanslate
+  - vscode-fork/test/cleanslate
+
+paths-ignore:
+  - '**/node_modules'
+  - '**/dist'
+  - '**/out'
+  - vscode-fork/test/cleanslate/ui/snapshots
