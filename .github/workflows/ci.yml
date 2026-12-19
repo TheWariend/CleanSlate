@@ -16,17 +16,82 @@ permissions:
   contents: read
 
 jobs:
+  # On pull requests, work out which areas the change touches so the heavy
+  # jobs run only when they can be affected. Pushes to main, manual runs and
+  # release builds (workflow_call) always run everything.
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      packages: ${{ steps.filter.outputs.packages }}
+      editor: ${{ steps.filter.outputs.editor }}
+    steps:
+      - name: Classify changed files
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            echo "Not a pull request ($EVENT_NAME): running every job."
+            { echo packages=true; echo editor=true; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          : > files.txt
+          page=1
+          while :; do
+            batch=$(gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100&page=$page" --jq '.[] | .filename, (.previous_filename // empty)')
+            [[ -z "$batch" ]] && break
+            printf '%s\n' "$batch" >> files.txt
+            page=$((page + 1))
+          done
+          echo "Changed files:"
+          cat files.txt
+
+          # Shared inputs: the CI definition itself, the Node version and the
+          # root workspace manifests run everything.
+          shared='^(\.github/workflows/ci\.yml|vscode-fork/\.nvmrc|package\.json|package-lock\.json|eslint\.config\.mjs)$'
+          # Markdown changes outside those never run the heavy jobs.
+          code=$(grep -v -E '\.md$' files.txt || true)
+
+          packages=false
+          editor=false
+          if grep -q -E "$shared" files.txt; then
+            packages=true
+            editor=true
+          fi
+          if grep -q -E '^packages/' <<< "$code"; then
+            packages=true
+            # The editor job builds the SDK and lints packages/ too.
+            editor=true
+          fi
+          if grep -q -E '^vscode-fork/' <<< "$code"; then
+            editor=true
+          fi
+          echo "packages=$packages editor=$editor"
+          { echo "packages=$packages"; echo "editor=$editor"; } >> "$GITHUB_OUTPUT"
+
   workflows:
     name: Workflow validation
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate GitHub Actions configuration
         run: docker run --rm -v "$GITHUB_WORKSPACE:/repo" -w /repo rhysd/actionlint:1.7.7 -shellcheck= -pyflakes=
 
   packages:
     name: SDK and CLI (${{ matrix.os }})
+    needs: changes
+    if: ${{ needs.changes.outputs.packages == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +99,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
@@ -64,6 +129,8 @@ jobs:
 
   editor:
     name: VS Code fork
+    needs: changes
+    if: ${{ needs.changes.outputs.editor == 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     outputs:
@@ -77,7 +144,7 @@ jobs:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
       GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
 
@@ -191,8 +258,8 @@ jobs:
 
   ui:
     name: UI scenarios and visual regressions
-    needs: editor
-    if: ${{ !cancelled() && needs.editor.outputs.compiled == 'true' }}
+    needs: [changes, editor]
+    if: ${{ !cancelled() && needs.changes.outputs.editor == 'true' && needs.editor.outputs.compiled == 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     # Keep browser, fonts and OS identical to the reviewed screenshot baselines.
@@ -201,7 +268,7 @@ jobs:
       CI: 'true'
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
@@ -243,19 +310,29 @@ jobs:
 
   regression-gate:
     name: Regression gate
-    needs: [workflows, packages, editor, ui]
+    needs: [changes, workflows, packages, editor, ui]
     if: ${{ always() }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
-      - name: Require every QA area to pass
+      - name: Require every QA area that the change touches to pass
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_PACKAGES: ${{ needs.changes.outputs.packages }}
+          RUN_EDITOR: ${{ needs.changes.outputs.editor }}
           PACKAGES_RESULT: ${{ needs.packages.result }}
           EDITOR_RESULT: ${{ needs.editor.result }}
           UI_RESULT: ${{ needs.ui.result }}
           WORKFLOWS_RESULT: ${{ needs.workflows.result }}
         run: |
-          if [[ "$PACKAGES_RESULT" != success || "$EDITOR_RESULT" != success || "$UI_RESULT" != success || "$WORKFLOWS_RESULT" != success ]]; then
-            echo "::error::Regression checks did not all pass: packages=$PACKAGES_RESULT editor=$EDITOR_RESULT ui=$UI_RESULT workflows=$WORKFLOWS_RESULT"
+          # A job may only be skipped when change detection succeeded and said
+          # its area was untouched; every other outcome must be success.
+          ok() { [[ "$1" == success || ( "$1" == skipped && "$CHANGES_RESULT" == success && "$2" == false ) ]]; }
+          if [[ "$CHANGES_RESULT" != success || "$WORKFLOWS_RESULT" != success ]] \
+            || ! ok "$PACKAGES_RESULT" "$RUN_PACKAGES" \
+            || ! ok "$EDITOR_RESULT" "$RUN_EDITOR" \
+            || ! ok "$UI_RESULT" "$RUN_EDITOR"; then
+            echo "::error::Regression checks did not all pass: changes=$CHANGES_RESULT workflows=$WORKFLOWS_RESULT packages=$PACKAGES_RESULT editor=$EDITOR_RESULT ui=$UI_RESULT"
             exit 1
           fi
+          echo "Passed: packages=$PACKAGES_RESULT editor=$EDITOR_RESULT ui=$UI_RESULT workflows=$WORKFLOWS_RESULT"

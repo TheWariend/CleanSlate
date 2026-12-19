@@ -29,8 +29,11 @@ on:
         type: boolean
         default: false
 
+# contents: write publishes the tag and release; pull-requests: write lets the
+# bot record the release on main through a pull request.
 permissions:
   contents: write
+  pull-requests: write
 
 # One release at a time. Two pushes in quick succession must not race to
 # publish the same tag.
@@ -61,7 +64,7 @@ jobs:
       run:
         working-directory: vscode-fork
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The release version comes from the VERSION file, and everything
       # downstream reads these outputs.
@@ -216,28 +219,16 @@ jobs:
 
       # Record the release on main, like npm-publish.yml does for packages. The
       # commit is empty: the "CleanSlate Release" commit already holds the bump.
-      # Pushes made with the workflow token do not start new workflow runs, and
-      # an empty commit does not touch VERSION, so this cannot loop.
+      # main only takes pull requests, so github-actions[bot] opens one and
+      # merges it itself. Workflow-token events start no runs, so this cannot loop.
       - name: Record the release on main
         if: ${{ github.ref == 'refs/heads/main' }}
         working-directory: ${{ github.workspace }}
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898583+github-actions[bot]@users.noreply.github.com"
-          for attempt in 1 2 3; do
-            # Build the commit without a checkout: the build left the work tree dirty.
-            # Any failure falls through to a retry; the release itself is already out.
-            if git fetch --quiet origin main &&
-              commit="$(git commit-tree 'FETCH_HEAD^{tree}' -p FETCH_HEAD -m "release(desktop): publish version $RELEASE_VERSION")" &&
-              git push origin "$commit:refs/heads/main"; then
-              exit 0
-            fi
-            sleep $((attempt * 5))
-          done
-          echo "::warning::Released, but could not push the release commit to main."
+          .github/scripts/record-release.sh "release(desktop): publish version $RELEASE_VERSION"
 
   # build-windows:
   #   name: Build Windows app
@@ -247,7 +238,7 @@ jobs:
   #     run:
   #       working-directory: vscode-fork
   #   steps:
-  #     - uses: actions/checkout@v4
+  #     - uses: actions/checkout@v7
   #
   #     - uses: actions/setup-node@v7
   #       with:
