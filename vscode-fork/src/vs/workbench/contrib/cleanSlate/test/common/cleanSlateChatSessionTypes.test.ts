@@ -96,6 +96,27 @@ suite('CleanSlateChatSessionTypes', () => {
         assert.deepStrictEqual(transcript.map(message => message.role), ['user', 'assistant', 'user']);
     });
 
+    test('repairs an inverted pair when the reply text lives only in an assistant_text timeline block', () => {
+        const transcript = normalizeCleanSlateTranscriptOrder([
+            { role: 'user', content: 'hi' },
+            {
+                role: 'assistant',
+                content: '',
+                renderPayload: JSON.stringify({ timeline: [
+                    { id: 'reply-1', type: 'assistant_text', content: 'Removed the hero AI research header from src/components/Hero.tsx.' },
+                    { id: 'run-1', type: 'terminal', command: 'npm run preview -- --host 0.0.0.0' }
+                ] })
+            },
+            { role: 'user', content: 'remove ai esearch header from hero' }
+        ]);
+
+        assert.deepStrictEqual(transcript.map(message => message.content), [
+            'hi',
+            'remove ai esearch header from hero',
+            ''
+        ]);
+    });
+
     test('keeps normal follow-up messages after assistant replies', () => {
         const transcript = normalizeCleanSlateTranscriptOrder([
             { role: 'user', content: 'remove the hero heading' },
