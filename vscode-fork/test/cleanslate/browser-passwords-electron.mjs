@@ -118,7 +118,12 @@ async function main() {
   await sql('INSERT INTO logins VALUES (?,?,?,0)',['http://insecure.cleanslate.test','skip',encrypted]);
   await new Promise((resolve,reject)=>db.close(error=>error?reject(error):resolve()));
   const before=await readFile(dbPath);
-  const source=(await discoverBrowserImportSources(root)).find(source=>source.available.passwords);
+  // Direct Chrome password transfer is macOS-only, and import rediscovers profiles for process.platform,
+  // so run the migration as macOS on every CI platform.
+  const realPlatform=Object.getOwnPropertyDescriptor(process,'platform');
+  Object.defineProperty(process,'platform',{...realPlatform,value:'darwin'});
+  try {
+  const source=(await discoverBrowserImportSources(root,'darwin')).find(source=>source.available.passwords);
   assert.ok(source,'The disposable Chrome profile must be offered for migration');
   let keyAccess=0;
   const migrate=async path=>{
@@ -133,6 +138,7 @@ async function main() {
   assert.equal(JSON.stringify(result).includes('chrome-fixture-secret'),false,'Only migration counts leave the main process');
   const repeated=await importBrowserData([source.id],['passwords'],root,[],migrate);
   assert.deepEqual(repeated[0].passwords,{imported:0,skipped:2,unsupported:1});
+  } finally { Object.defineProperty(process,'platform',realPlatform); }
   assert.deepEqual(await readFile(dbPath),before);
   Menu.buildFromTemplate=template=>({popup(options){const account=template.find(item=>item.label==='chrome-user');if(account)Promise.resolve(account.click()).finally(()=>options.callback?.());else options.callback?.();}});
   await view.loadURL('https://saved.cleanslate.test/');

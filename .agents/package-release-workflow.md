@@ -3,8 +3,8 @@
 Use this when the user asks to release `@cleanslate/sdk` or `@cleanslate/cli`.
 
 For releasing the desktop IDE, see [release-workflow.md](./release-workflow.md).
-The two are unrelated: the IDE is driven by the root `VERSION` file and a GitHub
-workflow, the packages are published by hand from a developer machine.
+The two are unrelated: the IDE is driven by the root `VERSION` file and
+`cleanslate-release.yml`; the packages are published by `npm-publish.yml`.
 
 ## The Packages
 
@@ -18,8 +18,18 @@ publishing account is `thewariend`.
 
 ## How A Release Starts
 
-There is no workflow and no trigger file. A release is a version bump, a
-commit, a tag, and a manual `npm publish`.
+A release is a version bump merged to main. `.github/workflows/npm-publish.yml`
+runs on any push to main that changes a package's `package.json`, and publishes
+each package whose version is not on npm yet and is higher than its `latest`.
+A version lower than `latest` fails the run, so bump it above `latest` first.
+Manual runs publish only from main.
+It can also be run by hand from the Actions tab (workflow_dispatch); with no new
+version it publishes nothing.
+
+Publishing uses npm Trusted Publishing (OIDC): no npm token is stored in the
+repository, and provenance is attached automatically. The trusted publisher on
+npmjs.com names this repository and the workflow file `npm-publish.yml`, so do
+not rename the file.
 
 **Release only what changed.** If a fix touches the CLI alone, the SDK stays at
 its current version. Do not bump both out of tidiness — an unchanged package
@@ -47,20 +57,13 @@ git tag -a cleanslate-cli-v<version> -m "cleanslate-cli <version>"
 git push origin <branch> --follow-tags
 ```
 
-Then publish, from the package directory:
-
-```sh
-cd packages/cleanslate-cli
-npm publish
-```
-
-`prepublishOnly` runs a clean build and the full suite first, so a broken or
-failing package cannot go out. Publishing prompts for 2FA — the account uses a
-security key, so npm opens a browser for Touch ID.
-
-**The publish step needs a human.** Run non-interactively it cannot complete the
-browser flow and fails with `EOTP`. Hand the command to the user rather than
-running it.
+Merge the bump to main and the workflow publishes it, then pushes the
+`cleanslate-<sdk|cli>-v<version>` tag, so the manual `git tag` above is only
+needed if you publish some other way. Before publishing it checks that the bump
+is complete: the package README's "Current release" line, the package table in
+the root README and, for the CLI, `VERSION` in `src/cli.ts`. `prepublishOnly` runs a
+clean build and the full suite first, so a broken or failing package cannot go
+out. There is no need to run `npm publish` by hand.
 
 ## Version Numbers
 
