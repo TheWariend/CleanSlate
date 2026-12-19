@@ -3,7 +3,7 @@
  * Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { URI } from '../core/uri.js';
+import { URI, uriToFsPath } from '../core/uri.js';
 
 export type AgentPluginSource = 'claude' | 'codex' | 'cleanslate';
 export interface IAgentPluginEntry {
@@ -38,7 +38,8 @@ export function normalizeAgentPluginQuery(query: IAgentPluginQuery = {}): IAgent
 		if (!value || !/^file:/i.test(value)) { return value; }
 		const uri = URI.parse(value);
 		if (uri.scheme !== 'file' || uri.query || uri.fragment) { throw new Error('Use a local file path or file URL without a query or fragment.'); }
-		return uri.fsPath;
+		// Keep the drive letter as written: `fsPath` lowercases it, which breaks comparisons with OS paths on Windows.
+		return uriToFsPath(uri, true);
 	};
 	return { ...query, projectRoot: localPath(query.projectRoot), dataHome: localPath(query.dataHome),
 		...(query.accounts ? { accounts: query.accounts.map(account => ({ ...account, dataHome: localPath(account.dataHome)! })) } : {}) };

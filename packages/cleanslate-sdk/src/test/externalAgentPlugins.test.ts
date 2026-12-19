@@ -35,6 +35,11 @@ test('persisted file URI project roots discover the same skills as filesystem pa
 	} finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
+test('file URI project roots keep the drive letter casing', () => {
+	const root = normalizeAgentPluginQuery({ projectRoot: 'file:///C:/Users/dev/project' }).projectRoot!;
+	assert.match(root, /^C:[\\/]Users[\\/]dev[\\/]project$/);
+});
+
 test('Claude inventory respects project enablement, installed scope, bundled skills and source files', async () => {
 	const f = await fixture();
 	try {
