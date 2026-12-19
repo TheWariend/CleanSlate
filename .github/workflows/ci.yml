@@ -181,7 +181,7 @@ jobs:
         run: npm run compile:diagnostic
 
       - name: Save compiled modules for browser QA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: editor-modules
           path: |
@@ -250,7 +250,7 @@ jobs:
 
       - name: Upload desktop QA evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-qa
           path: vscode-fork/test/cleanslate/results
@@ -301,7 +301,7 @@ jobs:
 
       - name: Upload browser QA evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browser-qa
           path: vscode-fork/test/cleanslate/results
