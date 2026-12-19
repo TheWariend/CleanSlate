@@ -101,7 +101,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: vscode-fork/.nvmrc
           cache: npm
@@ -148,7 +148,7 @@ jobs:
         with:
           fetch-depth: 2
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: vscode-fork/.nvmrc
           cache: npm
@@ -270,7 +270,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: vscode-fork/.nvmrc
           cache: npm
@@ -283,7 +283,7 @@ jobs:
           npm ci --ignore-scripts
           npm --prefix vscode-fork ci --ignore-scripts
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: editor-modules
 
