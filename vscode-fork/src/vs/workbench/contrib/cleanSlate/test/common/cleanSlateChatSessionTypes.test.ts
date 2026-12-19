@@ -57,6 +57,66 @@ suite('CleanSlateChatSessionTypes', () => {
         ]);
     });
 
+    test('keeps a completed reply above a later prompt when only tool activity overlaps', () => {
+        // The reply's serialized timeline mentions `npm run preview -- --host`,
+        // which made 'Launch the preview host' score as a prompt match and hoisted
+        // the new prompt above the already completed reply (issue #5).
+        const transcript = normalizeCleanSlateTranscriptOrder([
+            { id: 'u1', role: 'user', content: 'Proceed.' },
+            {
+                id: 'a1',
+                role: 'assistant',
+                content: 'Completed the requested UI update.',
+                renderPayload: JSON.stringify({ timeline: [
+                    { type: 'terminal', command: 'npm run preview -- --host 0.0.0.0' }
+                ] })
+            },
+            { id: 'u2', role: 'user', content: 'Launch the preview host' },
+            { id: 'a2', role: 'assistant', content: 'Preview is available.' }
+        ]);
+
+        assert.deepStrictEqual(transcript.map(message => message.id), ['u1', 'a1', 'u2', 'a2']);
+    });
+
+    test('does not repair an inverted pair from timeline command text alone', () => {
+        const transcript = normalizeCleanSlateTranscriptOrder([
+            { role: 'user', content: 'unrelated first turn' },
+            {
+                role: 'assistant',
+                content: '',
+                renderPayload: JSON.stringify({ timeline: [
+                    { type: 'terminal', command: 'npm run preview -- --host 0.0.0.0' }
+                ] })
+            },
+            { role: 'user', content: 'run npm preview host' }
+        ]);
+
+        // Without authored reply prose there is no evidence the pair is inverted,
+        // so the recorded order must stand.
+        assert.deepStrictEqual(transcript.map(message => message.role), ['user', 'assistant', 'user']);
+    });
+
+    test('repairs an inverted pair when the reply text lives only in an assistant_text timeline block', () => {
+        const transcript = normalizeCleanSlateTranscriptOrder([
+            { role: 'user', content: 'hi' },
+            {
+                role: 'assistant',
+                content: '',
+                renderPayload: JSON.stringify({ timeline: [
+                    { id: 'reply-1', type: 'assistant_text', content: 'Removed the hero AI research header from src/components/Hero.tsx.' },
+                    { id: 'run-1', type: 'terminal', command: 'npm run preview -- --host 0.0.0.0' }
+                ] })
+            },
+            { role: 'user', content: 'remove ai esearch header from hero' }
+        ]);
+
+        assert.deepStrictEqual(transcript.map(message => message.content), [
+            'hi',
+            'remove ai esearch header from hero',
+            ''
+        ]);
+    });
+
     test('keeps normal follow-up messages after assistant replies', () => {
         const transcript = normalizeCleanSlateTranscriptOrder([
             { role: 'user', content: 'remove the hero heading' },

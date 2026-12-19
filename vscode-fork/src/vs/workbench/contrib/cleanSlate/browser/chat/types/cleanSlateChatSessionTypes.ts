@@ -225,6 +225,8 @@ function shouldMoveUserBeforeAssistant(
         return false;
     }
 
+    // An earlier prompt that already owns this reply means the assistant answered
+    // it: the reply's turn is established and a later prompt cannot claim it.
     return !previousUser || getCleanSlateTokenOverlapScore(previousUser.content, assistantText) < 0.35;
 }
 
@@ -281,12 +283,46 @@ function answersPlanningQuestionOf(assistant: ICleanSlateSessionMessage, userTex
     });
 }
 
+/**
+ * Only the assistant's authored reply prose is evidence for the inverted-pair
+ * repair: the message `content`, the payload's `summary`/`response` fields, and
+ * the `content` of timeline blocks that carry reply text (`assistant_text`,
+ * `summary`). Serialized tool activity in the `renderPayload` timeline —
+ * commands, paths, terminal output, reasoning — is not: unrelated tool text
+ * can overlap a later prompt and hoist it above an already completed reply,
+ * which reassigns the reply to the wrong turn.
+ */
 function getAssistantTranscriptSearchText(message: ICleanSlateSessionMessage): string {
-    const chunks = [message.content];
+    const chunks: string[] = [];
+    appendCleanSlateAuthoredTranscriptText(chunks, message.content);
     if (typeof message.renderPayload === 'string' && message.renderPayload.trim().length > 0) {
-        chunks.push(message.renderPayload);
+        try {
+            const parsed = JSON.parse(message.renderPayload) as { summary?: unknown; response?: unknown; timeline?: unknown };
+            appendCleanSlateAuthoredTranscriptText(chunks, parsed?.summary);
+            appendCleanSlateAuthoredTranscriptText(chunks, parsed?.response);
+            if (Array.isArray(parsed?.timeline)) {
+                for (const block of parsed.timeline) {
+                    if (block && typeof block === 'object'
+                        && (block.type === 'assistant_text' || block.type === 'summary')) {
+                        appendCleanSlateAuthoredTranscriptText(chunks, block.content);
+                    }
+                }
+            }
+        } catch {
+            // A payload that is not valid JSON carries no comparable prose.
+        }
     }
     return chunks.join(' ').trim();
+}
+
+function appendCleanSlateAuthoredTranscriptText(chunks: string[], value: unknown): void {
+    if (typeof value === 'string') {
+        chunks.push(value);
+        return;
+    }
+    if (Array.isArray(value)) {
+        chunks.push(...value.filter((item): item is string => typeof item === 'string'));
+    }
 }
 
 function getCleanSlateTokenOverlapScore(source: string, target: string): number {
