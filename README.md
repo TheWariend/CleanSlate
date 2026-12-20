@@ -218,6 +218,7 @@ Or sign in to **CleanSlate Pro** for managed models, higher limits, and pay-as-y
 - Drive a real browser to check its own work
 - Search and fetch from the web
 - Call any MCP server you configure
+- Work on GitHub issues and pull requests when you mention `@cleanslate-agent` (see [docs/github-agent.md](docs/github-agent.md))
 
 The desktop workspace includes a bundled model for local embeddings. The CLI and SDK can use configured embedding services; remote services receive the content being embedded.
 
