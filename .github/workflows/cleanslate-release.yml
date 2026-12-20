@@ -105,6 +105,15 @@ jobs:
           cache: npm
           cache-dependency-path: vscode-fork/package-lock.json
 
+      # npm ci builds native modules in parallel, and each node-gyp download of
+      # the Electron headers races the others into the same cache folder, so
+      # one can read a half-written common.gypi. Fetch the headers once first.
+      - name: Download Electron headers for native modules
+        run: |
+          target="$(sed -n 's/^target="\(.*\)"/\1/p' .npmrc)"
+          disturl="$(sed -n 's/^disturl="\(.*\)"/\1/p' .npmrc)"
+          node "$(npm root -g)/npm/node_modules/node-gyp/bin/node-gyp.js" install --target="$target" --dist-url="$disturl"
+
       - name: Install dependencies
         run: |
           npm config set fetch-retries 5

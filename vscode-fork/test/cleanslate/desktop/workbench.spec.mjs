@@ -9,6 +9,24 @@ import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { finishProjectSetup } from './projectSetup.mjs';
 
+/**
+ * Reads one value from the running app's state database. The app may hold a
+ * write transaction, so SQLite contention returns `undefined` for the caller's
+ * poll to retry; malformed data and other database failures still throw.
+ * A missing key returns `null`.
+ */
+function readStateValue(profile, key) {
+	const database = new DatabaseSync(join(profile, 'User/globalStorage/state.vscdb'), { readOnly: true });
+	try {
+		database.exec('PRAGMA busy_timeout = 1000');
+		const row = database.prepare('SELECT value FROM ItemTable WHERE key = ?').get(key);
+		return row ? String(row.value) : null;
+	} catch (error) {
+		if (error.errcode === 5) { return undefined; } // SQLITE_BUSY
+		throw error;
+	} finally { database.close(); }
+}
+
 const browserFavicon = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#1ba89b"/><circle cx="16" cy="16" r="8" fill="white"/><!--${'x'.repeat(26_000)}--></svg>`;
 
 function browserSessionFixture(url) {
@@ -728,11 +746,8 @@ test('browser tabs navigate native pages and preserve the thread and other brows
 		await expect(browserTabs.getByRole('tab', { name: 'First browser page', exact: true }).locator('img')).toHaveAttribute('src', /^data:image\/svg\+xml;base64,/);
 		const profile = await app.evaluate(({ app }) => app.getPath('userData'));
 		await expect.poll(() => {
-			const database = new DatabaseSync(join(profile, 'User/globalStorage/state.vscdb'), { readOnly: true });
-			try {
-				const row = database.prepare('SELECT value FROM ItemTable WHERE key = ?').get('cleanSlate.browser.pinnedSites');
-				return row && JSON.parse(String(row.value))[0]?.favicon;
-			} finally { database.close(); }
+			const pins = readStateValue(profile, 'cleanSlate.browser.pinnedSites');
+			return pins === undefined ? undefined : pins && JSON.parse(pins)[0]?.favicon;
 		}).toBe(`data:image/svg+xml;base64,${Buffer.from(browserFavicon).toString('base64')}`);
 		await testInfo.attach('browser-page', { body: await page.screenshot(), contentType: 'image/png' });
 		await address.fill(`${origin}/two`);
@@ -808,18 +823,9 @@ test.describe('saved browser favicons', () => {
 
 	test('older pins recover site icons and cached icons work without a network request', async ({ page, app }, testInfo) => {
 		const profile = await app.evaluate(({ app }) => app.getPath('userData'));
-		// The running IDE may still hold its startup write transaction. Retry only
-		// SQLite contention; malformed data and other database failures must fail.
 		await expect.poll(() => {
-			const database = new DatabaseSync(join(profile, 'User/globalStorage/state.vscdb'), { readOnly: true });
-			try {
-				database.exec('PRAGMA busy_timeout = 1000');
-				const row = database.prepare('SELECT value FROM ItemTable WHERE key = ?').get('cleanSlate.browser.pinnedSites');
-				return row && JSON.parse(String(row.value)).length;
-			} catch (error) {
-				if (error.errcode === 5) { return undefined; } // SQLITE_BUSY
-				throw error;
-			} finally { database.close(); }
+			const pins = readStateValue(profile, 'cleanSlate.browser.pinnedSites');
+			return pins === undefined ? undefined : pins && JSON.parse(pins).length;
 		}, { timeout: 10_000 }).toBe(3);
 		await app.evaluate(({ BrowserWindow }, icon) => {
 			globalThis.faviconRequests = [];
