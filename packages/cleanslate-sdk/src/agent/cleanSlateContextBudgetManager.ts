@@ -41,6 +41,15 @@ export class CleanSlateContextBudgetManager {
 	private static readonly ASSISTANT_TOOL_TURN_CHAR_LIMIT = 1200;
 	private static readonly COMPACTED_HISTORY_HEADER = '[COMPACTED HISTORY]';
 	private static readonly COMPACTED_HISTORY_PREAMBLE = 'Earlier tool activity was compacted out of context. It already ran — do not repeat it blindly. Re-read a file only if its current content is actually needed again.';
+	private static readonly COMPACTED_SUMMARY_HEADER = '[COMPACTED CONVERSATION SUMMARY]';
+	/**
+	 * Vision providers tokenize images by tiles/pixels — roughly 1-2k tokens per
+	 * screenshot — never by serialized base64 length. Counting the full data URL
+	 * (often over a million characters) made a single screenshot look like it
+	 * exhausted the entire text budget and evicted durable system state from the
+	 * provider request.
+	 */
+	private static readonly IMAGE_PART_ESTIMATED_CHARS = 8_000;
 	private static readonly MAX_DIGEST_ENTRIES = 80;
 	private static readonly MAX_DIGEST_LINE_CHARS = 160;
 
@@ -240,7 +249,7 @@ export class CleanSlateContextBudgetManager {
 
 	private dropOldSystemMessagesWhileOverBudget(messages: IChatMessage[], budgetChars: number, result: ICleanSlateContextBudgetResult): void {
 		this.dropMessagesWhileOverBudget(messages, budgetChars, result, message => {
-			if (message.role !== 'system' || this.isCompactedHistoryMessage(message)) {
+			if (message.role !== 'system' || this.isDurableSystemContextMessage(message)) {
 				return false;
 			}
 			const index = messages.indexOf(message);
@@ -333,6 +342,19 @@ export class CleanSlateContextBudgetManager {
 		return message.role === 'system'
 			&& typeof message.content === 'string'
 			&& message.content.startsWith(CleanSlateContextBudgetManager.COMPACTED_HISTORY_HEADER);
+	}
+
+	/**
+	 * Durable system state that must survive provider projection: the
+	 * tool-activity ledger and the continuation summary holding
+	 * completed-edit facts. Dropping either makes the agent deny or redo
+	 * earlier work once image attachments inflate the measured input.
+	 */
+	private isDurableSystemContextMessage(message: IChatMessage): boolean {
+		return this.isCompactedHistoryMessage(message)
+			|| (message.role === 'system'
+				&& typeof message.content === 'string'
+				&& message.content.startsWith(CleanSlateContextBudgetManager.COMPACTED_SUMMARY_HEADER));
 	}
 
 	private appendCompactedHistoryDigest(messages: IChatMessage[], lines: readonly string[]): void {
@@ -457,6 +479,9 @@ export class CleanSlateContextBudgetManager {
 		return content.reduce((total, part) => {
 			if (part?.type === 'text' && typeof part.text === 'string') {
 				return total + part.text.length;
+			}
+			if (part?.type === 'image_url') {
+				return total + CleanSlateContextBudgetManager.IMAGE_PART_ESTIMATED_CHARS;
 			}
 			return total + JSON.stringify(part).length;
 		}, 0);
