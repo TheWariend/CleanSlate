@@ -44,7 +44,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Open, update or close the CI failure issue
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const run = context.payload.workflow_run;
