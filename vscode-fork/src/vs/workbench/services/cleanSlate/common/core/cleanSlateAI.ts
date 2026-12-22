@@ -85,5 +85,19 @@ export interface ICleanSlateMainService extends ICleanSlateMainServiceShape {
 	respondToExternalAgentPermission(response: IExternalAgentPermissionResponse): Promise<void>;
 	respondToExternalAgentHostTool(response: import('../externalAgents/externalAgentTypes.js').IExternalAgentHostToolResponse): Promise<void>;
 	closeExternalAgentSession(cleanSlateSessionId: string): Promise<void>;
+
+	/**
+	 * Scheduled agent runs. Runs fire only while the app is open; each one is
+	 * started through the hosted agent host and saved as a normal chat.
+	 */
+	readonly onDidChangeScheduledTasks: Event<import('./cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskChangePayload>;
+	readonly onDidStartScheduledRun: Event<import('./cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledRunEventPayload>;
+	readonly onDidFinishScheduledRun: Event<import('./cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledRunEventPayload>;
+	listScheduledTasks(): Promise<readonly import('./cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskView[]>;
+	createScheduledTask(input: import('./cleanSlateScheduledTaskProtocol.js').ICreateScheduledTaskInput): Promise<import('./cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskView>;
+	updateScheduledTask(taskId: string, input: import('./cleanSlateScheduledTaskProtocol.js').IUpdateScheduledTaskInput): Promise<import('./cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskView | undefined>;
+	deleteScheduledTask(taskId: string): Promise<boolean>;
+	runScheduledTaskNow(taskId: string): Promise<void>;
+	listScheduledTaskRuns(taskId: string): Promise<readonly import('@cleanslate/sdk/services/cleanSlateScheduledTaskService.js').ICleanSlateScheduledRunRecord[]>;
 }
 export const ICleanSlateMainService = createDecorator<ICleanSlateMainService>('cleanSlateMainService');

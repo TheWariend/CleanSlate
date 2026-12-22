@@ -1479,6 +1479,136 @@ registerThemingParticipant((_theme, collector) => {
 				opacity: 0.82;
 			}
 
+			/* Scheduled runs: same row language as chats, with a status line. */
+			.cleanSlate-scheduled-section {
+				display: flex;
+				flex-direction: column;
+				min-width: 0;
+				margin-bottom: 6px;
+			}
+
+			.cleanSlate-scheduled-section > .cleanSlate-agent-manager-section-label {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 8px;
+			}
+
+			.cleanSlate-scheduled-new-task {
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				width: 20px;
+				height: 20px;
+				border-radius: 4px;
+				color: var(--cleanSlate-agent-manager-text-muted);
+				cursor: pointer;
+				opacity: 0;
+				transition: opacity 120ms ease, background-color 120ms ease;
+			}
+
+			.cleanSlate-scheduled-section:hover .cleanSlate-scheduled-new-task,
+			.cleanSlate-scheduled-new-task:focus-visible {
+				opacity: 1;
+			}
+
+			.cleanSlate-scheduled-new-task:hover {
+				background: var(--cleanSlate-agent-manager-card-hover-bg);
+				color: var(--cleanSlate-agent-manager-text);
+			}
+
+			.cleanSlate-scheduled-tasks {
+				display: flex;
+				flex-direction: column;
+				gap: 1px;
+				margin: 1px 8px 6px;
+				min-width: 0;
+			}
+
+			.cleanSlate-scheduled-task {
+				align-items: flex-start;
+				padding-top: 5px;
+				padding-bottom: 5px;
+			}
+
+			.cleanSlate-scheduled-task > .session-copy {
+				display: flex;
+				flex-direction: column;
+				gap: 2px;
+				min-width: 0;
+			}
+
+			.cleanSlate-scheduled-task .session-title {
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+
+			.cleanSlate-scheduled-meta {
+				display: flex;
+				align-items: center;
+				gap: 6px;
+				min-width: 0;
+				font-size: 11px;
+				color: var(--cleanSlate-agent-manager-text-muted);
+			}
+
+			.cleanSlate-scheduled-next,
+			.cleanSlate-scheduled-result {
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+
+			.cleanSlate-scheduled-result::before {
+				content: '·';
+				margin-right: 6px;
+				opacity: 0.6;
+			}
+
+			.cleanSlate-scheduled-result.scheduled-ok { color: var(--vscode-charts-green, var(--cleanSlate-agent-manager-text-muted)); }
+			.cleanSlate-scheduled-result.scheduled-error { color: var(--vscode-errorForeground, var(--cleanSlate-agent-manager-text-muted)); }
+			.cleanSlate-scheduled-result.scheduled-warning { color: var(--vscode-editorWarning-foreground, var(--cleanSlate-agent-manager-text-muted)); }
+			.cleanSlate-scheduled-result.scheduled-running { color: var(--vscode-progressBar-background, var(--cleanSlate-agent-manager-text-muted)); }
+
+			.cleanSlate-scheduled-task.paused .session-title {
+				opacity: 0.6;
+			}
+
+			.cleanSlate-scheduled-actions {
+				display: inline-flex;
+				align-items: center;
+				gap: 2px;
+				flex: 0 0 auto;
+				opacity: 0;
+				transition: opacity 120ms ease;
+			}
+
+			.cleanSlate-scheduled-task:hover .cleanSlate-scheduled-actions,
+			.cleanSlate-scheduled-task:focus-within .cleanSlate-scheduled-actions {
+				opacity: 1;
+			}
+
+			.cleanSlate-scheduled-action {
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				width: 20px;
+				height: 20px;
+				border-radius: 4px;
+				color: var(--cleanSlate-agent-manager-text-muted);
+				cursor: pointer;
+			}
+
+			.cleanSlate-scheduled-action:hover {
+				background: var(--cleanSlate-agent-manager-card-hover-bg);
+				color: var(--cleanSlate-agent-manager-text);
+			}
+
+			.cleanSlate-scheduled-action > .codicon {
+				font-size: 14px;
+			}
+
 			.cleanSlate-agent-manager-section-label.terminal-project-heading {
 				display: flex;
 				align-items: center;

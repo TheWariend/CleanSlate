@@ -61,6 +61,9 @@ export class CleanSlateMainServiceProxy extends Disposable implements ICleanSlat
     readonly onDidPublishThreadSession: Event<ICleanSlateThreadSessionUpdate>;
     readonly onDidRefreshManagedToken: Event<ICleanSlateManagedTokenRefreshEvent>;
 	readonly onDidEmitExternalAgentEvent: Event<IExternalAgentEvent>;
+	readonly onDidChangeScheduledTasks: Event<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskChangePayload>;
+	readonly onDidStartScheduledRun: Event<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledRunEventPayload>;
+	readonly onDidFinishScheduledRun: Event<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledRunEventPayload>;
 
     constructor(
         @ICleanSlateChannelService channelService: ICleanSlateChannelService
@@ -70,7 +73,34 @@ export class CleanSlateMainServiceProxy extends Disposable implements ICleanSlat
         this.onDidPublishThreadSession = this.channel.listen('onDidPublishThreadSession');
         this.onDidRefreshManagedToken = this.channel.listen('onDidRefreshManagedToken');
 		this.onDidEmitExternalAgentEvent = this.channel.listen('onDidEmitExternalAgentEvent');
+		this.onDidChangeScheduledTasks = this.channel.listen('onDidChangeScheduledTasks');
+		this.onDidStartScheduledRun = this.channel.listen('onDidStartScheduledRun');
+		this.onDidFinishScheduledRun = this.channel.listen('onDidFinishScheduledRun');
     }
+
+	listScheduledTasks(): Promise<readonly import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskView[]> {
+		return this.channel.call('listScheduledTasks');
+	}
+
+	createScheduledTask(input: import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICreateScheduledTaskInput): Promise<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskView> {
+		return this.channel.call('createScheduledTask', [input]);
+	}
+
+	updateScheduledTask(taskId: string, input: import('../../common/core/cleanSlateScheduledTaskProtocol.js').IUpdateScheduledTaskInput): Promise<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskView | undefined> {
+		return this.channel.call('updateScheduledTask', [taskId, input]);
+	}
+
+	deleteScheduledTask(taskId: string): Promise<boolean> {
+		return this.channel.call('deleteScheduledTask', [taskId]);
+	}
+
+	runScheduledTaskNow(taskId: string): Promise<void> {
+		return this.channel.call('runScheduledTaskNow', [taskId]);
+	}
+
+	listScheduledTaskRuns(taskId: string): Promise<readonly import('@cleanslate/sdk/services/cleanSlateScheduledTaskService.js').ICleanSlateScheduledRunRecord[]> {
+		return this.channel.call('listScheduledTaskRuns', [taskId]);
+	}
 
 	getExternalAgentUsage(agentId: string): Promise<import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentUsage> { return this.channel.call('getExternalAgentUsage', agentId); }
 	registerExternalAgent(value: import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentRegistration): Promise<void> { return this.channel.call('registerExternalAgent', value); }
