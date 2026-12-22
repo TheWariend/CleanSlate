@@ -78,6 +78,7 @@ export class CleanSlateConfigurationService implements ICleanSlateConfigurationS
     private managedTokenRefresh: Promise<string> | undefined;
     private managedTokenRevision = 0;
     private secretsLoadRevision = 0;
+    private configurationUpdates: Promise<void> = Promise.resolve();
 
     constructor(
         @IConfigurationService private readonly configurationService: IConfigurationService,
@@ -124,14 +125,24 @@ export class CleanSlateConfigurationService implements ICleanSlateConfigurationS
         return this.normalizeConfiguration(this.readStoredConfiguration(), this.secretCache);
     }
 
-    async updateConfiguration(config: Partial<ICleanSlateConfiguration>): Promise<void> {
+    updateConfiguration(config: Partial<ICleanSlateConfiguration>): Promise<void> {
+        // Settings fields save independently, so a quick edit to one field can
+        // start while another field's save is still writing its secrets. Run
+        // saves one at a time so a later save never stores a configuration it
+        // read before the earlier save finished, which would drop that change.
+        const update = this.configurationUpdates.then(() => this.doUpdateConfiguration(config));
+        this.configurationUpdates = update.catch(() => undefined);
+        return update;
+    }
+
+    private async doUpdateConfiguration(config: Partial<ICleanSlateConfiguration>): Promise<void> {
         await this.initialization;
         await this.ensureSecretsLoaded();
         this.logger.info(`Updating CleanSlate configuration: ${Object.keys(config).join(', ')}`);
 
+        await this.writeSecretUpdates(config);
         const stored = this.readStoredConfiguration();
         const next = this.mergeStoredConfiguration(stored, config);
-        await this.writeSecretUpdates(config);
 
         this.storageService.store(
             CleanSlateConfigurationService.CONFIG_STORAGE_KEY,
