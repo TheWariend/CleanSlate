@@ -50,6 +50,16 @@ export class CleanSlateContextBudgetManager {
 	 * provider request.
 	 */
 	private static readonly IMAGE_PART_ESTIMATED_CHARS = 8_000;
+	/**
+	 * Cap on the real serialized image data (`image_url.url` lengths) kept in one
+	 * provider request. The char budget measures images at their estimated
+	 * token cost, which is right for context accounting but means many old
+	 * screenshots stay "cheap" while their base64 payload still bloats the HTTP
+	 * request itself. Beyond this limit the oldest image parts are replaced with
+	 * a short placeholder; the most recent user message keeps its images.
+	 */
+	private static readonly MAX_TOTAL_IMAGE_DATA_CHARS = 18_000_000;
+	private static readonly DROPPED_IMAGE_PLACEHOLDER_TEXT = '[older screenshot removed to keep the request small]';
 	private static readonly MAX_DIGEST_ENTRIES = 80;
 	private static readonly MAX_DIGEST_LINE_CHARS = 160;
 
@@ -148,6 +158,10 @@ export class CleanSlateContextBudgetManager {
 
 	public projectMessagesForProvider(messages: readonly IChatMessage[], budgetChars: number): ICleanSlateContextProjection {
 		const projectedMessages = messages.map(message => this.cloneMessage(message));
+		// Runs before the text-budget early return: many screenshots measure as
+		// cheap estimated tokens, so the request can be "under budget" while its
+		// real serialized image payload is far larger than any provider accepts.
+		this.replaceOversizedImageData(projectedMessages);
 		const result = this.createResult(this.getMessagesCharCount(projectedMessages));
 		if (!Number.isFinite(budgetChars) || budgetChars <= 0 || result.beforeChars <= budgetChars) {
 			return { messages: projectedMessages, result };
@@ -179,6 +193,57 @@ export class CleanSlateContextBudgetManager {
 		this.finalizeResult(messages, result);
 
 		return result;
+	}
+
+	/**
+	 * Keep the real serialized image payload of one provider request bounded.
+	 * Images measure as cheap estimated tokens in the char budget, so dozens of
+	 * old screenshots can pass every budget check while their combined base64
+	 * still produces a request providers reject for sheer size. Oldest image
+	 * parts are swapped for a placeholder until the total fits; the most recent
+	 * user message never loses its images.
+	 */
+	private replaceOversizedImageData(messages: IChatMessage[]): void {
+		let totalImageDataChars = this.getTotalImageDataChars(messages);
+		if (totalImageDataChars <= CleanSlateContextBudgetManager.MAX_TOTAL_IMAGE_DATA_CHARS) {
+			return;
+		}
+		const lastUserIndex = this.getLastUserMessageIndex(messages);
+		for (let i = 0; i < messages.length && totalImageDataChars > CleanSlateContextBudgetManager.MAX_TOTAL_IMAGE_DATA_CHARS; i++) {
+			const message = messages[i];
+			if (!Array.isArray(message.content) || i === lastUserIndex) {
+				continue;
+			}
+			for (let partIndex = 0; partIndex < message.content.length && totalImageDataChars > CleanSlateContextBudgetManager.MAX_TOTAL_IMAGE_DATA_CHARS; partIndex++) {
+				const part = message.content[partIndex];
+				if (part?.type !== 'image_url') {
+					continue;
+				}
+				const removedChars = part.image_url?.url.length ?? 0;
+				message.content[partIndex] = { type: 'text', text: CleanSlateContextBudgetManager.DROPPED_IMAGE_PLACEHOLDER_TEXT };
+				totalImageDataChars -= removedChars;
+			}
+		}
+	}
+
+	private getTotalImageDataChars(messages: readonly IChatMessage[]): number {
+		return messages.reduce((total, message) => {
+			if (!Array.isArray(message.content)) {
+				return total;
+			}
+			return message.content.reduce((partTotal, part) => partTotal
+				+ (part?.type === 'image_url' ? (part.image_url?.url.length ?? 0) : 0), total);
+		}, 0);
+	}
+
+	private getLastUserMessageIndex(messages: readonly IChatMessage[]): number {
+		let lastUserIndex = -1;
+		for (let i = 0; i < messages.length; i++) {
+			if (messages[i].role === 'user') {
+				lastUserIndex = i;
+			}
+		}
+		return lastUserIndex;
 	}
 
 	private createResult(beforeChars: number): ICleanSlateContextBudgetResult {

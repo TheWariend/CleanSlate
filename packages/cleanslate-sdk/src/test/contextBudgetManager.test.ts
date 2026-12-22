@@ -129,4 +129,137 @@ describe('CleanSlateContextBudgetManager image and summary regression', () => {
 		assert.ok(manager.getMessagesCharCount(textOnly) >= 50_000);
 		assert.ok(manager.getMessagesCharCount(imageOnly) < 10_000);
 	});
+
+	test('bounds total image data by replacing the oldest screenshots with placeholders', () => {
+		const manager = new CleanSlateContextBudgetManager();
+		// 40 x 500k chars of image payload: 20M total image data (over the
+		// request-size cap) while measuring only 320k estimated-token chars
+		// (under the 512k text budget), so the image cap is what has to act.
+		const base64 = 'A'.repeat(500_000);
+		const messages: IChatMessage[] = [
+			{ role: 'system', content: 'You are an assistant.' },
+			{ role: 'system', content: '[COMPACTED CONVERSATION SUMMARY]\nProgress (Done): edited src/example.ts.' }
+		];
+		for (let i = 1; i <= 40; i++) {
+			messages.push({
+				role: 'user',
+				content: [
+					{ type: 'text', text: `screenshot turn ${i}` },
+					{ type: 'image_url', image_url: { url: `data:image/png;base64,${base64}` } }
+				]
+			});
+		}
+		messages.push({
+			role: 'user',
+			content: '[CONTEXT]\nWhat did you edit so far?'
+		});
+		const inputImageChars = totalImageDataChars(messages);
+		// 40 x 500k image payloads far exceed the request-size cap...
+		assert.ok(inputImageChars > 18_000_000);
+		// ...while their estimated-token measurement stays under the budget.
+		assert.ok(manager.getMessagesCharCount(messages) <= 512_000);
+
+		const projection = manager.projectMessagesForProvider(messages, 512_000);
+		const projectedImageChars = totalImageDataChars(projection.messages);
+		const placeholders = projection.messages
+			.flatMap(message => Array.isArray(message.content) ? message.content : [])
+			.filter(part => part?.type === 'text' && part.text === '[older screenshot removed to keep the request small]');
+
+		assert.ok(projectedImageChars <= 18_000_000, `projected image data must fit the cap, got ${projectedImageChars}`);
+		assert.ok(placeholders.length > 0, 'the oldest screenshots are replaced with placeholders');
+		// The oldest turns are the ones replaced; the newest keep their images.
+		const firstTurnImage = projection.messages
+			.find(message => Array.isArray(message.content) && message.content.some(part => part?.type === 'text' && part.text === 'screenshot turn 1'));
+		assert.ok(firstTurnImage, 'the first screenshot turn still exists');
+		assert.ok(!Array.isArray(firstTurnImage!.content) || firstTurnImage!.content.every(part => part.type !== 'image_url'), 'the oldest screenshot is the one replaced');
+		const lastScreenshotTurn = projection.messages
+			.find(message => Array.isArray(message.content) && message.content.some(part => part?.type === 'text' && part.text === 'screenshot turn 40'));
+		assert.ok(lastScreenshotTurn, 'the last screenshot turn still exists');
+		assert.ok(Array.isArray(lastScreenshotTurn!.content) && lastScreenshotTurn!.content.some(part => part?.type === 'image_url'), 'the newest screenshots are kept');
+		assert.ok(hasContinuationSummary(projection.messages), 'the continuation summary survives the image cap');
+	});
+
+	test('never replaces images in the most recent user message even when they alone exceed the cap', () => {
+		const manager = new CleanSlateContextBudgetManager();
+		const base64 = 'A'.repeat(20_000_000);
+		const messages: IChatMessage[] = [
+			{ role: 'system', content: 'You are an assistant.' },
+			{ role: 'user', content: 'take a look at this one' },
+			{
+				role: 'user',
+				content: [
+					{ type: 'text', text: '[CONTEXT]\nInspect the attached screenshot.' },
+					{ type: 'image_url', image_url: { url: `data:image/png;base64,${base64}` } }
+				]
+			}
+		];
+
+		const projection = manager.projectMessagesForProvider(messages, 512_000);
+		const latestImages = projection.messages
+			.flatMap(message => Array.isArray(message.content) ? message.content : [])
+			.filter(part => part?.type === 'image_url');
+
+		assert.equal(latestImages.length, 1, 'the current message keeps its image even over the cap');
+		assert.equal(latestImages[0]!.image_url!.url.length, base64.length + 'data:image/png;base64,'.length);
+		assert.ok(projection.messages.every(message =>
+			!Array.isArray(message.content)
+			|| !message.content.some(part => part?.type === 'text' && part.text === '[older screenshot removed to keep the request small]')
+		), 'no placeholder was inserted anywhere');
+	});
+
+	test('projection does not modify the input messages or their saved history', () => {
+		const manager = new CleanSlateContextBudgetManager();
+		const base64 = 'A'.repeat(1_600_000);
+		const messages: IChatMessage[] = [
+			{ role: 'system', content: 'You are an assistant.' },
+			{
+				role: 'user',
+				content: [
+					{ type: 'text', text: 'screenshot turn' },
+					{ type: 'image_url', image_url: { url: `data:image/png;base64,${base64}` } }
+				]
+			}
+		];
+		for (let i = 1; i <= 20; i++) {
+			messages.push({
+				role: 'user',
+				content: [
+					{ type: 'text', text: `screenshot turn ${i}` },
+					{ type: 'image_url', image_url: { url: `data:image/png;base64,${base64}` } }
+				]
+			});
+		}
+		const before = JSON.stringify(messages);
+
+		manager.projectMessagesForProvider(messages, 512_000);
+
+		assert.equal(JSON.stringify(messages), before, 'the caller message list is untouched');
+	});
+
+	test('leaves a single screenshot alone', () => {
+		const manager = new CleanSlateContextBudgetManager();
+		const messages = buildImageBudgetMessages(1_600_000);
+
+		const projection = manager.projectMessagesForProvider(messages, 512_000);
+		const imageParts = projection.messages
+			.flatMap(message => Array.isArray(message.content) ? message.content : [])
+			.filter(part => part?.type === 'image_url');
+
+		assert.equal(imageParts.length, 1, 'the single screenshot from #4 stays');
+		assert.ok(projection.messages.every(message =>
+			!Array.isArray(message.content)
+			|| !message.content.some(part => part?.type === 'text' && part.text === '[older screenshot removed to keep the request small]')
+		), 'no placeholder replaces it');
+		assert.ok(hasContinuationSummary(projection.messages), 'the summary is still there');
+	});
 });
+
+function totalImageDataChars(messages: readonly IChatMessage[]): number {
+	return messages.reduce((total, message) => {
+		if (!Array.isArray(message.content)) {
+			return total;
+		}
+		return message.content.reduce((partTotal, part) => partTotal
+			+ (part?.type === 'image_url' ? (part.image_url?.url.length ?? 0) : 0), total);
+	}, 0);
+}
