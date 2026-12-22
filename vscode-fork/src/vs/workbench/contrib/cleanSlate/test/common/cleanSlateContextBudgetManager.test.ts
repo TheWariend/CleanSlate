@@ -231,4 +231,55 @@ suite('CleanSlateContextBudgetManager', () => {
 		}
 		assert.ok(projection.result.compacted);
 	});
+
+	test('counts image parts by estimated token cost, not serialized base64 length', () => {
+		const manager = new CleanSlateContextBudgetManager();
+		const smallImage: IChatMessage[] = [
+			{ role: 'system', content: 'system prompt' },
+			{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] }
+		];
+		const largeImage: IChatMessage[] = [
+			{ role: 'system', content: 'system prompt' },
+			{ role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/png;base64,${'A'.repeat(1_600_000)}` } }] }
+		];
+
+		assert.strictEqual(manager.getMessagesCharCount(smallImage), manager.getMessagesCharCount(largeImage));
+		assert.ok(manager.getMessagesCharCount(largeImage) < 20_000);
+	});
+
+	test('projection keeps the continuation summary and image attachment together', () => {
+		const manager = new CleanSlateContextBudgetManager();
+		const messages: IChatMessage[] = [
+			{ role: 'system', content: 'You are an assistant.' },
+			{
+				role: 'user',
+				content: [
+					{ type: 'text', text: 'Look at this screenshot.' },
+					{ type: 'image_url', image_url: { url: `data:image/png;base64,${'A'.repeat(1_600_000)}` } }
+				]
+			},
+			{
+				role: 'system',
+				content: '[COMPACTED CONVERSATION SUMMARY]\nProgress (Done): edited src/example.ts to add the dark-mode token.'
+			},
+			{ role: 'system', content: 'reminder one' },
+			{ role: 'system', content: 'reminder two' },
+			{ role: 'system', content: 'reminder three' },
+			{ role: 'system', content: 'reminder four' },
+			{ role: 'user', content: '[CONTEXT]\nWhat did you edit so far?' }
+		];
+
+		const projection = manager.projectMessagesForProvider(messages, 512000);
+		const summary = projection.messages.find(message =>
+			message.role === 'system' && String(message.content).startsWith('[COMPACTED CONVERSATION SUMMARY]'));
+		const imagePart = projection.messages
+			.flatMap(message => Array.isArray(message.content) ? message.content : [])
+			.find(part => part?.type === 'image_url');
+
+		assert.ok(summary, 'the continuation summary must survive projection');
+		assert.ok(String(summary!.content).includes('src/example.ts'), 'completed-edit facts stay in the provider request');
+		assert.ok(imagePart, 'the screenshot attachment must remain part of the provider request');
+		assert.strictEqual(projection.result.droppedSystemMessages, 0);
+		assert.ok(projection.result.afterChars <= 512000);
+	});
 });
