@@ -7,7 +7,7 @@ export const EXECUTION_MODIFY_PHASE_OBJECTIVE_PROMPT = 'Implement the approved i
 
 export const EXECUTION_PHASE_OBJECTIVE_RULES = [
     'Continue from the native conversation and use the existing context while it remains current.',
-	'Use tool calls to do the work, with a brief progress update alongside them every few calls.',
+	'Use tool calls to do the work.',
     'Write the final user-facing answer as normal assistant text.',
     'Implement touched logic completely; never insert placeholder code in an edited region.',
     'Never edit workspace source files through execute_command (python heredocs, sed -i, output redirection). Use apply_edit or multi_file_replace for localized changes and write_file for new files or intentional whole-file replacements. If an edit is rejected, follow its recovery hint — do not fall back to the shell.',

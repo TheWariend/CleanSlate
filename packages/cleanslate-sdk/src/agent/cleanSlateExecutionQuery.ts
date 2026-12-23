@@ -784,20 +784,22 @@ export class CleanSlateExecutionQueryEngine {
 
     /**
      * Asks for an update after several tool-calling turns without visible text.
-     * The reminder rides on the latest tool result, so it stays in place for
-     * every provider and leaves the cached system prompt untouched.
+     * The reminder rides on this turn's latest tool result, so it stays in place
+     * for every provider and leaves the cached system prompt untouched. It goes
+     * first because oversized results lose their end.
      */
     private remindSilentAgent(messages: IChatMessage[], queryState: IExecutionQueryState, response: string): void {
         queryState.silentToolTurns = response.trim() ? 0 : queryState.silentToolTurns + 1;
         if (queryState.silentToolTurns < SILENT_TOOL_TURN_LIMIT) {
             return;
         }
-        const index = messages.map(message => message.role).lastIndexOf('tool');
+        const roles = messages.map(message => message.role);
+        const index = roles.lastIndexOf('tool');
         const toolResult = messages[index];
-        if (typeof toolResult?.content !== 'string') {
+        if (index < roles.lastIndexOf('assistant') || typeof toolResult?.content !== 'string') {
             return;
         }
-        messages[index] = { ...toolResult, content: `${toolResult.content}\n\n${PROGRESS_UPDATE_REMINDER}` };
+        messages[index] = { ...toolResult, content: `${PROGRESS_UPDATE_REMINDER}\n\n${toolResult.content}` };
         queryState.silentToolTurns = 0;
     }
 

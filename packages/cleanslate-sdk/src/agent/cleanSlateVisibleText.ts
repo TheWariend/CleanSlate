@@ -12,7 +12,7 @@ export class CleanSlateVisibleText {
 
 	/** Adds a stream part and returns exactly what was appended. */
 	append(part: CleanSlateStreamPart): string {
-		if (part.type === 'assistant_turn_start') {
+		if (part.type === 'assistant_turn_start' || part.type === 'assistant_turn_complete') {
 			this.turnEnded = true;
 			return '';
 		}

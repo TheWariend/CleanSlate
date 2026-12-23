@@ -632,7 +632,7 @@ async function runOneShot(
 	try {
 		let turnEnded = false;
 		for await (const part of runtime.run(args.task!, abort.signal)) {
-			if (part.type === 'assistant_turn_start') {
+			if (part.type === 'assistant_turn_start' || part.type === 'assistant_turn_complete') {
 				turnEnded = true;
 			} else if (part.type === 'chat_text' && part.content) {
 				// Keep a paragraph break between a progress update and the next message.

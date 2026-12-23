@@ -60,6 +60,7 @@ async function runAgent(updates: Record<number, string>, options: { progressUpda
 	}
 }
 
+const toolResults = (request: string) => JSON.parse(request).filter((message: any) => message.role === 'tool').map((message: any) => String(message.content));
 const reminders = (request: string) => request.split(PROGRESS_UPDATE_REMINDER).length - 1;
 
 describe('progress updates', () => {
@@ -90,6 +91,8 @@ describe('progress updates', () => {
 			assert.equal(reminders(requests[SILENT_TOOL_TURN_LIMIT - 1]), 0);
 			assert.equal(reminders(requests[SILENT_TOOL_TURN_LIMIT]), 1);
 			assert.equal(reminders(requests[TOOL_TURNS]), 1);
+			// Oversized results lose their end, so the reminder has to come first.
+			assert.ok(toolResults(requests[SILENT_TOOL_TURN_LIMIT]).at(-1)!.startsWith(PROGRESS_UPDATE_REMINDER));
 		});
 	}
 
@@ -114,6 +117,9 @@ describe('progress updates', () => {
 		text.append({ type: 'chat_text', content: 'it.' });
 		text.append({ type: 'assistant_turn_start', phase: 'EXECUTION', turnId: '2' });
 		assert.equal(text.append({ type: 'chat_text', content: 'Fixed.' }), '\n\nFixed.');
-		assert.equal(text.toString(), 'Found it.\n\nFixed.');
+		text.append({ type: 'assistant_turn_complete', phase: 'EXECUTION', turnId: '2' });
+		// A stop message from the runtime has no turn of its own.
+		text.append({ type: 'chat_text', content: 'Turn limit reached.' });
+		assert.equal(text.toString(), 'Found it.\n\nFixed.\n\nTurn limit reached.');
 	});
 });
