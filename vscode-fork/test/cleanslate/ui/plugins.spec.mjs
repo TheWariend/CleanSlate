@@ -388,27 +388,91 @@ test('the transcript shows named plugin activity from start to completion', asyn
 	await expect(call).toContainText('Failed');
 });
 
-test('MuscleMemory has a real connect, disconnect and remove flow', async ({ page }) => {
+async function withMemory(page, status) {
+	await page.evaluate(status => {
+		qa.memory = { installed: false, bytes: 0, enabled: false, state: 'off', ...status };
+		qa.memoryActions = [];
+		qa.pluginServices.memory = async action => {
+			if (action !== 'status') { qa.memoryActions.push(action); }
+			const { installed } = qa.memory;
+			if (action === 'install') { qa.memory = { installed, enabled: false, state: 'installing', step: 'Downloading the memory engine', bytes: 1_000_000 }; }
+			if (action === 'uninstall') { qa.memory = { installed: false, enabled: false, state: 'off', bytes: 2_000_000 }; }
+			if (action === 'enable') { qa.memory = { installed, enabled: true, state: 'starting', step: 'Starting', bytes: 480_000_000 }; }
+			if (action === 'disable') { qa.memory = { installed, enabled: false, state: 'off', bytes: installed ? 480_000_000 : 0 }; }
+			if (action === 'deleteAll') { qa.memory = { installed, enabled: false, state: 'off', bytes: installed ? 470_000_000 : 0 }; }
+			return { status: qa.memory, ...(action === 'dashboard' ? { dashboard: 'http://127.0.0.1:8123/dashboard/#/sign-in/once' } : {}) };
+		};
+		qa.pluginServices.openMemoryDashboard = async url => { qa.dashboardOpened = url; };
+	}, status);
 	await page.getByRole('button', { name: 'Open MuscleMemory', exact: true }).click();
-	await expect(page.getByRole('heading', { name: 'MuscleMemory', exact: true })).toBeVisible();
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	const detail = page.locator('.cleanSlate-plugin-detail');
-	const connector = detail.locator('section').filter({ has: page.getByRole('heading', { name: 'Connector', exact: true }) });
-	const about = connector.getByRole('button', { name: 'About MuscleMemory', exact: true });
-	await expect(detail.locator('header').getByRole('button', { name: 'About MuscleMemory' })).toHaveCount(0);
-	await about.click();
-	await expect.poll(() => page.evaluate(() => qa.docsOpened)).toBe(true);
-	await page.getByRole('button', { name: 'Connect', exact: true }).click();
-	await expect(page.getByRole('dialog', { name: 'Connect MuscleMemory', exact: true })).toBeVisible();
-	await expect(page.getByLabel('Server URL')).toHaveValue('http://127.0.0.1:8080/mcp');
-	await page.getByRole('dialog').getByRole('button', { name: 'Connect', exact: true }).click();
-	expect(await page.evaluate(() => qa.connection)).toEqual({ name: 'MuscleMemory', url: 'http://127.0.0.1:8080/mcp', useToken: true });
+}
+
+test('MuscleMemory installs first, then turns on, opens its dashboard, turns off and uninstalls', async ({ page }) => {
+	await withMemory(page);
+	const status = page.locator('.cleanSlate-plugin-detail-status');
+	const button = name => page.getByRole('button', { name, exact: true });
+	await expect(status).toHaveText('Not installed');
+	await expect(page.getByText('downloads about 500 MB once')).toBeVisible();
+	for (const name of ['Connect', 'Turn on', 'Open dashboard', 'Delete all memory', 'Uninstall']) { await expect(button(name)).toHaveCount(0); }
+	await expectUsable(button('Install'));
+	await button('Install').click();
+	await expect(status).toHaveText('Downloading the memory engine…');
+	await button('Cancel').click();
+	await expect(status).toHaveText('Not installed');
+	await button('Install').click();
+	await expect(status).toHaveText('Downloading the memory engine…');
+	await page.evaluate(() => { qa.memory = { installed: true, enabled: false, state: 'off', bytes: 470_000_000 }; });
+	await expect(status).toHaveText('Off');
+	await expect(button('Delete all memory')).toBeVisible();
+	await expect(button('Open dashboard')).toHaveCount(0);
+	await expectUsable(button('Turn on'));
+	await button('Turn on').click();
+	await expect(status).toHaveText('Starting…');
+	await page.evaluate(() => { qa.memory = { installed: true, enabled: true, state: 'on', bytes: 480_000_000 }; });
+	await expect(status).toHaveText('On');
+	await expect(page.getByText('Uses 480 MB.')).toBeVisible();
+	await page.getByRole('button', { name: 'Open dashboard', exact: true }).click();
+	await expect.poll(() => page.evaluate(() => qa.dashboardOpened)).toBe('http://127.0.0.1:8123/dashboard/#/sign-in/once');
+	await page.getByRole('button', { name: 'Turn off', exact: true }).click();
+	await expect(status).toHaveText('Off');
+	await button('Uninstall').click();
+	await expect(status).toHaveText('Not installed');
+	await expect(button('Turn on')).toHaveCount(0);
+	expect(await page.evaluate(() => qa.memoryActions)).toEqual(['install', 'disable', 'install', 'enable', 'dashboard', 'disable', 'uninstall']);
+});
+
+test('deleting all MuscleMemory data asks first', async ({ page }) => {
+	await withMemory(page, { installed: true, enabled: true, state: 'on', bytes: 480_000_000 });
+	const remove = page.getByRole('button', { name: 'Delete all memory', exact: true });
+	await remove.click();
+	const dialog = page.getByRole('dialog', { name: 'Delete all memory?', exact: true });
+	await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+	expect(await page.evaluate(() => qa.memoryActions)).toEqual([]);
+	await remove.click();
+	await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page.locator('.cleanSlate-plugin-detail-status')).toHaveText('Off');
+	expect(await page.evaluate(() => qa.memoryActions)).toEqual(['deleteAll']);
+	await expect(page.getByRole('button', { name: 'Turn on', exact: true })).toBeVisible();
+});
+
+test('a failed MuscleMemory setup says why and can be tried again', async ({ page }) => {
+	await withMemory(page, { state: 'error', error: 'Could not download the memory engine (HTTP 503).', bytes: 10 });
+	await expect(page.locator('.cleanSlate-plugin-detail-status')).toHaveText('Could not download the memory engine (HTTP 503).');
+	await page.getByRole('button', { name: 'Try again', exact: true }).click();
+	await expect(page.locator('.cleanSlate-plugin-detail-status')).toHaveText('Downloading the memory engine…');
+});
+
+test('a MuscleMemory server the person connected keeps its disconnect and remove flow', async ({ page }) => {
+	await page.evaluate(() => { qa.connectors = [{ id: 'memory', name: 'MuscleMemory', description: '', url: 'http://127.0.0.1:8080/mcp', state: 'connected', toolCount: 5 }]; });
+	await page.getByRole('button', { name: 'Refresh plugins and skills', exact: true }).click();
+	await withMemory(page);
 	await expect(page.getByText('Connected · 5 tools')).toBeVisible();
 	await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
 	expect(await page.evaluate(() => qa.stopped)).toBe('memory');
 	await page.getByRole('button', { name: 'Remove connector', exact: true }).click();
 	expect(await page.evaluate(() => qa.removed)).toBe('memory');
-	await expect(page.getByText('Not connected', { exact: true })).toBeVisible();
+	await expect(page.locator('.cleanSlate-plugin-detail-status')).toHaveText('Not installed');
 });
 
 test('Add creates a shared skill without opening a file picker', async ({ page }) => {

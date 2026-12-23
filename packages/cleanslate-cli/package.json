@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@cleanslate/sdk": "^1.1.0",
+    "@thewariend/musclememory": "0.1.4",
     "ink": "^7.1.1",
     "ink-text-input": "^6.0.0",
     "react": "^19.3.1"

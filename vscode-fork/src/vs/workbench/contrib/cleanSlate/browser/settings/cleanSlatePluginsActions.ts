@@ -21,7 +21,7 @@ import type { ICleanSlateCatalogPlugin, ICleanSlateConnector, ICleanSlatePluginD
 import { discoverLocalAgentPlugins } from './cleanSlateLocalPluginDiscovery.js';
 import { createCleanSlatePluginApiRequest } from '../../../../services/cleanSlate/browser/mcp/cleanSlatePluginApi.js';
 
-export function createCleanSlatePluginsServices(accessor: ServicesAccessor, getQuery?: () => IAgentPluginQuery, onBack?: () => void): ICleanSlatePluginsServices {
+export function createCleanSlatePluginsServices(accessor: ServicesAccessor, getQuery?: () => IAgentPluginQuery, onBack?: () => void, openInBrowserTab?: (url: string) => Promise<void>): ICleanSlatePluginsServices {
 	const files = accessor.get(IFileService);
 	const paths = accessor.get(IPathService);
 	const opener = accessor.get(IOpenerService);
@@ -97,6 +97,8 @@ export function createCleanSlatePluginsServices(accessor: ServicesAccessor, getQ
 		},
 		openPath: async path => { await opener.open(URI.file(path)); },
 		openDocs: async () => { await opener.open(URI.parse('https://github.com/TheWariend/MuscleMemory#quick-start')); },
+		memory: action => main.localMemory({ action }),
+		openMemoryDashboard: async url => { if (openInBrowserTab) { await openInBrowserTab(url); } else { await opener.open(URI.parse(url)); } },
 		getConnectors: async (): Promise<ICleanSlateConnector[]> => {
 			await runtime.activateCollections();
 			return (await management.getInstalled()).map(local => {

@@ -1777,7 +1777,10 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			const agentId = snapshot.externalAgent?.agentId;
 			return { projectRoot: snapshot.projectRoot ?? this.workspaceContextService.getWorkspace().folders.find(folder => folder.uri.scheme === 'file')?.uri.fsPath,
 				...(snapshot.externalAgent?.dataHome && (agentId === 'claude' || agentId === 'codex') ? { accounts: [{ source: agentId, dataHome: snapshot.externalAgent.dataHome }] } : {}) };
-		}, () => this.closeSettingsPanel());
+		}, () => this.closeSettingsPanel(), async url => {
+			this.closeSettingsPanel();
+			await this.workspaceBrowser.openTab(url);
+		});
 		this.customizePage = new CleanSlatePluginsView(this.customizeHost, query => this.cleanSlateMainService.discoverExternalAgentPlugins(query), services);
 		this.recordWorkspaceLocation();
 	}

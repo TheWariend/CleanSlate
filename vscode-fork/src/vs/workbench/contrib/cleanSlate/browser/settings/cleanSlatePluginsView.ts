@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as dom from '../../../../../base/browser/dom.js';
+import type { ILocalMemoryRequest, ILocalMemoryResponse, ILocalMemoryStatus } from '@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { defaultGenerator } from '../../../../../base/common/idGenerator.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
@@ -26,6 +27,9 @@ export interface ICleanSlatePluginsServices {
 	readonly onBack?: () => void;
 	readonly openPath: (path: string) => Promise<void>;
 	readonly openDocs: () => Promise<void>;
+	/** MuscleMemory on this computer. */
+	readonly memory?: (action: ILocalMemoryRequest['action']) => Promise<ILocalMemoryResponse>;
+	readonly openMemoryDashboard?: (url: string) => Promise<void>;
 	readonly getConnectors: () => Promise<readonly ICleanSlateConnector[]>;
 	readonly getCatalog: () => Promise<readonly ICleanSlateCatalogPlugin[]>;
 	readonly getPluginDetails: (plugin: ICleanSlateCatalogPlugin) => Promise<ICleanSlatePluginDetails | undefined>;
@@ -221,7 +225,7 @@ export class CleanSlatePluginsView {
 
 	private items(): PluginItem[] {
 		const items = new Map<string, PluginItem>(this.catalog.map(cloud => [normalize(cloud.name), { id: cloud.id, name: cloud.name, description: cloud.description, endpoint: cloud.connection_type === 'local_mcp' ? cloud.endpoint : undefined, cloud }]));
-		if (!items.has('musclememory')) { items.set('musclememory', { id: 'musclememory', name: 'MuscleMemory', description: 'Learn verified skills and share them across your agents', endpoint: 'http://127.0.0.1:8080/mcp' }); }
+		if (!items.has('musclememory')) { items.set('musclememory', { id: 'musclememory', name: 'MuscleMemory', description: 'Learn verified skills and reuse them in later chats', endpoint: 'http://127.0.0.1:8080/mcp' }); }
 		for (const entry of this.data.entries.filter(entry => entry.kind === 'plugin' && entry.id !== 'cleanslate-musclememory')) {
 			const key = normalize(entry.name), previous = items.get(key);
 			if (!previous?.entry || entry.status === 'enabled') { items.set(key, { ...previous, id: previous?.id ?? entry.id, name: previous?.name ?? entry.name, description: previous?.description ?? entry.description, entry }); }
@@ -431,6 +435,7 @@ export class CleanSlatePluginsView {
 			detail.setAttribute('aria-busy', 'false');
 			this.renderPluginSections(content, plugin, provider, tools);
 			this.renderPluginControls(controls, content, feedback, plugin, refresh, provider);
+			if (this.managesMemory(plugin)) { await this.renderMemory(controls, content, isCurrent); }
 		};
 		void render(item);
 	}
@@ -485,7 +490,7 @@ export class CleanSlatePluginsView {
 				dom.append(row, dom.$('dd')).textContent = this.pluginDetailLabel(level);
 			}
 		}
-		if (item.endpoint || item.connector?.error || item.id === 'musclememory') {
+		if (!this.managesMemory(item) && (item.endpoint || item.connector?.error || item.id === 'musclememory')) {
 			const server = section('Connector');
 			if (item.endpoint) { dom.append(server, dom.$('p')).textContent = item.endpoint; }
 			if (item.connector?.error) { dom.append(server, dom.$('p.cleanSlate-plugin-detail-error')).textContent = item.connector.error; }
@@ -550,6 +555,7 @@ export class CleanSlatePluginsView {
 		dom.clearNode(host);
 		const notices = feedback.parentElement!;
 		content.before(notices);
+		if (this.managesMemory(item)) { return; }
 		const { cloud, connector, endpoint } = item;
 		const isLocal = !!(connector || endpoint || cloud?.connection_type === 'local_mcp');
 		if (!isLocal && !cloud) { return; }
@@ -623,6 +629,82 @@ export class CleanSlatePluginsView {
 				form.onsubmit = event => { event.preventDefault(); button.click(); };
 			}
 		}
+	}
+
+	/** CleanSlate runs MuscleMemory itself, unless the person connected a server of their own. */
+	private managesMemory(item: PluginItem): boolean {
+		return item.id === 'musclememory' && !item.connector && !!this.services?.memory;
+	}
+
+	private async renderMemory(host: HTMLElement, content: HTMLElement, isCurrent: () => boolean): Promise<void> {
+		const about = dom.append(content, dom.$('section.cleanSlate-plugin-detail-section'));
+		dom.append(about, dom.$('h2')).textContent = 'On this computer';
+		dom.append(about, dom.$('p')).textContent = 'CleanSlate learns from sessions whose tests pass, and reuses what worked. A new skill is used after two more passing sessions and your approval in the dashboard. Each project keeps its own skills, and nothing is uploaded.';
+		const space = dom.append(about, dom.$('p'));
+		const aboutActions = dom.append(about, dom.$('.cleanSlate-plugin-detail-actions'));
+		aboutActions.style.justifyContent = 'flex-start';
+		const docs = this.button(aboutActions, 'About MuscleMemory', 'cleanSlate-plugin-detail-link', () => this.services?.openDocs());
+		this.icon(docs, Codicon.linkExternal);
+
+		const state = dom.append(host, dom.$('.cleanSlate-plugin-detail-state'));
+		const line = dom.append(state, dom.$('span.cleanSlate-plugin-detail-status', { role: 'status' }));
+		const dot = dom.append(line, dom.$('span.cleanSlate-plugin-detail-dot', { 'aria-hidden': 'true' }));
+		const text = dom.append(line, dom.$('span'));
+		const actions = dom.append(host, dom.$('.cleanSlate-plugin-detail-actions'));
+		const request = async (action: ILocalMemoryRequest['action']) => {
+			const response = await this.services!.memory!(action);
+			if (isCurrent()) { show(response.status); }
+			return response;
+		};
+		let shown: string | undefined;
+		let remove: HTMLButtonElement | undefined;
+		const show = (status: ILocalMemoryStatus) => {
+			const busy = status.state === 'installing' || status.state === 'starting';
+			dot.classList.toggle('connected', status.state === 'on');
+			dot.classList.toggle('error', status.state === 'error');
+			const label = busy ? `${status.step ?? 'Starting'}…` : status.state === 'on' ? 'On' : status.state === 'error' ? status.error ?? 'Memory is not running.' : status.installed ? 'Off' : 'Not installed';
+			if (text.textContent !== label) { text.textContent = label; }
+			space.textContent = status.installed ? `Uses ${Math.max(1, Math.round(status.bytes / 1_000_000))} MB.` : 'Installing it downloads about 500 MB once.';
+			if (busy) { setTimeout(() => { if (isCurrent()) { request('status').catch(error => { if (isCurrent()) { this.showError(error); } }); } }, 1000); }
+			// Rebuilding the buttons only on a change keeps keyboard focus while progress updates.
+			const view = `${status.state} ${status.installed} ${status.enabled}`;
+			if (shown === view) { return; }
+			const focused = actions.contains(actions.ownerDocument.activeElement);
+			shown = view;
+			dom.clearNode(actions);
+			if (status.state === 'on') {
+				this.button(actions, 'Open dashboard', 'cleanSlate-plugin-detail-button.is-primary', async () => {
+					const { dashboard } = await request('dashboard');
+					if (dashboard) { await this.services?.openMemoryDashboard?.(dashboard); }
+				});
+			} else if (status.state === 'error') {
+				this.button(actions, 'Try again', 'cleanSlate-plugin-detail-button.is-primary', async () => { await request(status.enabled ? 'enable' : 'install'); });
+			}
+			if (busy || status.enabled) {
+				this.button(actions, busy ? 'Cancel' : 'Turn off', 'cleanSlate-plugin-detail-button', async () => { await request('disable'); });
+			} else if (status.installed) {
+				this.button(actions, 'Turn on', 'cleanSlate-plugin-detail-button.is-primary', async () => { await request('enable'); });
+			} else if (status.state === 'off') {
+				this.button(actions, 'Install', 'cleanSlate-plugin-detail-button.is-primary', async () => { await request('install'); });
+			}
+			if (status.installed && !busy) {
+				this.button(actions, 'Uninstall', 'cleanSlate-plugin-detail-link', async () => { await request('uninstall'); });
+			}
+			if (focused) { actions.querySelector<HTMLButtonElement>('button')?.focus(); }
+			remove?.remove();
+			// Uninstalling keeps what was learned, so it can still be deleted afterwards.
+			remove = !busy && (status.installed || status.bytes) ? this.button(aboutActions, 'Delete all memory', 'cleanSlate-plugin-detail-link', () => this.confirmDeleteMemory(async () => { await request('deleteAll'); })) : undefined;
+		};
+		await request('status');
+	}
+
+	private confirmDeleteMemory(remove: () => Promise<void>): void {
+		const dialog = this.dialog('Delete all memory?', 'MuscleMemory');
+		dom.append(dialog, dom.$('p')).textContent = 'This deletes every learned skill and recorded session on this computer, for all projects, and turns memory off. It can’t be undone.';
+		this.alert(dialog);
+		const actions = dom.append(dialog, dom.$('.cleanSlate-plugin-dialog-actions'));
+		this.button(actions, 'Cancel', 'cleanSlate-plugin-secondary', () => this.closeModal());
+		this.button(actions, 'Delete', 'cleanSlate-plugin-add', async () => { await remove(); this.closeModal(); });
 	}
 
 	private openPluginDetail(item: PluginItem) {

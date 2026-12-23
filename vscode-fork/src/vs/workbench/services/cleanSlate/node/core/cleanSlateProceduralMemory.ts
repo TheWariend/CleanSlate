@@ -5,6 +5,7 @@
 
 import * as path from 'path';
 import { pathToFileURL } from 'url';
+import type { CleanSlateLocalMemory } from '@cleanslate/sdk/node/cleanSlateLocalMemory.js';
 import type { HostedAgentRuntime } from '@cleanslate/sdk/node/cleanSlateHostedAgentRuntime.js';
 import type { CleanSlateStreamPart } from '@cleanslate/sdk/agent/cleanSlateAgentTypes.js';
 
@@ -13,32 +14,39 @@ interface HostObserver {
     attach<T extends object>(runtime: T): T;
 }
 
-/** Opt-in, trusted host environment only. No credentials enter model configuration. */
+/**
+ * Connects the built-in agent to MuscleMemory: the memory turned on in Settings, or the one a
+ * trusted host environment names. No credentials enter model configuration.
+ */
 export class CleanSlateProceduralMemory {
     private observer: HostObserver | undefined;
-    private loading: Promise<void> | undefined;
+    private observedConfig: string | undefined;
     private readonly configFile = process.env.CLEANSLATE_MUSCLEMEMORY_CONFIG;
 
     /** `workspaceRoot` lets MuscleMemory see code changed from the terminal (via git status). */
-    constructor(private readonly stateRoot: string, private readonly report: () => void, private readonly workspaceRoot?: string) { }
+    constructor(private readonly stateRoot: string, private readonly report: () => void, private readonly workspaceRoot: string, private readonly local: CleanSlateLocalMemory) { }
 
     context(task: string): Promise<string> {
         return this.observer?.context(task) ?? Promise.resolve('');
     }
 
-    private load(): Promise<void> {
-        return this.loading ??= (async () => {
-            if (!this.configFile) { return; }
+    /** Before each run, because memory can be turned on or off between two messages. */
+    private async load(): Promise<void> {
+        try {
+            const config = this.configFile ?? await this.local.hostConfig(this.workspaceRoot);
+            if (config === this.observedConfig) { return; }
+            this.observedConfig = config;
+            this.observer = undefined;
+            if (!config) { return; }
             const moduleName = process.env.CLEANSLATE_MUSCLEMEMORY_NODE_MODULE ?? '@thewariend/musclememory/node';
             const sdk = await import(path.isAbsolute(moduleName) ? pathToFileURL(moduleName).href : moduleName) as {
                 CleanSlateHostMemory: new (config: string, state: string, report: () => void, workspaceRoot?: string) => HostObserver;
             };
-            this.observer = new sdk.CleanSlateHostMemory(this.configFile, this.stateRoot, this.report, this.workspaceRoot);
-        })().catch(() => { this.report(); });
+            this.observer = new sdk.CleanSlateHostMemory(config, this.configFile ? this.stateRoot : this.local.journals, this.report, this.workspaceRoot);
+        } catch { this.observedConfig = undefined; this.report(); }
     }
 
     attach(runtime: HostedAgentRuntime): HostedAgentRuntime {
-        if (!this.configFile) { return runtime; }
         const memory = this;
         const entries = new Set(['run', 'plan', 'approvePlan', 'resumePendingQuestion']);
         return new Proxy(runtime, { get(target, property) {
