@@ -1479,6 +1479,190 @@ registerThemingParticipant((_theme, collector) => {
 				opacity: 0.82;
 			}
 
+			/* Scheduled runs: same row language as chats, with a status line. */
+			.cleanSlate-agent-manager-scheduled {
+				display: flex;
+				flex-direction: column;
+				flex: 0 0 auto;
+				/* A dozen tasks must not squeeze the chat list out of an 800px
+				   window, so the section scrolls on its own instead of growing. */
+				max-height: 40vh;
+				min-height: 0;
+				overflow-y: auto;
+				overflow-x: hidden;
+			}
+
+			.cleanSlate-agent-manager-scheduled:empty {
+				display: none;
+			}
+
+			.cleanSlate-scheduled-section {
+				display: flex;
+				flex-direction: column;
+				min-width: 0;
+				margin-bottom: 6px;
+			}
+
+			.cleanSlate-scheduled-section > .cleanSlate-agent-manager-section-label {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				gap: 8px;
+			}
+
+			.cleanSlate-scheduled-new-task {
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				width: 20px;
+				height: 20px;
+				padding: 0;
+				border: 0;
+				border-radius: 4px;
+				background: transparent;
+				color: var(--cleanSlate-agent-manager-text-muted);
+				cursor: pointer;
+				/* Always visible: a control that only appears on hover cannot be
+				   found, and is invisible to anyone not using a pointer. */
+				opacity: 1;
+				transition: background-color 120ms ease, color 120ms ease;
+			}
+
+			.cleanSlate-scheduled-new-task:hover {
+				background: var(--cleanSlate-agent-manager-card-hover-bg);
+				color: var(--cleanSlate-agent-manager-text);
+			}
+
+			.cleanSlate-scheduled-tasks {
+				display: flex;
+				flex-direction: column;
+				gap: 1px;
+				margin: 1px 8px 6px;
+				min-width: 0;
+			}
+
+			.cleanSlate-scheduled-task {
+				display: flex;
+				align-items: flex-start;
+				gap: 4px;
+				padding: 5px 4px 5px 0;
+				cursor: default;
+			}
+
+			.cleanSlate-scheduled-open {
+				display: flex;
+				flex: 1 1 auto;
+				align-items: flex-start;
+				min-width: 0;
+				padding: 0;
+				border: 0;
+				background: transparent;
+				color: inherit;
+				font-family: var(--vscode-font-family);
+				text-align: left;
+				cursor: pointer;
+			}
+
+			.cleanSlate-scheduled-open:disabled {
+				cursor: default;
+			}
+
+			.cleanSlate-scheduled-task > .cleanSlate-scheduled-open > .session-copy {
+				display: flex;
+				flex-direction: column;
+				gap: 2px;
+				min-width: 0;
+			}
+
+			.cleanSlate-scheduled-task .session-title {
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+
+			.cleanSlate-scheduled-meta {
+				display: flex;
+				align-items: center;
+				gap: 6px;
+				min-width: 0;
+				font-size: 11px;
+				color: var(--cleanSlate-agent-manager-text-muted);
+			}
+
+			/* The sidebar is narrow by default, so both halves of the status
+			   line shrink instead of the last one being clipped away. */
+			.cleanSlate-scheduled-next,
+			.cleanSlate-scheduled-result {
+				flex: 0 1 auto;
+				min-width: 0;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+
+			.cleanSlate-scheduled-result {
+				flex-shrink: 0;
+			}
+
+			.cleanSlate-scheduled-result::before {
+				content: '·';
+				margin-right: 6px;
+				opacity: 0.6;
+			}
+
+			.cleanSlate-scheduled-result.scheduled-ok { color: var(--vscode-charts-green, var(--cleanSlate-agent-manager-text-muted)); }
+			.cleanSlate-scheduled-result.scheduled-error { color: var(--vscode-errorForeground, var(--cleanSlate-agent-manager-text-muted)); }
+			.cleanSlate-scheduled-result.scheduled-warning { color: var(--vscode-editorWarning-foreground, var(--cleanSlate-agent-manager-text-muted)); }
+			.cleanSlate-scheduled-result.scheduled-running { color: var(--vscode-progressBar-background, var(--cleanSlate-agent-manager-text-muted)); }
+
+			.cleanSlate-scheduled-task.paused .session-title {
+				opacity: 0.6;
+			}
+
+			.cleanSlate-scheduled-actions {
+				display: inline-flex;
+				align-items: center;
+				gap: 2px;
+				/* The row keeps its full width for "Next: …" until the actions
+				   are actually reachable, so the next run is not clipped on a
+				   row nobody is pointing at. */
+				flex: 0 0 auto;
+				width: 0;
+				overflow: hidden;
+				opacity: 0;
+				transition: opacity 120ms ease;
+			}
+
+			.cleanSlate-scheduled-task:hover .cleanSlate-scheduled-actions,
+			.cleanSlate-scheduled-task:focus-within .cleanSlate-scheduled-actions {
+				width: auto;
+				overflow: visible;
+				opacity: 1;
+			}
+
+			.cleanSlate-scheduled-action {
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				width: 20px;
+				height: 20px;
+				padding: 0;
+				border: 0;
+				border-radius: 4px;
+				background: transparent;
+				color: var(--cleanSlate-agent-manager-text-muted);
+				cursor: pointer;
+			}
+
+			.cleanSlate-scheduled-action:hover {
+				background: var(--cleanSlate-agent-manager-card-hover-bg);
+				color: var(--cleanSlate-agent-manager-text);
+			}
+
+			.cleanSlate-scheduled-action > .codicon {
+				font-size: 14px;
+			}
+
 			.cleanSlate-agent-manager-section-label.terminal-project-heading {
 				display: flex;
 				align-items: center;

@@ -25,6 +25,8 @@ export type HostedAgentRuntime = Pick<CleanSlateNodeAgentRuntime,
 
 export interface IHostedAgentHooks {
 	approveCommand(request: { command: string; cwd?: string; reason?: string }): Promise<boolean>;
+	/** Asks a person to approve a file mutation, not just a command. */
+	approveToolEdit(request: { description: string; reason?: string; paths?: readonly string[] }): Promise<boolean>;
 	getImages(): readonly string[];
 	onArtifact(artifact: ICleanSlateHostedArtifact): void;
 	onAgentEvent(event: ICleanSlateChildAgentEvent): void;
@@ -47,6 +49,12 @@ interface IHostedEntry {
 	browser?: { viewId: string; url: string; title: string };
 	surface?: 'ide' | 'agentManager';
 	transportStatus?: Extract<CleanSlateStreamPart, { type: 'transport_status' }>['status'];
+	/**
+	 * Why the last turn failed. Kept on the entry because the transcript object
+	 * is replaced once the turn settles, so an unattended caller could no
+	 * longer tell a failure from a success.
+	 */
+	lastError?: string;
 }
 
 /** Owns execution, cancellation and checkpoints. Subscribing or detaching a view
@@ -81,6 +89,7 @@ export class CleanSlateHostedAgentRuntime {
 		if (!entry) {
 			const runtime = this.createRuntime(request, {
 				approveCommand: command => this.requestApproval(id, command),
+				approveToolEdit: edit => this.requestApproval(id, { command: edit.description, reason: edit.reason, kind: 'edit', paths: edit.paths }),
 				getImages: () => this.entries.get(id)?.request.images ?? [],
 				onAgentEvent: event => {
 					const target = this.entries.get(id);
@@ -138,6 +147,7 @@ export class CleanSlateHostedAgentRuntime {
 		entry.runId = randomUUID();
 		entry.controller = new AbortController();
 		entry.transcript = new HostedTranscript(entry.session.workDir);
+		entry.lastError = undefined;
 		entry.running = true;
 		const accepted = this.snapshot(entry);
 		this.onUpdate(accepted);
@@ -158,6 +168,20 @@ export class CleanSlateHostedAgentRuntime {
 
 	whenSettled(sessionId: string): Promise<void> {
 		return this.entries.get(sessionId)?.completion ?? Promise.resolve();
+	}
+
+	/**
+	 * Stops a run and rejects anything it is waiting on. Used when a scheduled
+	 * run spends its approval budget: the record says the run failed, so the
+	 * agent must not keep working afterwards.
+	 */
+	stop(sessionId: string): void {
+		const entry = this.entries.get(sessionId);
+		if (!entry) {
+			return;
+		}
+		entry.controller.abort();
+		this.resolveApprovals(entry, false);
 	}
 
 	handleRequest(update: ICleanSlateThreadSessionUpdate): boolean {
@@ -238,7 +262,11 @@ export class CleanSlateHostedAgentRuntime {
 			}
 		} catch (error) {
 			if (!entry.controller.signal.aborted) {
-				entry.transcript.fail(error instanceof Error ? error.message : String(error));
+				const message = error instanceof Error ? error.message : String(error);
+				// Kept on the entry: the transcript is replaced once the turn
+				// settles, so this is the only durable record of the failure.
+				entry.lastError = message;
+				entry.transcript.fail(message);
 			}
 		} finally {
 			entry.running = false;
@@ -267,14 +295,34 @@ export class CleanSlateHostedAgentRuntime {
 		}
 	}
 
-	private requestApproval(sessionId: string, command: { command: string; cwd?: string; reason?: string }): Promise<boolean> {
+	private requestApproval(sessionId: string, command: { command: string; cwd?: string; reason?: string; kind?: 'command' | 'edit'; paths?: readonly string[] }): Promise<boolean> {
 		const entry = this.entries.get(sessionId);
 		if (!entry || entry.controller.signal.aborted) {
 			return Promise.resolve(false);
 		}
+		const scheduled = entry.request.scheduledRun;
+		if (command.kind === 'edit') {
+			// A file edit only asks when the run is a scheduled occurrence whose
+			// owner chose "Ask for approvals". An interactive chat keeps the
+			// behaviour it has outside the scheduler: "Accept edits" applies
+			// edits without a prompt, so asking here would stall every chat.
+			if (!scheduled) {
+				return Promise.resolve(true);
+			}
+			// A scheduled run whose mode is unknown is treated as the strictest
+			// mode rather than as permission to write.
+			return scheduled.permissionMode === 'full' ? Promise.resolve(true) : this.enqueueApproval(entry, sessionId, command);
+		}
+		// Only an explicit `auto` edit mode approves a command without a
+		// person. A scheduled run never reaches this branch unless its owner
+		// chose it.
 		if (entry.request.configuration.editMode === 'auto') {
 			return Promise.resolve(true);
 		}
+		return this.enqueueApproval(entry, sessionId, command);
+	}
+
+	private enqueueApproval(entry: IHostedEntry, sessionId: string, command: { command: string; cwd?: string; reason?: string; kind?: 'command' | 'edit'; paths?: readonly string[] }): Promise<boolean> {
 		return new Promise(resolve => {
 			const request = { ...command, id: randomUUID(), sessionId, createdAt: Date.now() };
 			entry.approvals.set(request.id, { request, resolve });
@@ -305,7 +353,8 @@ export class CleanSlateHostedAgentRuntime {
 			originId: CLEANSLATE_HOSTED_AGENT_OWNER,
 			live: { ownerId: CLEANSLATE_HOSTED_AGENT_OWNER, isRunning: entry.running, runId: entry.runId, transportStatus: entry.transportStatus,
 				childAgentEvents: includeChildren ? entry.childAgentEvents : undefined,
-				approvals: [...entry.approvals.values()].map(approval => approval.request), artifacts: [...entry.artifacts.values()], browser: entry.browser, surface: entry.surface },
+				approvals: [...entry.approvals.values()].map(approval => approval.request), artifacts: [...entry.artifacts.values()], browser: entry.browser, surface: entry.surface,
+				error: entry.lastError },
 			session: { ...entry.session, updatedAt: Date.now(), status: entry.running ? 'running' : 'detached',
 				isGenerating: entry.running, history: runtime.threadHistory, transcript, transcriptVersion: 1,
 				agentRuntimeState: runtime.agent, taskState: runtime.task }

@@ -76,6 +76,12 @@ export class CleanSlateMainChannel implements IServerChannel {
                 return this.service.onDidRefreshManagedToken as unknown as Event<T>;
 			case 'onDidEmitExternalAgentEvent':
 				return this.service.onDidEmitExternalAgentEvent as unknown as Event<T>;
+			case 'onDidChangeScheduledTasks':
+				return this.service.onDidChangeScheduledTasks as unknown as Event<T>;
+			case 'onDidStartScheduledRun':
+				return this.service.onDidStartScheduledRun as unknown as Event<T>;
+			case 'onDidFinishScheduledRun':
+				return this.service.onDidFinishScheduledRun as unknown as Event<T>;
         }
 
         throw new Error(`Event not found: ${event}`);
@@ -171,6 +177,20 @@ export class CleanSlateMainChannel implements IServerChannel {
 				return this.service.respondToExternalAgentHostTool(arg[0]);
 			case 'closeExternalAgentSession':
 				return this.service.closeExternalAgentSession(arg[0]);
+			case 'listScheduledTasks':
+				return this.service.listScheduledTasks();
+			case 'createScheduledTask':
+				return this.service.createScheduledTask(arg[0]);
+			case 'updateScheduledTask':
+				return this.service.updateScheduledTask(arg[0], arg[1]);
+			case 'deleteScheduledTask':
+				return this.service.deleteScheduledTask(arg[0]);
+			case 'runScheduledTaskNow':
+				return this.service.runScheduledTaskNow(arg[0]);
+			case 'listScheduledTaskRuns':
+				return this.service.listScheduledTaskRuns(arg[0]);
+			case 'setScheduledRunConfiguration':
+				return this.service.setScheduledRunConfiguration(arg[0]);
         }
 
         throw new Error(`Call not found: ${command}`);
@@ -229,16 +249,22 @@ export class CleanSlateMainChannel implements IServerChannel {
  * Client implementation for the renderer to talk to NodeCleanSlateMainService.
  */
 export class CleanSlateMainChannelClient implements ICleanSlateMainService {
-	discoverExternalAgentPlugins(query?: import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginQuery): Promise<import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginDiscovery> { return this.channel.call('discoverExternalAgentPlugins', query); }
     declare readonly _serviceBrand: undefined;
+	discoverExternalAgentPlugins(query?: import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginQuery): Promise<import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginDiscovery> { return this.channel.call('discoverExternalAgentPlugins', query); }
     readonly onDidPublishThreadSession: Event<ICleanSlateThreadSessionUpdate>;
     readonly onDidRefreshManagedToken: Event<ICleanSlateManagedTokenRefreshEvent>;
 	readonly onDidEmitExternalAgentEvent: Event<IExternalAgentEvent>;
+	readonly onDidChangeScheduledTasks: Event<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskChangePayload>;
+	readonly onDidStartScheduledRun: Event<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledRunEventPayload>;
+	readonly onDidFinishScheduledRun: Event<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledRunEventPayload>;
 
     constructor(private readonly channel: any) {
         this.onDidPublishThreadSession = this.channel.listen('onDidPublishThreadSession');
         this.onDidRefreshManagedToken = this.channel.listen('onDidRefreshManagedToken');
 		this.onDidEmitExternalAgentEvent = this.channel.listen('onDidEmitExternalAgentEvent');
+		this.onDidChangeScheduledTasks = this.channel.listen('onDidChangeScheduledTasks');
+		this.onDidStartScheduledRun = this.channel.listen('onDidStartScheduledRun');
+		this.onDidFinishScheduledRun = this.channel.listen('onDidFinishScheduledRun');
     }
 
 	getExternalAgentUsage(agentId: string): Promise<import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentUsage> { return this.channel.call('getExternalAgentUsage', agentId); }
@@ -433,4 +459,32 @@ export class CleanSlateMainChannelClient implements ICleanSlateMainService {
     removeArchivedThreadSession(workspaceId: string, sessionId: string): Promise<void> {
         return this.channel.call('removeArchivedThreadSession', [workspaceId, sessionId]);
     }
+
+	listScheduledTasks(): Promise<readonly import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskView[]> {
+		return this.channel.call('listScheduledTasks');
+	}
+
+	createScheduledTask(input: import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICreateScheduledTaskInput): Promise<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledTaskView> {
+		return this.channel.call('createScheduledTask', [input]);
+	}
+
+	updateScheduledTask(taskId: string, input: Parameters<import('./cleanSlateScheduledTaskService.js').ICleanSlateScheduledTaskService['updateTask']>[1]): Promise<import('./cleanSlateScheduledTaskService.js').ICleanSlateScheduledTaskView | undefined> {
+		return this.channel.call('updateScheduledTask', [taskId, input]);
+	}
+
+	deleteScheduledTask(taskId: string): Promise<boolean> {
+		return this.channel.call('deleteScheduledTask', [taskId]);
+	}
+
+	runScheduledTaskNow(taskId: string): Promise<void> {
+		return this.channel.call('runScheduledTaskNow', [taskId]);
+	}
+
+	listScheduledTaskRuns(taskId: string): Promise<import('@cleanslate/sdk/services/cleanSlateScheduledTaskService.js').ICleanSlateScheduledRunRecord[]> {
+		return this.channel.call('listScheduledTaskRuns', [taskId]);
+	}
+
+	setScheduledRunConfiguration(configuration: import('../../common/core/cleanSlateAI.js').ICleanSlateConfiguration): Promise<void> {
+		return this.channel.call('setScheduledRunConfiguration', [configuration]);
+	}
 }

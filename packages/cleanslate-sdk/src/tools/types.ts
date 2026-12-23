@@ -73,6 +73,11 @@ export interface CleanSlateToolContext {
     readFileState?: Map<string, CleanSlateReadFileState>;
     fileReadBudget?: CleanSlateFileReadBudgetContext;
     requestCommandApproval: (request: { command: string; cwd?: string; reason?: string; toolName?: string; toolCallId?: string }) => Promise<boolean>;
+    /**
+     * Asks a person to approve a file mutation. Absent on hosts with no
+     * approval surface (CLI, tests), where mutations proceed as before.
+     */
+    requestToolApproval?: (request: { toolName: string; description: string; paths?: readonly string[]; reason?: string }) => Promise<boolean>;
     onProgress?: (event: { type: string; [key: string]: any }) => void;
     /** Shared child-agent lifecycle. Required by spawn_worker. */
     agentCoordinator?: CleanSlateAgentCoordinator;

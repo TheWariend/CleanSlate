@@ -26,6 +26,7 @@ import {
     ICleanSlateCommandExecutionOptions,
     ICleanSlateCommandExecutionResult,
     ICleanSlateCommandOutputEvent,
+    ICleanSlateConfiguration,
     ICleanSlateGeminiGenerateContentOptions,
     ICleanSlateGeminiListModelsOptions,
     ICleanSlateLocalEmbeddingOptions,
@@ -66,6 +67,11 @@ import { CleanSlateThreadPersistenceStore } from './cleanSlateThreadPersistenceS
 import { CleanSlateProceduralMemory } from './cleanSlateProceduralMemory.js';
 import { CleanSlateWebRetrievalService } from './cleanSlateWebRetrievalService.js';
 import { CleanSlateLocalEmbeddingService } from './cleanSlateLocalEmbeddingService.js';
+import { CleanSlateScheduledTaskService } from './cleanSlateScheduledTaskService.js';
+import type { ICleanSlateScheduledTask } from '@cleanslate/sdk/services/cleanSlateScheduledTaskService.js';
+import { scheduledTaskIdFromSessionId } from '@cleanslate/sdk/services/cleanSlateScheduledTaskService.js';
+import { cleanSlateScheduledRunToolGateFor, resolveCleanSlateScheduledRunConfiguration } from './cleanSlateScheduledRunPolicy.js';
+import type { ICleanSlateScheduledTaskChangePayload } from '../../common/core/cleanSlateScheduledTaskProtocol.js';
 import { CleanSlateProviderSchemaNormalizer } from '@cleanslate/sdk/node/cleanSlateProviderSchemaNormalizer.js';
 import {
     resolveArchivedSessionWorkspaceId,
@@ -132,6 +138,26 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
     private readonly anthropicMessageAdapter = new CleanSlateAnthropicMessageAdapter(this.providerSchemaNormalizer);
     private readonly _onDidPublishThreadSession = this._register(new Emitter<ICleanSlateThreadSessionUpdate>());
     readonly onDidPublishThreadSession: Event<ICleanSlateThreadSessionUpdate> = this._onDidPublishThreadSession.event;
+    private readonly _onDidChangeScheduledTasks = this._register(new Emitter<ICleanSlateScheduledTaskChangePayload>());
+    readonly onDidChangeScheduledTasks = this._onDidChangeScheduledTasks.event;
+    private readonly _onDidStartScheduledRun = this._register(new Emitter<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledRunEventPayload>());
+    readonly onDidStartScheduledRun = this._onDidStartScheduledRun.event;
+    private readonly _onDidFinishScheduledRun = this._register(new Emitter<import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledRunEventPayload>());
+    readonly onDidFinishScheduledRun = this._onDidFinishScheduledRun.event;
+    private readonly scheduledTasks: CleanSlateScheduledTaskService;
+    /** Permission mode per scheduled run session, consulted by the tool gate. */
+    private readonly scheduledRunPermissionModes = new Map<string, import('@cleanslate/sdk/services/cleanSlateScheduledTaskService.js').CleanSlateScheduledPermissionMode>();
+    /**
+     * The renderer's resolved provider configuration, pushed in by the Agent
+     * Manager. Settings and secrets live in the renderer, so this process
+     * cannot read them; it is held in memory only and never persisted.
+     */
+    private scheduledRunConfiguration: ICleanSlateConfiguration | undefined;
+    /**
+     * Saved task definitions by id, so a scheduled session can recover its
+     * permission mode from its session id after a restart.
+     */
+    private readonly scheduledTaskDefinitions = new Map<string, ICleanSlateScheduledTask>();
     private readonly _onDidRefreshManagedToken = this._register(new Emitter<ICleanSlateManagedTokenRefreshEvent>());
     readonly onDidRefreshManagedToken = this._onDidRefreshManagedToken.event;
     private readonly managedTokens = new CleanSlateManagedTokenCoordinator(async previousToken => {
@@ -215,6 +241,13 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
                 managedTokenCoordinator: this.managedTokens,
                 managedSessionExpiredMessage: 'Your CleanSlate session expired. Sign in again.',
                 agentDefinition: request.session.agent as AgentDefinition | undefined, approveCommand: hooks.approveCommand,
+                // File edits ask a person too, not just commands. Without this
+                // an "ask for approvals" run would write files unattended.
+                approveToolEdit: hooks.approveToolEdit,
+                // A scheduled run carries its own permission mode. Read-only is
+                // enforced here, at the tool gate, so the run cannot mutate the
+                // workspace even if the model asks to.
+                approveTool: this.scheduledRunToolGate(request.session.id, request),
                 onArtifact: hooks.onArtifact,
                 onAgentEvent: event => {
                     if (event.type === 'child_agent') {
@@ -242,6 +275,101 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
             this._onDidPublishThreadSession.fire(update);
             void this.persistPublishedThreadSession(update.session);
         }));
+        // Scheduled runs reuse the hosted agent host: every occurrence is a
+        // normal chat, published and persisted like an interactive one.
+        this.scheduledTasks = this._register(new CleanSlateScheduledTaskService(
+            this.environmentService,
+            this.logService,
+            request => this.startHostedAgentRun(request),
+            task => Promise.resolve(this.resolveScheduledRunConfiguration(task) as unknown as Record<string, unknown>),
+            sessionId => this.agentHost.getSnapshot(sessionId),
+            sessionId => this.agentHost.whenSettled(sessionId),
+            // A run that spends its approval budget is recorded as failed, so
+            // the agent behind it has to stop rather than keep working.
+            sessionId => this.agentHost.stop(sessionId)
+        ));
+        this._register(this.scheduledTasks.onDidChangeTasks(change => {
+            this.scheduledTaskDefinitions.clear();
+            for (const task of change.tasks) {
+                this.scheduledTaskDefinitions.set(task.id, task);
+            }
+            this._onDidChangeScheduledTasks.fire({
+                tasks: change.tasks,
+                taskIds: change.taskIds
+            });
+        }));
+        // Seed the definitions from what was loaded at startup. `onDidChangeTasks`
+        // only fires when something changes, so without this a follow-up message
+        // in a scheduled chat after a restart would find no mode and be refused.
+        void this.scheduledTasks.listTasks().then(tasks => {
+            for (const task of tasks) {
+                this.scheduledTaskDefinitions.set(task.id, task);
+            }
+        }, error => this.logService.warn('[CleanSlate scheduled] Unable to load saved tasks:', error));
+        this._register(this.scheduledTasks.onDidRunStart(event => {
+            // The tool gate reads this before the run's first tool call.
+            if (event.run.sessionId) {
+                this.scheduledRunPermissionModes.set(event.run.sessionId, event.task.permissionMode);
+            }
+            this._onDidStartScheduledRun.fire({
+                task: event.task,
+                run: event.run,
+                outcome: { failed: false, awaitingApproval: false }
+            });
+        }));
+        this._register(this.scheduledTasks.onDidRunFinish(event => {
+            if (event.run.sessionId) {
+                this.scheduledRunPermissionModes.delete(event.run.sessionId);
+            }
+            this._onDidFinishScheduledRun.fire(event);
+        }));
+    }
+
+    /**
+     * Configuration for a scheduled occurrence. It starts from the same
+     * resolved configuration an interactive chat uses — provider, model, base
+     * URL and credentials — because settings and secrets live in the renderer
+     * and this process cannot read them. A task that pins a model overrides
+     * only that. Permissions come from the task itself.
+     */
+    private resolveScheduledRunConfiguration(task: ICleanSlateScheduledTask): ICleanSlateHostedAgentRunRequest['configuration'] {
+        return resolveCleanSlateScheduledRunConfiguration(this.scheduledRunConfiguration, task);
+    }
+
+    /**
+     * Tool gate for a scheduled run. Read-only tasks may only use tools that
+     * cannot change the workspace; anything else is refused before it runs, so
+     * an unattended run can never mutate files or execute commands.
+     *
+     * The mode arrives on the run request, so the gate is armed before the
+     * runtime exists. A scheduled session whose mode is unknown is refused
+     * outright: returning no gate would let the run write, which is the
+     * opposite of the default. An interactive chat gets no gate at all, so its
+     * existing permission modes keep working.
+     */
+    private scheduledRunToolGate(
+        sessionId: string,
+        request: { readonly scheduledRun?: { readonly permissionMode?: import('@cleanslate/sdk/services/cleanSlateScheduledTaskService.js').CleanSlateScheduledPermissionMode } }
+    ): ((request: { toolName: string; category?: string }) => boolean) | undefined {
+        return cleanSlateScheduledRunToolGateFor(request, sessionId, id => this.scheduledRunPermissionMode(id));
+    }
+
+    /**
+     * The permission mode of a scheduled session. The run request carries it,
+     * so the gate is armed before the runtime exists; the session id prefix
+     * recovers it for a follow-up message after a restart.
+     */
+    private scheduledRunPermissionMode(sessionId: string): import('@cleanslate/sdk/services/cleanSlateScheduledTaskService.js').CleanSlateScheduledPermissionMode | undefined {
+        const known = this.scheduledRunPermissionModes.get(sessionId);
+        if (known) {
+            return known;
+        }
+        const taskId = scheduledTaskIdFromSessionId(sessionId);
+        if (!taskId) {
+            return undefined;
+        }
+        const task = this.scheduledTaskDefinitions.get(taskId);
+        return task?.permissionMode;
     }
 
     getRuntimeConfig(): Promise<ICleanSlateRuntimeConfig> {
@@ -1777,6 +1905,42 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
 
     startHostedAgentRun(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {
         return request.configuration.interactionMode === 'chat' ? this.agentHost.startChat(request) : this.agentHost.start(request);
+    }
+
+    // --- Scheduled agent runs ------------------------------------------------
+
+    listScheduledTasks() {
+        return this.scheduledTasks.listTasks();
+    }
+
+    createScheduledTask(input: import('../../common/core/cleanSlateScheduledTaskProtocol.js').ICreateScheduledTaskInput) {
+        return this.scheduledTasks.createTask(input);
+    }
+
+    updateScheduledTask(taskId: string, input: import('../../common/core/cleanSlateScheduledTaskProtocol.js').IUpdateScheduledTaskInput) {
+        return this.scheduledTasks.updateTask(taskId, input);
+    }
+
+    deleteScheduledTask(taskId: string) {
+        return this.scheduledTasks.deleteTask(taskId);
+    }
+
+    runScheduledTaskNow(taskId: string) {
+        return this.scheduledTasks.runNow(taskId);
+    }
+
+    listScheduledTaskRuns(taskId: string) {
+        return this.scheduledTasks.listRuns(taskId);
+    }
+
+    /**
+     * Receives the renderer's resolved provider configuration. It is kept in
+     * memory only: no key or token is ever written to the scheduled tasks
+     * file, the logs or a run record.
+     */
+    setScheduledRunConfiguration(configuration: ICleanSlateConfiguration): Promise<void> {
+        this.scheduledRunConfiguration = configuration;
+        return Promise.resolve();
     }
 
     startHostedChatRun(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate> {

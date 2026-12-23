@@ -34,7 +34,7 @@ import { CleanSlatePluginsView } from '../settings/cleanSlatePluginsView.js';
 import { prepareCleanSlateProject } from '../settings/cleanSlateProjectOpen.js';
 import { IMarkdownRendererService } from '../../../../../platform/markdown/browser/markdownRenderer.js';
 import { IMarkerService } from '../../../../../platform/markers/common/markers.js';
-import { INotificationService } from '../../../../../platform/notification/common/notification.js';
+import { INotificationService, Severity } from '../../../../../platform/notification/common/notification.js';
 import { IBrowserIntegrationHost } from '../../../../../platform/native/common/browserIntegration.js';
 import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
@@ -125,6 +125,10 @@ import type { IBrowserImportSource } from '../../../../../platform/native/common
 import { CleanSlateWorkspaceBrowser } from './cleanSlateWorkspaceBrowser.js';
 import { CleanSlateWorkspaceTerminals } from './cleanSlateWorkspaceTerminals.js';
 import { CleanSlateAgentManagerSidebarView } from './cleanSlateAgentManagerSidebarView.js';
+import { CleanSlateScheduledTasksView } from './cleanSlateScheduledTasksView.js';
+import { CleanSlateScheduledTaskFormDialog, type IScheduledTaskFormModelOption, type IScheduledTaskFormProjectOption } from './cleanSlateScheduledTaskForm.js';
+import type { ICleanSlateScheduledTaskView } from '../../../../services/cleanSlate/common/core/cleanSlateScheduledTaskProtocol.js';
+import type { ICleanSlateScheduledRunRecord } from '@cleanslate/sdk/services/cleanSlateScheduledTaskService.js';
 import { CleanSlateAgentManagerStartupLoadingView } from './cleanSlateAgentManagerStartupLoadingView.js';
 import { CleanSlateAgentManagerWorkspacePickerView } from './cleanSlateAgentManagerWorkspacePickerView.js';
 import { CleanSlateAgentManagerSessionRepository } from './cleanSlateAgentManagerSessionRepository.js';
@@ -214,6 +218,9 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private leftNavToggleButton: HTMLButtonElement | undefined;
 	private workspaceList!: HTMLElement;
 	private projectSidebarView: CleanSlateAgentManagerSidebarView | undefined;
+	private scheduledTasksView: CleanSlateScheduledTasksView | undefined;
+	private scheduledTasks: ICleanSlateScheduledTaskView[] = [];
+	private scheduledTaskForm: CleanSlateScheduledTaskFormDialog | undefined;
 	private searchInput!: HTMLInputElement;
 	private threadTabsElement: HTMLElement | undefined;
 	private historyNavigation: ICleanSlateAgentManagerShellParts['historyNavigation'];
@@ -898,6 +905,19 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.searchInput = shell.searchInput;
 		this.workspaceList = shell.workspaceList;
 		this.projectSidebarView = new CleanSlateAgentManagerSidebarView(this.workspaceList);
+		// The Scheduled section lives in its own container: the chat list
+		// reconciles the children it owns and would drop a section it does not
+		// know about on the next redraw.
+		this.scheduledTasksView = new CleanSlateScheduledTasksView(shell.scheduledList);
+		this.shellDisposables.add(this.scheduledTasksView);
+		this.shellDisposables.add(this.cleanSlateMainService.onDidChangeScheduledTasks(change => {
+			this.scheduledTasks = [...change.tasks];
+			this.renderScheduledTasks();
+		}));
+		this.shellDisposables.add(this.cleanSlateMainService.onDidFinishScheduledRun(event => this.notifyScheduledRunFinished(event)));
+		// Signing in or changing provider settings must reach the next run too.
+		this.shellDisposables.add(this.cleanSlateConfigService.onDidChangeConfiguration(() => void this.pushScheduledRunConfiguration()));
+		void this.loadScheduledTasks();
 		this.threadTabsElement = shell.threadTabs;
 		this.bindUpdateButton(shell.updateButton);
 		this.bindUpdateMenuItem(shell.updateMenuItem, shell.updateBadge);
@@ -4905,6 +4925,200 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.refreshChrome();
 		this.recordWorkspaceLocation();
 		this.composerView.focus();
+	}
+
+	// --- Scheduled agent runs ------------------------------------------------
+
+	private async loadScheduledTasks(): Promise<void> {
+		await this.pushScheduledRunConfiguration();
+		try {
+			this.scheduledTasks = [...await this.cleanSlateMainService.listScheduledTasks()];
+		} catch (error) {
+			console.warn('[CleanSlate] Unable to load scheduled tasks.', error);
+			this.scheduledTasks = [];
+		}
+		this.renderScheduledTasks();
+	}
+
+	/**
+	 * Hands the main process the same resolved provider configuration an
+	 * interactive chat uses. Settings and secrets live in the renderer, so a
+	 * scheduled run would otherwise start with no credentials and fail with
+	 * "Sign in" or "API key is missing". The main process keeps it in memory.
+	 */
+	private async pushScheduledRunConfiguration(): Promise<void> {
+		try {
+			const configuration = await this.cleanSlateConfigService.getResolvedConfiguration();
+			await this.cleanSlateMainService.setScheduledRunConfiguration(configuration);
+		} catch (error) {
+			console.warn('[CleanSlate] Unable to share provider settings with scheduled runs.', error);
+		}
+	}
+
+	private renderScheduledTasks(): void {
+		if (!this.scheduledTasksView) {
+			return;
+		}
+		this.scheduledTasksView.render({
+			tasks: this.scheduledTasks,
+			actions: {
+				onCreateTask: () => this.showScheduledTaskForm(),
+				onRunNow: task => void this.runScheduledTaskNow(task),
+				onTogglePause: task => void this.toggleScheduledTaskPaused(task),
+				onEdit: task => this.showScheduledTaskForm(task),
+				onDelete: task => void this.deleteScheduledTask(task),
+				onOpenRun: (task, run) => void this.openScheduledRun(task, run)
+			}
+		});
+	}
+
+	private scheduledTaskFormProjects(): IScheduledTaskFormProjectOption[] {
+		const entries = this.workspaceEntries.length ? this.workspaceEntries : [this.getCurrentWorkspaceEntry()];
+		return entries
+			.filter(entry => !!entry)
+			.map(entry => ({
+				id: this.projectProvider.getWorkspaceEntryKey(entry),
+				label: entry.label,
+				folderPath: entry.folderUri?.fsPath
+			}));
+	}
+
+	private scheduledTaskFormModels(): IScheduledTaskFormModelOption[] {
+		const model = this.modelProvider.getState();
+		const selector = this.modelProvider.getCachedSelectorState(model.provider);
+		const models = selector?.models ?? [];
+		return models.map(id => ({ provider: model.provider, model: id, label: id }));
+	}
+
+	private showScheduledTaskForm(task?: ICleanSlateScheduledTaskView): void {
+		if (this.scheduledTaskForm) {
+			this.scheduledTaskForm.dispose();
+			this.scheduledTaskForm = undefined;
+		}
+		const model = this.modelProvider.getState();
+		const form = new CleanSlateScheduledTaskFormDialog(this.root ?? mainWindow.document.body, {
+			task,
+			projects: this.scheduledTaskFormProjects(),
+			models: this.scheduledTaskFormModels(),
+			currentProvider: model.provider,
+			currentModel: model.model,
+			onSubmit: async input => {
+				if (task) {
+					// `null` is meaningful here: it clears a pinned model back
+					// to "Current default". It survives the IPC boundary where
+					// `undefined` would not.
+					await this.cleanSlateMainService.updateScheduledTask(task.id, input);
+				} else {
+					await this.cleanSlateMainService.createScheduledTask({
+						...input,
+						provider: input.provider ?? undefined,
+						model: input.model ?? undefined
+					});
+				}
+				await this.loadScheduledTasks();
+			},
+			onClose: () => {
+				if (this.scheduledTaskForm === form) {
+					this.scheduledTaskForm = undefined;
+				}
+			}
+		});
+		this.scheduledTaskForm = form;
+	}
+
+	private async runScheduledTaskNow(task: ICleanSlateScheduledTaskView): Promise<void> {
+		try {
+			await this.cleanSlateMainService.runScheduledTaskNow(task.id);
+			this.notificationService.info(localize('cleanSlate.scheduled.started', 'Started “{0}”. The run opens as a chat when it finishes.', task.title));
+		} catch (error) {
+			this.notificationService.error(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	private async toggleScheduledTaskPaused(task: ICleanSlateScheduledTaskView): Promise<void> {
+		try {
+			await this.cleanSlateMainService.updateScheduledTask(task.id, { paused: !task.paused });
+			await this.loadScheduledTasks();
+		} catch (error) {
+			this.notificationService.error(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	private async deleteScheduledTask(task: ICleanSlateScheduledTaskView): Promise<void> {
+		const confirmed = await this.dialogService.confirm({
+			type: 'warning',
+			message: localize('cleanSlate.scheduled.deleteConfirm', 'Delete the scheduled task “{0}”?', task.title),
+			detail: localize('cleanSlate.scheduled.deleteDetail', 'Its saved runs stay in your chat history.'),
+			primaryButton: localize('cleanSlate.scheduled.delete', 'Delete')
+		});
+		if (!confirmed.confirmed) {
+			return;
+		}
+		try {
+			await this.cleanSlateMainService.deleteScheduledTask(task.id);
+			await this.loadScheduledTasks();
+		} catch (error) {
+			this.notificationService.error(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	/** Opens a finished run as a normal chat, exactly like any other session. */
+	private async openScheduledRun(task: ICleanSlateScheduledTaskView, run: ICleanSlateScheduledRunRecord): Promise<void> {
+		if (!run.sessionId) {
+			this.notificationService.info(run.error ?? localize('cleanSlate.scheduled.noChat', 'This run has no chat to open.'));
+			return;
+		}
+		try {
+			const session = await this.cleanSlateMainService.loadThreadSession(run.sessionId);
+			if (!session) {
+				this.notificationService.warn(localize('cleanSlate.scheduled.chatMissing', 'The chat for this run is no longer available.'));
+				return;
+			}
+			const snapshot = this.sessionMapper.toSessionSnapshot(session);
+			if (!snapshot) {
+				return;
+			}
+			await this.restoreSession(snapshot, this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry(), 'selection');
+		} catch (error) {
+			this.notificationService.error(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	/** Notifies on every finished, failed, missed or waiting scheduled run. */
+	private notifyScheduledRunFinished(event: import('../../../../services/cleanSlate/common/core/cleanSlateScheduledTaskProtocol.js').ICleanSlateScheduledRunEventPayload): void {
+		const { task, run, outcome } = event;
+		const openAction = () => new Action(
+			'cleanSlate.scheduled.openChat',
+			localize('cleanSlate.scheduled.openChat', 'Open chat'),
+			undefined,
+			true,
+			() => this.openScheduledRun(task, run)
+		);
+		if (run.status === 'missed') {
+			this.notificationService.warn(localize('cleanSlate.scheduled.missedNotice', '“{0}” was missed because CleanSlate was not running.', task.title));
+			return;
+		}
+		if (run.status === 'awaiting-approval') {
+			this.notificationService.warn(localize('cleanSlate.scheduled.approvalNotice', '“{0}” is waiting for your approval.', task.title));
+			return;
+		}
+		if (outcome.failed || run.status === 'failed') {
+			this.notificationService.notify({
+				severity: Severity.Error,
+				message: run.error
+					? localize('cleanSlate.scheduled.failedNoticeWithReason', 'Scheduled task “{0}” failed: {1}', task.title, run.error)
+					: localize('cleanSlate.scheduled.failedNotice', 'Scheduled task “{0}” failed.', task.title),
+				actions: { primary: [openAction()] }
+			});
+			return;
+		}
+		this.notificationService.notify({
+			severity: Severity.Info,
+			message: run.summary
+				? localize('cleanSlate.scheduled.finishedNoticeWithSummary', 'Scheduled task “{0}” finished: {1}', task.title, run.summary)
+				: localize('cleanSlate.scheduled.finishedNotice', 'Scheduled task “{0}” finished.', task.title),
+			actions: { primary: [openAction()] }
+		});
 	}
 
 	private showProjectActions(group: ICleanSlateProjectThreadGroup, anchor: HTMLElement): void {
