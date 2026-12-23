@@ -6,9 +6,9 @@
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { createElement } from 'react';
+import { createElement, type ReactElement } from 'react';
 import { Box, render, Text } from 'ink';
-import { CLEANSLATE_BANNER_ROWS, CleanSlateBanner } from '../brand.js';
+import { centeredLogoRows, CLEANSLATE_BANNER_ROWS, CleanSlateBanner, CleanSlateCenteredLogo } from '../brand.js';
 import { nextPromptAnchor, promptAnchorFitsViewport, promptAnchorMinHeight, settlePromptAnchor } from '../promptAnchor.js';
 
 const input = { historyKey: 'a', itemCount: 1, bannerRows: 6, viewportRows: 24 };
@@ -42,22 +42,40 @@ test('prompt anchor follows the viewport when it is resized', () => {
 	assert.equal(promptAnchorMinHeight(nextPromptAnchor(start, { ...input, viewportRows: 15 }, 17)), 8);
 });
 
-test('banner centers the logo, keeps the text on the left and takes its declared rows', async () => {
-	for (const width of [36, 80]) {
-		const stdout = Object.assign(new PassThrough(), { columns: width, rows: 24 });
-		let frame = '';
-		stdout.once('data', chunk => { frame = String(chunk); });
-		const app = render(createElement(Box, { flexDirection: 'column' },
+async function firstFrame(element: ReactElement, width: number): Promise<string[]> {
+	const stdout = Object.assign(new PassThrough(), { columns: width, rows: 24 });
+	let frame = '';
+	stdout.once('data', chunk => { frame = String(chunk); });
+	const app = render(element, { stdout: stdout as unknown as NodeJS.WriteStream, debug: true, patchConsole: false });
+	app.unmount();
+	await app.waitUntilExit();
+	return frame.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').split('\n');
+}
+
+test('banner takes its declared number of rows', async () => {
+	for (const width of [20, 80]) {
+		const rows = await firstFrame(createElement(Box, { flexDirection: 'column' },
 			createElement(CleanSlateBanner, { width, detail: 'session · /a/long/workspace/path' }),
 			createElement(Text, null, 'below')
-		), { stdout: stdout as unknown as NodeJS.WriteStream, debug: true, patchConsole: false });
-		app.unmount();
-		await app.waitUntilExit();
-		const rows = frame.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').split('\n');
+		), width);
 		assert.equal(rows.indexOf('below'), CLEANSLATE_BANNER_ROWS);
-		// The logo is six columns wide and its middle row starts with its leftmost block.
-		assert.equal(rows[2].indexOf('█'), (width - 6) / 2);
-		assert.equal(rows[2].indexOf('CLEANSLATE'), 2);
-		assert.equal(rows[4].indexOf('session'), 2);
+		assert.equal(rows[1].indexOf('CLEANSLATE'), 2);
 	}
+});
+
+test('start screen logo is centered in the free space', async () => {
+	const rows = await firstFrame(createElement(Box, { width: 81, height: 16, flexDirection: 'column' },
+		createElement(CleanSlateCenteredLogo, { availableRows: 16, columns: 81 })
+	), 81);
+	const drawn = rows.map((row, index) => row.trim() ? index : -1).filter(index => index >= 0);
+	assert.deepEqual([drawn[0], drawn.at(-1)], [5, 10]);
+	assert.equal(rows[7].indexOf('█'), (81 - 13) / 2);
+	assert.equal(rows[5].trimEnd().length, (81 + 13) / 2);
+});
+
+test('start screen logo shrinks and then disappears when space runs out', () => {
+	assert.equal(centeredLogoRows(8, 80)?.length, 6);
+	assert.equal(centeredLogoRows(7, 80)?.length, 3);
+	assert.equal(centeredLogoRows(4, 80), undefined);
+	assert.equal(centeredLogoRows(20, 7), undefined);
 });

@@ -4,11 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 import React, { useEffect, useState } from 'react';
-import { Box, Text, useApp, useInput, useStdout } from 'ink';
+import { Box, Text, useApp, useInput } from 'ink';
 import TextInput from 'ink-text-input';
 import { CliProvider, SUPPORTED_PROVIDERS } from './argv.js';
-import { CleanSlateBanner } from './brand.js';
-import { useTerminalSize } from './useTerminalSize.js';
+import { CleanSlateTerminalLogo } from './brand.js';
 
 export interface ICliSetupResult {
 	provider: CliProvider;
@@ -91,7 +90,6 @@ export function CleanSlateSetupTui({ initialProvider, providerSelected = false, 
 	onCancel: () => void;
 }) {
 	const { exit } = useApp();
-	const { columns } = useTerminalSize(useStdout().stdout);
 	const initialIndex = Math.max(0, SUPPORTED_PROVIDERS.indexOf(initialProvider));
 	const [providerIndex, setProviderIndex] = useState(initialIndex);
 	const initialSaved = savedSetup?.(initialProvider) ?? {};
@@ -177,7 +175,13 @@ export function CleanSlateSetupTui({ initialProvider, providerSelected = false, 
 	const activeField = provider ? fieldsFor(provider, hasCredential?.(provider) ?? false, savedSetup?.(provider))[fieldIndex] : undefined;
 	return (
 		<Box flexDirection="column">
-			<CleanSlateBanner width={columns} subtitle="first-run setup" />
+			<Box borderStyle="round" borderColor={COLORS.accent} paddingX={1} alignItems="center">
+				<CleanSlateTerminalLogo />
+				<Box flexDirection="column">
+					<Text color={COLORS.accent} bold>CLEANSLATE</Text>
+					<Text color={COLORS.muted}>first-run setup</Text>
+				</Box>
+			</Box>
 			<Box flexDirection="column" paddingX={2} paddingY={1}>
 				<Text bold>Connect your model provider</Text>
 				<Text color={COLORS.muted}>Your provider credential is stored in {CREDENTIAL_STORAGE_DESCRIPTION} and is never written to the session transcript.</Text>
@@ -223,7 +227,6 @@ export function CleanSlateModelSetupTui({ provider, models, current, onComplete,
 	onCancel: () => void;
 }) {
 	const { exit } = useApp();
-	const { columns } = useTerminalSize(useStdout().stdout);
 	const uniqueModels = Array.from(new Set(models.filter(model => !!model.trim())));
 	const initialIndex = Math.max(0, uniqueModels.indexOf(current ?? ''));
 	const [selected, setSelected] = useState(initialIndex);
@@ -261,7 +264,13 @@ export function CleanSlateModelSetupTui({ provider, models, current, onComplete,
 	const start = Math.max(0, Math.min(selected - 6, uniqueModels.length - 12));
 	return (
 		<Box flexDirection="column">
-			<CleanSlateBanner width={columns} subtitle="choose model" />
+			<Box borderStyle="round" borderColor={COLORS.accent} paddingX={1} alignItems="center">
+				<CleanSlateTerminalLogo />
+				<Box flexDirection="column">
+					<Text color={COLORS.accent} bold>CLEANSLATE</Text>
+					<Text color={COLORS.muted}>choose model</Text>
+				</Box>
+			</Box>
 			<Box flexDirection="column" paddingX={2} paddingY={1}>
 				<Text bold>{PROVIDER_LABELS[provider]}</Text>
 				{manual ? (

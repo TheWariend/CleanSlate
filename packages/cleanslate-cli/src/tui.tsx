@@ -11,7 +11,7 @@ import {
 	createNodeProviderConfiguration
 } from '@cleanslate/sdk/node';
 import { apiKeyFromEnvironment, CliProvider, ICliArguments, SUPPORTED_PROVIDERS } from './argv.js';
-import { CLEANSLATE_BANNER_ROWS, CleanSlateBanner } from './brand.js';
+import { CLEANSLATE_BANNER_ROWS, CleanSlateBanner, CleanSlateCenteredLogo } from './brand.js';
 import { LiveTurnBuffer } from './liveTurn.js';
 import { ApprovalQueue } from './approvalQueue.js';
 import { updateWorkers, type CliWorker } from './workers.js';
@@ -255,6 +255,7 @@ export function filterCommandPaletteItems(input: string, mode: CliInteractiveMod
 // remainder of the hint list. Scrolling is the terminal's own now, so it is not advertised here.
 const FOOTER_HELP = 'shift+tab mode · ctrl+o details · / commands';
 const TRANSCRIPT_FIRST_ROW = 6;
+const START_HINT_ROWS = 3;
 
 function PromptInput(props: {
 	value: string;
@@ -2474,6 +2475,15 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		allowCommandsForSession ? 'commands allowed' : ''
 	].filter(Boolean).join(' · ');
 	const headerModeLabel = formatHeaderModeLabel(mode);
+	// Rows left on the start screen between its hints and the model line. An open overlay needs
+	// that space, so the logo steps aside for it.
+	const overlayOpen = overlayRows > 0 || showProviders || showPermissions || !!reasoningOptions || !!modelTermination;
+	const promptTextWidth = Math.max(1, viewportColumns - contextStatus.length - 8);
+	const promptRows = 2 + Math.ceil((input.length + 1) / promptTextWidth);
+	const helpRows = Math.ceil((headerModeLabel.length + FOOTER_HELP.length + 4) / viewportColumns);
+	const startScreenFreeRows = overlayOpen
+		? 0
+		: promptAnchorMinHeight(anchor) - START_HINT_ROWS - 1 - promptRows - helpRows;
 
 	return (
 		<Box flexDirection="column">
@@ -2524,6 +2534,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 									<Text bold>What are we building?</Text>
 									<Text color={COLORS.muted}>Describe a task.</Text>
 									<Text color={COLORS.muted}>Type /help for commands.</Text>
+									<CleanSlateCenteredLogo availableRows={startScreenFreeRows} columns={contentWidth} />
 								</>
 							)}
 							{liveLines.map(line => <TranscriptViewportLine key={line.key} line={line} width={contentWidth} />)}
