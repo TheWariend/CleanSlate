@@ -36,6 +36,8 @@ import { CleanSlateThreadService } from '@cleanslate/sdk/services/cleanSlateThre
 import { CleanSlateReadFileState, CleanSlateTool, CleanSlateToolContext, CleanSlateToolSurface, ALL_TOOLS } from '@cleanslate/sdk/services/cleanSlateTools.js';
 import { AgentDefinition } from '@cleanslate/sdk/composer/registry/agentSchema.js';
 import { AsyncQueue, CleanSlateStreamPart, IExecutionLoopSettings } from '@cleanslate/sdk/agent/cleanSlateAgentTypes.js';
+import { CleanSlateVisibleText } from '@cleanslate/sdk/agent/cleanSlateVisibleText.js';
+import { PROGRESS_UPDATES_OFF_INSTRUCTION } from '@cleanslate/sdk/composer/instructions/progressUpdates.js';
 import { CleanSlateAgentContextHelper } from './cleanSlateAgentContext.js';
 import { CleanSlateAgentParsingSupport } from '@cleanslate/sdk/agent/cleanSlateAgentParsing.js';
 import { CleanSlateAgentExecutionSupport } from '@cleanslate/sdk/agent/cleanSlateAgentExecutionSupport.js';
@@ -730,6 +732,9 @@ export class CleanSlateAgent {
 		return { role: 'user', content };
 	}
 
+	/** Off for child agents: only the parent agent reads their text. */
+	private progressUpdates = true;
+
     private async * streamWithToolExecution(
         messages: IChatMessage[],
         phaseObjective: string,
@@ -781,7 +786,7 @@ export class CleanSlateAgent {
 				activeThreadService,
 				activeTaskSessionService,
 				signal,
-				{ interactionMode: uiMode === 'Chat' ? 'chat' : 'agent', executionFlow: executionSettings.executionFlow, executionBudget, deferredSemanticContext }
+				{ interactionMode: uiMode === 'Chat' ? 'chat' : 'agent', executionFlow: executionSettings.executionFlow, executionBudget, deferredSemanticContext, progressUpdates: this.progressUpdates }
 			);
 		} finally {
 			this.activeExecutionBudget = previousExecutionBudget;
@@ -1395,7 +1400,7 @@ export class CleanSlateAgent {
 
         const messages: IChatMessage[] = [
             { role: 'system', content: systemInstruction },
-            { role: 'user', content: `[CONTEXT]\n${promptContext}${jitSemanticContext}\n\nTechnical Spec (Objective):\n${spec}` }
+            { role: 'user', content: `[CONTEXT]\n${promptContext}${jitSemanticContext}\n\n${PROGRESS_UPDATES_OFF_INSTRUCTION}\n\nTechnical Spec (Objective):\n${spec}` }
         ];
 
         const workerThreadService = new CleanSlateThreadService();
@@ -1431,6 +1436,7 @@ export class CleanSlateAgent {
 		const childTaskSessionService = new CleanSlateTaskSessionService();
 		const childAgent = this.instantiationService.createInstance(CleanSlateAgent, childThreadService, childTaskSessionService);
 		childAgent.setSessionId(context.id);
+		childAgent.progressUpdates = false;
 		childAgent.setToolSurface(this.toolContext.surface);
 		childAgent.setIdeWorkspaceContextService(this.workspaceContextService);
 		childAgent.registeredTools = childAgent.registeredTools.filter(tool =>
@@ -1439,14 +1445,12 @@ export class CleanSlateAgent {
 			&& tool.name !== 'list_workers'
 			&& tool.name !== 'cancel_worker'
 		);
-		let output = '';
+		const output = new CleanSlateVisibleText();
 		for await (const part of childAgent.runWorkerSubagent(request.prompt, request.description, context.signal)) {
 			context.emitStreamPart(part);
-			if ((part.type === 'chat_text' || part.type === 'text') && part.content) {
-				output += part.content;
-			}
+			output.append(part);
 		}
-		return output.trim();
+		return output.toString().trim();
 	}
 
 	private createExecutionRunnerOptions(runtimeSession: CleanSlateAgentSession = this.agentSession): IExecutionRunnerOptions {

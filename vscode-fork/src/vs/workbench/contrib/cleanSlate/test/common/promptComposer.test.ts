@@ -65,7 +65,7 @@ suite('promptComposer', () => {
 		assert.strictEqual(combined.includes('verification handoff'), false);
 	});
 
-	test('task prompts use native tools without forced narration rituals', () => {
+	test('task prompts ask for brief progress updates in the agent's own words', () => {
 		const prompt = composePrompt({
 			mode: 'Execution',
 			userMessage: 'update the profile screen'
@@ -76,9 +76,10 @@ suite('promptComposer', () => {
 		assert.strictEqual(combined.includes('"summary": "STRING | OPTIONAL'), false);
 		assert.strictEqual(combined.includes('provider-native tool calls'), true);
 		assert.strictEqual(combined.includes('Never serialize tool-call syntax into prose'), true);
-		assert.strictEqual(combined.includes('Do not announce progress merely because another model turn started'), true);
-		assert.strictEqual(combined.includes('one concise progress update at a meaningful checkpoint'), true);
-		assert.strictEqual(combined.includes('Do not expose private deliberation'), true);
+		assert.strictEqual(combined.includes('Before the first tool call, say in one short sentence what you are about to do'), true);
+		assert.strictEqual(combined.includes('Do not use stock phrases'), true);
+		assert.strictEqual(combined.includes('A response without a tool call ends the turn'), true);
+		assert.strictEqual(combined.includes('Do not announce progress'), false);
 		assert.strictEqual(combined.includes('Use a todo list for genuinely multi-step work when it helps'), true);
 		assert.strictEqual(combined.includes('Use update_todo only when a multi-step checklist genuinely improves coordination'), true);
 		assert.strictEqual(combined.includes('The first summary must include a noun phrase from the user'), false);

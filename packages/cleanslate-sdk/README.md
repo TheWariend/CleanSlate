@@ -17,6 +17,18 @@ npm install @cleanslate/sdk
 
 Node 20 or later.
 
+## Progress updates
+
+While it works, the agent tells the user in its own words what it is about to do
+and what it found. These messages arrive as ordinary `chat_text` parts between
+tool calls, streamed as the model writes them, so a host that renders
+`chat_text` needs no extra code. If the model makes five tool-calling turns in a
+row without writing anything, the runtime reminds it to say something.
+
+The updates cost some output tokens. Pass `progressUpdates: false` to
+`CleanSlateNodeAgentRuntime` for runs nobody watches. Child agents always run
+with it off. Chat mode is unaffected.
+
 ## Chat mode
 
 `CleanSlateNodeAgentRuntime.chat(message, signal?)` runs a conversational turn

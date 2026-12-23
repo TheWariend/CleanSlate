@@ -42,6 +42,8 @@ import type { ICleanSlateDomainProfile } from '../agent/cleanSlateDomainProfile.
 import type { AgentDefinition } from '../composer/registry/agentSchema.js';
 import type { CleanSlateInteractionMode } from '../agent/cleanSlateChatMode.js';
 import { CleanSlatePluginToolClient, createCleanSlatePluginApiRequest } from '../protocol/cleanSlatePluginTools.js';
+import { PROGRESS_UPDATES_OFF_INSTRUCTION } from '../composer/instructions/progressUpdates.js';
+import { CleanSlateVisibleText } from '../agent/cleanSlateVisibleText.js';
 import { CleanSlateHeadlessRuntime } from './cleanSlateHeadlessRunner.js';
 import { NodeCleanSlateMainService } from './cleanSlateNodeMainService.js';
 
@@ -60,6 +62,11 @@ export interface ICleanSlateNodeAgentRuntimeOptions {
 	tools?: readonly CleanSlateTool[];
 	/** Agent-specific operating instructions supplied by the host. */
 	instructions?: string | ((task: string) => string | Promise<string>);
+	/**
+	 * Whether the agent reports progress in its own words while it works. Defaults to true.
+	 * Turn it off for runs nobody watches, to save output tokens.
+	 */
+	progressUpdates?: boolean;
 	/** Whether browser automation should run without a visible browser window. */
 	browserHeadless?: boolean;
 	browserAutomationService?: import('../host/browserAutomation.js').ICleanSlateBrowserAutomationService;
@@ -571,7 +578,7 @@ export class CleanSlateNodeAgentRuntime {
 	): AsyncIterable<CleanSlateStreamPart> {
 		const parsingSupport = new CleanSlateAgentParsingSupport(this.configService);
 		const budget = new CleanSlateExecutionBudget(parsingSupport.getExecutionLoopSettings().maxTurns);
-		let assistantText = '';
+		const assistantText = new CleanSlateVisibleText();
 		for await (const part of this.queryRunner.run(
 			messages,
 			objective,
@@ -584,16 +591,17 @@ export class CleanSlateNodeAgentRuntime {
 			{
 				interactionMode,
 				executionFlow: phase === AgentPhase.PLANNING ? 'planning' : 'normal',
-				executionBudget: budget
+				executionBudget: budget,
+				progressUpdates: this.options.progressUpdates
 			}
 		)) {
-			if (part.type === 'chat_text') {
-				assistantText += part.content;
+			if (part.type !== 'text') {
+				assistantText.append(part);
 			}
 			yield part;
 		}
-		if (assistantText.trim()) {
-			this.threadService.addMessage('assistant', assistantText);
+		if (assistantText.toString().trim()) {
+			this.threadService.addMessage('assistant', assistantText.toString());
 		}
 	}
 
@@ -645,6 +653,8 @@ export class CleanSlateNodeAgentRuntime {
 			managedTokenCoordinator: this.managedTokenCoordinator,
 			sessionId: agentId,
 			workerDepth: workerDepth + 1,
+			// Only the parent agent reads a child's text.
+			progressUpdates: false,
 			disposeBrowserAutomationService: !this.options.browserAutomationService,
 			// A child receives the same capabilities, but not delegation authority.
 			tools: (this.options.tools ?? ALL_TOOLS).filter(tool =>
@@ -666,15 +676,13 @@ export class CleanSlateNodeAgentRuntime {
 			onProgress: event => this.options.onProgress?.({ ...event, agentId }),
 			onAgentEvent: event => this.options.onAgentEvent?.(event)
 		});
-		let output = '';
+		const output = new CleanSlateVisibleText();
 		try {
 			for await (const part of child.run(request.prompt, signal)) {
 				emitStreamPart(part);
-				if ((part.type === 'chat_text' || part.type === 'text') && part.content) {
-					output += part.content;
-				}
+				output.append(part);
 			}
-			return output.trim();
+			return output.toString().trim();
 		} finally {
 			child.dispose();
 		}
@@ -693,6 +701,7 @@ export class CleanSlateNodeAgentRuntime {
 		return [
 			`Workspace root: ${this.rootPath}`,
 			instructions?.trim() ? `Agent instructions:\n${instructions.trim()}` : '',
+			this.options.progressUpdates === false ? PROGRESS_UPDATES_OFF_INSTRUCTION : '',
 			additional?.trim(),
 			extensionContext?.trim()
 		].filter(Boolean).join('\n\n');

@@ -3,6 +3,7 @@
  * Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { PROGRESS_UPDATE_REMINDER, SILENT_TOOL_TURN_LIMIT } from '../composer/instructions/progressUpdates.js';
 import { CLEANSLATE_FALLBACK_CONTEXT_WINDOW_TOKENS, CleanSlateExecutionFlow, IChatMessage, IChatToolDefinition } from '../protocol/cleanSlateAI.js';
 import { AgentPhase } from './cleanSlatePrompts.js';
 import { CleanSlateThreadService } from '../services/cleanSlateThreadService.js';
@@ -52,6 +53,8 @@ interface IExecutionQueryState {
     pendingRecoveryPrompt?: string;
     recoveryNoToolTurns: number;
     noToolTurns: number;
+    /** Consecutive tool-calling turns that showed the user no text. */
+    silentToolTurns: number;
     /** Semantic PR metadata explicitly prepared by the agent after verified source mutations. */
     pullRequest?: ICleanSlatePullRequestMetadata;
 }
@@ -203,7 +206,8 @@ export class CleanSlateExecutionQueryEngine {
             plannedFileTargets: planMode || chatMode ? [] : this.extractPlannedFileTargets(messages),
             turnCount: 1,
             recoveryNoToolTurns: 0,
-            noToolTurns: 0
+            noToolTurns: 0,
+            silentToolTurns: 0
         };
         const persistedPendingRecovery = planMode || chatMode ? undefined : activeTaskSessionService.getPendingRecovery();
         if (persistedPendingRecovery?.prompt) {
@@ -652,6 +656,10 @@ export class CleanSlateExecutionQueryEngine {
                     activeTaskSessionService.clearPendingRecovery();
                 }
 
+                if (!chatMode && runOptions.progressUpdates !== false) {
+                    this.remindSilentAgent(messages, queryState, currentResponse);
+                }
+
                 queryState.turnCount++;
                 continue;
             }
@@ -772,6 +780,25 @@ export class CleanSlateExecutionQueryEngine {
             queryState.turnCount++;
             continue;
         }
+    }
+
+    /**
+     * Asks for an update after several tool-calling turns without visible text.
+     * The reminder rides on the latest tool result, so it stays in place for
+     * every provider and leaves the cached system prompt untouched.
+     */
+    private remindSilentAgent(messages: IChatMessage[], queryState: IExecutionQueryState, response: string): void {
+        queryState.silentToolTurns = response.trim() ? 0 : queryState.silentToolTurns + 1;
+        if (queryState.silentToolTurns < SILENT_TOOL_TURN_LIMIT) {
+            return;
+        }
+        const index = messages.map(message => message.role).lastIndexOf('tool');
+        const toolResult = messages[index];
+        if (typeof toolResult?.content !== 'string') {
+            return;
+        }
+        messages[index] = { ...toolResult, content: `${toolResult.content}\n\n${PROGRESS_UPDATE_REMINDER}` };
+        queryState.silentToolTurns = 0;
     }
 
     private shouldPauseForQuestionResult(
@@ -1034,7 +1061,7 @@ export class CleanSlateExecutionQueryEngine {
             '',
             'PLAN MODE:',
             'You are in plan mode. Your tools are read-only: research the workspace, read the relevant code, and design the change. You cannot edit files or run commands in this mode.',
-			'Investigate with concrete read/search tool calls. Use assistant text only when you need a user decision or when presenting the completed plan.',
+			'Investigate with concrete read/search tool calls, with a brief progress update alongside them every few calls. Use assistant text without a tool call only when you need a user decision or when presenting the completed plan.',
             'When an implementation plan is ready, call submit_artifact with the concise final plan only so it can be reviewed. The artifact is not a research log: omit deliberation, progress narration, files-inspected inventories, and repeated repo facts.',
             'Prefer a clear title plus 3-5 compact sections: Summary, grouped Implementation Changes, Test Plan, and Assumptions only when meaningful. Keep bullets short, avoid unnecessary nesting, and keep straightforward plans under roughly 40 lines.',
             'Group by behavior or subsystem instead of exhaustive file-by-file notes. Mention exact paths only where they prevent ambiguity, normally no more than three unless the task genuinely requires more.',
