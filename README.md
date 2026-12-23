@@ -75,7 +75,7 @@ CleanSlate Pro for managed models.
 
 ### Installation
 
-The current release is **CleanSlate 1.3.0**. See the [release notes](https://github.com/TheWariend/CleanSlate-Releases/releases/tag/v1.3.0) or download it directly:
+The current release is **CleanSlate 1.4.0**. See the [release notes](https://github.com/TheWariend/CleanSlate-Releases/releases/tag/v1.4.0) or download it directly:
 
 | Platform | Download |
 | -------- | -------- |
