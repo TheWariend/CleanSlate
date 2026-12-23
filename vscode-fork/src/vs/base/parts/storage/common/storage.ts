@@ -166,6 +166,12 @@ export class Storage extends Disposable implements IStorage {
 			return; // Return early if we are already closed
 		}
 
+		// A change that is still waiting to be written is newer. The database also
+		// reports our own earlier writes, which must not undo it.
+		if (this.pendingInserts.has(key) || this.pendingDeletes.has(key)) {
+			return;
+		}
+
 		let changed = false;
 
 		// Item got removed, check for deletion
