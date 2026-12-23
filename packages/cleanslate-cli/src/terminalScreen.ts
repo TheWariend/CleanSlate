@@ -54,6 +54,16 @@ export function clearInteractiveScreen(output: NodeJS.WriteStream = process.stdo
 }
 
 /**
+ * Blanks the visible rows one at a time and homes the cursor. Several terminals copy the screen
+ * into scrollback on CSI 2J, which would leave one stale copy behind for every resize step.
+ */
+export function eraseVisibleRows(output: NodeJS.WriteStream = process.stdout): void {
+	if (output.isTTY) {
+		output.write(`\u001b[H${'\u001b[2K\u001b[B'.repeat(output.rows ?? 0)}\u001b[H`);
+	}
+}
+
+/**
  * Silences the runtime's `[CleanSlateAgent] …` console output for the lifetime of an
  * interactive render. Ink owns the cursor while it draws, so an unrelated `console.log`
  * lands mid-frame: it scrolls the live region, strands rows the renderer still believes
