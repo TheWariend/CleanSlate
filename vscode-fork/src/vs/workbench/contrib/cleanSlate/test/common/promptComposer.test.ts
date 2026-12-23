@@ -65,7 +65,7 @@ suite('promptComposer', () => {
 		assert.strictEqual(combined.includes('verification handoff'), false);
 	});
 
-	test('task prompts ask for brief progress updates in the agent's own words', () => {
+	test('task prompts ask for brief progress updates in the words of the agent', () => {
 		const prompt = composePrompt({
 			mode: 'Execution',
 			userMessage: 'update the profile screen'
