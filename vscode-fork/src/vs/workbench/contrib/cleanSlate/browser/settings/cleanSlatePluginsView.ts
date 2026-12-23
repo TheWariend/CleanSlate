@@ -662,14 +662,15 @@ export class CleanSlatePluginsView {
 			const busy = status.state === 'installing' || status.state === 'starting';
 			dot.classList.toggle('connected', status.state === 'on');
 			dot.classList.toggle('error', status.state === 'error');
-			const label = busy ? `${status.step ?? 'Starting'}…` : status.state === 'on' ? 'On' : status.state === 'error' ? status.error ?? 'Memory is not running.' : 'Off';
+			const label = busy ? `${status.step ?? 'Starting'}…` : status.state === 'on' ? 'On' : status.state === 'error' ? status.error ?? 'Memory is not running.' : status.installed ? 'Off' : 'Not installed';
 			if (text.textContent !== label) { text.textContent = label; }
-			space.textContent = status.bytes ? `Uses ${Math.max(1, Math.round(status.bytes / 1_000_000))} MB.` : 'Turning it on downloads about 500 MB once.';
+			space.textContent = status.installed ? `Uses ${Math.max(1, Math.round(status.bytes / 1_000_000))} MB.` : 'Installing it downloads about 500 MB once.';
 			if (busy) { setTimeout(() => { if (isCurrent()) { request('status').catch(error => { if (isCurrent()) { this.showError(error); } }); } }, 1000); }
 			// Rebuilding the buttons only on a change keeps keyboard focus while progress updates.
-			if (shown === status.state) { return; }
+			const view = `${status.state} ${status.installed} ${status.enabled}`;
+			if (shown === view) { return; }
 			const focused = actions.contains(actions.ownerDocument.activeElement);
-			shown = status.state;
+			shown = view;
 			dom.clearNode(actions);
 			if (status.state === 'on') {
 				this.button(actions, 'Open dashboard', 'cleanSlate-plugin-detail-button.is-primary', async () => {
@@ -677,16 +678,22 @@ export class CleanSlatePluginsView {
 					if (dashboard) { await this.services?.openMemoryDashboard?.(dashboard); }
 				});
 			} else if (status.state === 'error') {
-				this.button(actions, 'Try again', 'cleanSlate-plugin-detail-button.is-primary', async () => { await request('enable'); });
+				this.button(actions, 'Try again', 'cleanSlate-plugin-detail-button.is-primary', async () => { await request(status.enabled ? 'enable' : 'install'); });
 			}
-			if (status.enabled) {
+			if (busy || status.enabled) {
 				this.button(actions, busy ? 'Cancel' : 'Turn off', 'cleanSlate-plugin-detail-button', async () => { await request('disable'); });
-			} else {
+			} else if (status.installed) {
 				this.button(actions, 'Turn on', 'cleanSlate-plugin-detail-button.is-primary', async () => { await request('enable'); });
+			} else if (status.state === 'off') {
+				this.button(actions, 'Install', 'cleanSlate-plugin-detail-button.is-primary', async () => { await request('install'); });
+			}
+			if (status.installed && !busy) {
+				this.button(actions, 'Uninstall', 'cleanSlate-plugin-detail-link', async () => { await request('uninstall'); });
 			}
 			if (focused) { actions.querySelector<HTMLButtonElement>('button')?.focus(); }
 			remove?.remove();
-			remove = status.bytes ? this.button(aboutActions, 'Delete all memory', 'cleanSlate-plugin-detail-link', () => this.confirmDeleteMemory(async () => { await request('deleteAll'); })) : undefined;
+			// Uninstalling keeps what was learned, so it can still be deleted afterwards.
+			remove = !busy && (status.installed || status.bytes) ? this.button(aboutActions, 'Delete all memory', 'cleanSlate-plugin-detail-link', () => this.confirmDeleteMemory(async () => { await request('deleteAll'); })) : undefined;
 		};
 		await request('status');
 	}

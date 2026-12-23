@@ -12,8 +12,8 @@ import * as path from 'node:path';
 import type { ILocalMemoryResponse, ILocalMemoryStatus, ILocalMemoryRequest } from '../agent/cleanSlateLocalMemoryTypes.js';
 
 /** The MuscleMemory release this build installs, and the newest dependency date it accepts. */
-const ENGINE_VERSION = '0.1.8';
-const ENGINE_DEPENDENCIES_BEFORE = '2026-12-20T00:00:00Z';
+const ENGINE_VERSION = '0.1.9';
+const ENGINE_DEPENDENCIES_BEFORE = '2026-12-23T19:20:00Z';
 
 /** `uv` brings its own Python, so nothing has to be installed on the computer first. */
 const UV_VERSION = '0.11.32';
@@ -26,6 +26,9 @@ const UV_BUILDS: Readonly<Record<string, readonly [file: string, sha256: string]
 };
 
 const START_TIMEOUT = 60_000;
+
+/** What memory learned and recorded, and the keys to it. Everything else can be downloaded again. */
+const LEARNED = ['data', 'journals', 'projects.json', 'hosts'];
 
 /** The engine's own dashboard command only covers one project. Arguments are the projects' names. */
 const SIGN_IN = `
@@ -53,7 +56,7 @@ export function getLocalMemoryHome(env: NodeJS.ProcessEnv = process.env): string
 }
 
 /**
- * Runs MuscleMemory on this computer for the person: installs it on first use, starts and
+ * Runs MuscleMemory on this computer for the person: installs it when asked, starts and
  * stops it, and keeps each project's skills apart. Off until someone turns it on.
  *
  * The agent only ever gets a key that can record and recall. Approving and deleting skills
@@ -75,11 +78,16 @@ export class CleanSlateLocalMemory {
 
 	get enabled(): boolean { return this.read<{ enabled?: boolean }>('settings.json')?.enabled === true; }
 
+	/** Installed, though perhaps an older engine, which is replaced the next time memory starts. */
+	get installed(): boolean { return fs.existsSync(path.join(this.home, 'installed.json')); }
+
 	/** Private capture journals, for the connector. */
 	get journals(): string { return path.join(this.home, 'journals'); }
 
 	async handle(request: ILocalMemoryRequest): Promise<ILocalMemoryResponse> {
 		switch (request.action) {
+			case 'install': this.install(); break;
+			case 'uninstall': await this.uninstall(); break;
 			case 'enable': this.enable(); break;
 			case 'disable': await this.disable(); break;
 			case 'deleteAll': await this.deleteAll(); break;
@@ -89,16 +97,30 @@ export class CleanSlateLocalMemory {
 	}
 
 	async status(): Promise<ILocalMemoryStatus> {
-		const enabled = this.enabled;
 		const bytes = await folderSize(this.home);
-		if (!enabled) { return { enabled, state: 'off', bytes }; }
-		if (this.working) { return { enabled, state: this.installed() ? 'starting' : 'installing', step: this.step, bytes }; }
-		if (await this.running()) { return { enabled, state: 'on', bytes }; }
-		return { enabled, state: 'error', error: this.error ?? 'Memory is not running.', bytes };
+		const base = { installed: this.installed, enabled: this.enabled, bytes };
+		if (this.working) { return { ...base, state: this.ready() ? 'starting' : 'installing', step: this.step }; }
+		if (base.enabled && await this.running()) { return { ...base, state: 'on' }; }
+		if (!base.enabled && !this.error) { return { ...base, state: 'off' }; }
+		return { ...base, state: 'error', error: this.error ?? 'Memory is not running.' };
+	}
+
+	/** Download the engine, and leave memory off. Returns at once; `status` reports progress. */
+	install(): void {
+		void this.ensureRunning().catch(() => { /* Reported by status(). */ });
+	}
+
+	/** Remove the engine and its downloads. What memory learned stays, for a later install. */
+	async uninstall(): Promise<void> {
+		await this.disable();
+		for (const name of await fs.promises.readdir(this.home).catch(() => [])) {
+			if (!LEARNED.includes(name)) { await this.remove(name); }
+		}
 	}
 
 	/** Turn memory on. Returns at once; `status` reports progress. */
 	enable(): void {
+		if (!this.installed) { throw new Error('Install MuscleMemory first.'); }
 		this.write('settings.json', { enabled: true });
 		void this.ensureRunning().catch(() => { /* Reported by status(). */ });
 	}
@@ -108,15 +130,22 @@ export class CleanSlateLocalMemory {
 		if (this.enabled) { void this.ensureRunning().catch(() => { /* Reported by status(). */ }); }
 	}
 
+	/** Turn memory off, or cancel an install. */
 	async disable(): Promise<void> {
-		this.write('settings.json', { enabled: false });
+		if (this.enabled) { this.write('settings.json', { enabled: false }); }
 		await this.stopWork();
+		this.error = undefined;
 		await this.stopServer();
 	}
 
+	/** Forget everything memory learned, and turn it off. The engine stays installed. */
 	async deleteAll(): Promise<void> {
 		await this.disable();
-		await fs.promises.rm(this.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+		for (const name of this.installed ? LEARNED : ['']) { await this.remove(name); }
+	}
+
+	private remove(name: string): Promise<void> {
+		return fs.promises.rm(path.join(this.home, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 	}
 
 	/** Stop the server this process started. */
@@ -153,13 +182,16 @@ export class CleanSlateLocalMemory {
 
 	// --- engine -------------------------------------------------------------
 
+	/** Install or update the engine if needed, and start it unless memory is off. */
 	private ensureRunning(): Promise<void> {
 		return this.working ??= (async () => {
-			if (await this.running()) { return; }
+			if (this.enabled && await this.running()) { return; }
 			const signal = (this.abort = new AbortController()).signal;
 			this.error = undefined;
 			try {
-				if (!this.installed()) { await this.install(signal); }
+				if (!this.ready()) { await this.download(signal); }
+				if (!this.enabled) { return; }
+				if (!fs.existsSync(path.join(this.home, 'data'))) { await this.cli(['init'], signal); }
 				await this.start(signal);
 			} catch (error) {
 				this.error = error instanceof Error ? error.message : String(error);
@@ -180,12 +212,11 @@ export class CleanSlateLocalMemory {
 			? path.join(this.engine, 'Scripts', 'python.exe') : path.join(this.engine, 'bin', 'python'), '-I'];
 	}
 
-	private installed(): boolean {
-		return this.read<{ version?: string }>('installed.json')?.version === ENGINE_VERSION
-			&& fs.existsSync(path.join(this.home, 'data'));
+	private ready(): boolean {
+		return this.read<{ version?: string }>('installed.json')?.version === ENGINE_VERSION;
 	}
 
-	private async install(signal: AbortSignal): Promise<void> {
+	private async download(signal: AbortSignal): Promise<void> {
 		fs.mkdirSync(this.home, { recursive: true, mode: 0o700 });
 		if (!this.options.python) {
 			const cache = path.join(this.home, 'cache');

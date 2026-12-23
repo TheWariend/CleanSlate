@@ -6,6 +6,8 @@
 export type LocalMemoryState = 'off' | 'installing' | 'starting' | 'on' | 'error';
 
 export interface ILocalMemoryStatus {
+	/** The engine is on this computer. Memory can only be turned on after that. */
+	readonly installed: boolean;
 	readonly enabled: boolean;
 	readonly state: LocalMemoryState;
 	/** What is happening while installing or starting. */
@@ -17,7 +19,7 @@ export interface ILocalMemoryStatus {
 
 /** One serializable request, so a host can forward it over IPC. */
 export interface ILocalMemoryRequest {
-	readonly action: 'status' | 'enable' | 'disable' | 'dashboard' | 'deleteAll';
+	readonly action: 'status' | 'install' | 'uninstall' | 'enable' | 'disable' | 'dashboard' | 'deleteAll';
 }
 
 export interface ILocalMemoryResponse {

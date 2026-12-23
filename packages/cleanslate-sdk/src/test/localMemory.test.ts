@@ -57,6 +57,14 @@ function setup(t: TestContext) {
 	return { root, home, create, project };
 }
 
+/** Install, turn on, and wait until it runs. */
+async function turnOn(memory: CleanSlateLocalMemory): Promise<ILocalMemoryStatus> {
+	memory.install();
+	await settled(memory);
+	memory.enable();
+	return settled(memory);
+}
+
 async function settled(memory: CleanSlateLocalMemory): Promise<ILocalMemoryStatus> {
 	for (; ;) {
 		const status = await memory.status();
@@ -67,12 +75,14 @@ async function settled(memory: CleanSlateLocalMemory): Promise<ILocalMemoryStatu
 
 const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, string>;
 
-test('memory is off, and touches nothing, until it is turned on', async t => {
+test('memory is not installed, and touches nothing, until it is asked for', async t => {
 	const { home, create, project } = setup(t);
 	const memory = create();
 	memory.resume();
-	assert.deepEqual(await memory.status(), { enabled: false, state: 'off', bytes: 0 });
+	assert.deepEqual(await memory.status(), { installed: false, enabled: false, state: 'off', bytes: 0 });
 	assert.equal(await memory.hostConfig(project('a')), undefined);
+	await assert.rejects(memory.handle({ action: 'enable' }), /Install MuscleMemory first/);
+	await memory.disable();
 	assert.equal(fs.existsSync(home), false);
 });
 
@@ -82,6 +92,11 @@ test('turning it on gives each project its own private key, and turning it off s
 	const [a, b] = [project('a'), project('b')];
 	process.env.MM_DATABASE_URL = 'sqlite:///someone-elses.db';
 	t.after(() => { delete process.env.MM_DATABASE_URL; });
+	assert.equal((await memory.handle({ action: 'install' })).status.state, 'installing');
+	const { bytes, ...installed } = await settled(memory);
+	assert.ok(bytes > 0);
+	assert.deepEqual(installed, { installed: true, enabled: false, state: 'off' }, 'installing does not turn it on');
+	assert.equal(fs.existsSync(path.join(home, 'server.json')), false);
 	assert.equal((await memory.handle({ action: 'enable' })).status.enabled, true);
 	assert.equal((await settled(memory)).state, 'on');
 	const [first, again, other] = [await memory.hostConfig(a), await memory.hostConfig(path.join(a, 'src')), await memory.hostConfig(b)];
@@ -105,7 +120,7 @@ test('the dashboard link signs the person in for every project', async t => {
 	const { create, project } = setup(t);
 	const memory = create();
 	await assert.rejects(memory.handle({ action: 'dashboard' }), /Turn memory on/);
-	memory.enable();
+	await turnOn(memory);
 	const configs = [await memory.hostConfig(project('a'), 20_000), await memory.hostConfig(project('b'), 20_000)].map(file => read(file!));
 	const { dashboard, status } = await memory.handle({ action: 'dashboard' });
 	assert.equal(status.state, 'on');
@@ -116,7 +131,7 @@ test('the dashboard link signs the person in for every project', async t => {
 test('a second CleanSlate uses the running memory, and takes over once the first has gone', async t => {
 	const { home, create, project } = setup(t);
 	const [desktop, cli] = [create(), create()];
-	desktop.enable();
+	await turnOn(desktop);
 	const folder = project('a');
 	const before = read((await desktop.hostConfig(folder, 20_000))!);
 	const server = read(path.join(home, 'server.json'));
@@ -133,23 +148,52 @@ test('a failed setup says why and can be tried again', async t => {
 	fs.mkdirSync(home);
 	fs.writeFileSync(path.join(home, 'fail'), '');
 	const memory = create();
-	memory.enable();
+	memory.install();
 	const failed = await settled(memory);
-	assert.equal(failed.state, 'error');
+	assert.deepEqual([failed.state, failed.installed], ['error', false]);
 	assert.match(failed.error!, /no network/);
 	fs.rmSync(path.join(home, 'fail'));
-	memory.enable();
-	assert.equal((await settled(memory)).state, 'on');
+	assert.equal((await turnOn(memory)).state, 'on');
 });
 
-test('deleting everything removes the folder and turns memory off', async t => {
+test('an install can be cancelled', async t => {
+	const { create } = setup(t);
+	const memory = create();
+	memory.install();
+	const { bytes: _, ...status } = (await memory.handle({ action: 'disable' })).status;
+	assert.deepEqual(status, { installed: false, enabled: false, state: 'off' });
+});
+
+test('uninstalling removes the engine and keeps what was learned for a later install', async t => {
 	const { home, create, project } = setup(t);
 	const memory = create();
-	memory.enable();
-	await memory.hostConfig(project('a'), 20_000);
-	assert.ok((await memory.status()).bytes > 0);
-	assert.deepEqual((await memory.handle({ action: 'deleteAll' })).status, { enabled: false, state: 'off', bytes: 0 });
+	await turnOn(memory);
+	const folder = project('a');
+	const before = read((await memory.hostConfig(folder, 20_000))!);
+	const { bytes, ...status } = (await memory.handle({ action: 'uninstall' })).status;
+	assert.ok(bytes > 0);
+	assert.deepEqual(status, { installed: false, enabled: false, state: 'off' });
+	assert.deepEqual(fs.readdirSync(home).sort(), ['data', 'hosts', 'projects.json']);
+	await assert.rejects(fetch(`${before.url}/health`));
+	assert.equal((await turnOn(memory)).state, 'on');
+	const after = read((await memory.hostConfig(folder, 20_000))!);
+	assert.deepEqual([after.api_key, after.namespace], [before.api_key, before.namespace]);
+	await memory.uninstall();
+	await memory.deleteAll();
 	assert.equal(fs.existsSync(home), false);
+});
+
+test('deleting everything forgets what was learned, turns memory off and keeps it installed', async t => {
+	const { home, create, project } = setup(t);
+	const memory = create();
+	await turnOn(memory);
+	await memory.hostConfig(project('a'), 20_000);
+	const { bytes: _, ...status } = (await memory.handle({ action: 'deleteAll' })).status;
+	assert.deepEqual(status, { installed: true, enabled: false, state: 'off' });
+	for (const name of ['data', 'journals', 'projects.json', 'hosts']) { assert.equal(fs.existsSync(path.join(home, name)), false, name); }
+	memory.enable();
+	assert.equal((await settled(memory)).state, 'on');
+	assert.ok(await memory.hostConfig(project('b'), 20_000), 'it can learn again');
 });
 
 test('the memory folder follows CLEANSLATE_HOME', () => {

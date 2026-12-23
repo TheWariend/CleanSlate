@@ -108,20 +108,22 @@ See [Apple’s instructions for opening a blocked app](https://support.apple.com
 
 ### Connect MuscleMemory
 
-MuscleMemory is [open source](https://github.com/TheWariend/MuscleMemory) and off
-until you turn it on:
+MuscleMemory is [open source](https://github.com/TheWariend/MuscleMemory). Install it,
+then turn it on:
 
-- **Desktop:** open **Plugins → MuscleMemory** and click **Turn on**.
-- **CLI:** run `cleanslate --memory on`, or `/memory on` inside a session.
+- **Desktop:** open **Plugins → MuscleMemory** and click **Install**, then **Turn on**.
+- **CLI:** run `cleanslate --memory install`, then `cleanslate --memory on`. Inside a
+  session, use `/memory install` and `/memory on`.
 
-The first time, CleanSlate downloads the memory engine, its own copy of Python and a
-small search model: about 500 MB in `~/.cleanslate/memory`. After that memory starts and stops with
-CleanSlate, and the desktop app and CLI share it. Recorded sessions and skills stay on
+Installing downloads the memory engine, its own copy of Python and a small search
+model: about 500 MB in `~/.cleanslate/memory`. Once on, memory starts and stops with CleanSlate, and the desktop app and CLI share it. Recorded sessions and skills stay on
 your computer, and each project keeps its own skills.
 
 **Open dashboard** (or `cleanslate --memory dashboard`) shows what was learned. Approve
 a skill there before it is reused, or delete it. **Delete all memory** (or
-`cleanslate --memory delete`) removes everything and turns memory off.
+`cleanslate --memory delete`) removes every skill and recording and turns memory off.
+**Uninstall** (or `cleanslate --memory uninstall`) removes the downloads, and keeps what
+was learned for a later install.
 
 To share one memory with external agents, run MuscleMemory yourself and follow its
 [quick start](https://github.com/TheWariend/MuscleMemory#quick-start). Then point

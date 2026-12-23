@@ -20,8 +20,8 @@ type HostMemoryModule = {
 const ENTRY_POINTS = new Set(['run', 'plan', 'approvePlan', 'resumePendingQuestion']);
 
 /**
- * Optional MuscleMemory procedural memory for the CLI. Off until the person turns it on
- * (`cleanslate --memory on`, `/memory on`, or the desktop app), or
+ * Optional MuscleMemory procedural memory for the CLI. Off until the person installs it and turns
+ * it on (`cleanslate --memory install`, then `on`, `/memory`, or the desktop app), or
  * CLEANSLATE_MUSCLEMEMORY_CONFIG names a private host config. No credentials enter the
  * model's context, and memory failures never stop the agent.
  */
@@ -99,13 +99,15 @@ export async function withMemory(projectContext: string, memory: CliProceduralMe
 	return [projectContext, note].filter(Boolean).join('\n\n');
 }
 
-export const MEMORY_USAGE = 'Use on, off, status, dashboard, or delete.';
+export const MEMORY_USAGE = 'Use install, on, off, status, dashboard, delete, or uninstall.';
 
 function describe(status: ILocalMemoryStatus): string {
 	const size = status.bytes ? ` · ${Math.max(1, Math.round(status.bytes / 1_000_000))} MB on this computer` : '';
 	switch (status.state) {
 		case 'on': return `Memory is on${size}. Review what it learned with "dashboard".`;
-		case 'off': return `Memory is off${size}. Turning it on downloads about 500 MB once.`;
+		case 'off': return status.installed
+			? `Memory is off${size}. Turn it on with "on".`
+			: 'MuscleMemory is not installed. "install" downloads about 500 MB once.';
 		case 'error': return `Memory has a problem: ${status.error}`;
 		default: return `Memory: ${(status.step ?? 'starting').toLowerCase()}…`;
 	}
@@ -117,7 +119,12 @@ function describe(status: ILocalMemoryStatus): string {
  */
 export async function runMemoryCommand(local: CleanSlateLocalMemory, action: string, onProgress: (text: string) => void = () => { }): Promise<string> {
 	switch (action) {
-		case 'on': local.enable(); break;
+		case 'install': local.install(); break;
+		case 'uninstall': await local.uninstall(); return 'Uninstalled MuscleMemory. What it learned is kept for a later install; "delete" removes that too.';
+		case 'on':
+			if (!local.installed) { throw new Error('MuscleMemory is not installed. Use "install" first.'); }
+			local.enable();
+			break;
 		case 'off': await local.disable(); break;
 		case 'delete': await local.deleteAll(); return 'Deleted every learned skill and recorded session, and turned memory off.';
 		case 'dashboard': return `Open this link in a browser. It works once, for 5 minutes:\n${await local.dashboard()}`;

@@ -209,7 +209,7 @@ const COMMAND_PALETTE_ITEMS: readonly ICommandPaletteItem[] = [
 	{ id: '/changes', label: 'Changes', description: 'Show the current Git working tree' },
 	{ id: '/diff', label: 'Diff', description: 'Review current and per-turn changes' },
 	{ id: '/details', label: 'Tool details', description: 'Expand or collapse the selected tool item' },
-	{ id: '/memory', label: 'Memory', description: 'Learn from sessions on this computer: on, off, status, dashboard, delete' },
+	{ id: '/memory', label: 'Memory', description: 'Learn from sessions on this computer: install, on, off, status, dashboard, delete, uninstall' },
 	{ id: '/doctor', label: 'Doctor', description: 'Check the CLI, provider, workspace, and integrations' },
 	{ id: '/logout', label: 'Log out', description: 'Remove the saved credential for the active provider' },
 	{ id: '/clear', label: 'Clear', description: 'Clear conversation and transcript' },

@@ -39,12 +39,13 @@ test('memory is off unless it was turned on or a MuscleMemory config is set', ()
 
 test('the memory command reports progress, and explains unknown actions', async () => {
 	const states = [
-		{ enabled: true, state: 'installing', step: 'Downloading the memory engine', bytes: 0 },
-		{ enabled: true, state: 'installing', step: 'Downloading the memory engine', bytes: 5 },
-		{ enabled: true, state: 'on', bytes: 480_000_000 },
+		{ installed: true, enabled: true, state: 'installing', step: 'Downloading the memory engine', bytes: 0 },
+		{ installed: true, enabled: true, state: 'installing', step: 'Downloading the memory engine', bytes: 5 },
+		{ installed: true, enabled: true, state: 'on', bytes: 480_000_000 },
 	];
 	const calls: string[] = [], progress: string[] = [];
 	const local = {
+		installed: true, install() { calls.push('install'); }, async uninstall() { calls.push('uninstall'); },
 		enable() { calls.push('enable'); }, async disable() { calls.push('disable'); }, async deleteAll() { calls.push('delete'); },
 		async status() { return states.length > 1 ? states.shift() : states[0]; }, async dashboard() { return 'http://127.0.0.1:1/dashboard/'; },
 	} as unknown as CleanSlateLocalMemory;
@@ -52,8 +53,10 @@ test('the memory command reports progress, and explains unknown actions', async 
 	assert.ok(progress.length >= 1 && progress[0].includes('downloading the memory engine'));
 	assert.match(await runMemoryCommand(local, 'dashboard'), /http:\/\/127\.0\.0\.1:1\/dashboard/);
 	await runMemoryCommand(local, 'delete');
-	assert.deepEqual(calls, ['enable', 'delete']);
-	await assert.rejects(runMemoryCommand(local, 'enabled'), /Use on, off/);
+	await runMemoryCommand(local, 'install');
+	assert.match(await runMemoryCommand(local, 'uninstall'), /kept for a later install/);
+	assert.deepEqual(calls, ['enable', 'delete', 'install', 'uninstall']);
+	await assert.rejects(runMemoryCommand(local, 'enabled'), /Use install, on, off/);
 });
 
 test('a configured run gets the note and is recorded, with the stream unchanged', { skip: !SDK && 'set MUSCLEMEMORY_SDK_NODE_MODULE to the MuscleMemory SDK dist/node.js' }, async t => {
