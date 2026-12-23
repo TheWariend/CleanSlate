@@ -108,38 +108,25 @@ See [Apple’s instructions for opening a blocked app](https://support.apple.com
 
 ### Connect MuscleMemory
 
-MuscleMemory is [open source](https://github.com/TheWariend/MuscleMemory) and runs
-as a local service by default. Install it separately, then connect the agents
-that should share its skills:
+MuscleMemory is [open source](https://github.com/TheWariend/MuscleMemory) and off
+until you turn it on:
 
-```sh
-# Requires Python 3.12+ and pipx.
-pipx install thewariend-musclememory
-musclememory init
-musclememory start
+- **Desktop:** open **Plugins → MuscleMemory** and click **Turn on**.
+- **CLI:** run `cleanslate --memory on`, or `/memory on` inside a session.
 
-# Run from the project you want to connect.
-cd your-project
-musclememory connect cleanslate
-```
+The first time, CleanSlate downloads the memory engine, its own copy of Python and a
+small search model: about 500 MB in `~/.cleanslate/memory`. After that memory starts and stops with
+CleanSlate, and the desktop app and CLI share it. Recorded sessions and skills stay on
+your computer, and each project keeps its own skills.
 
-The connect command prints the host configuration and SDK module settings.
-Follow those instructions, then launch CleanSlate from the same terminal.
-The integration uses `CLEANSLATE_MUSCLEMEMORY_CONFIG` and the MuscleMemory
-TypeScript SDK; `CLEANSLATE_MUSCLEMEMORY_NODE_MODULE` selects the SDK module.
-For the desktop integration, use a build from this checkout and launch it from
-that environment. Installing the desktop app alone
-does not enable memory.
+**Open dashboard** (or `cleanslate --memory dashboard`) shows what was learned. Approve
+a skill there before it is reused, or delete it. **Delete all memory** (or
+`cleanslate --memory delete`) removes everything and turns memory off.
 
-To share the same memory with external agents, run `musclememory connect codex`,
-`musclememory connect claude`, or `musclememory connect cursor` for each agent
-you use. Run `musclememory dashboard` to inspect captured activity, review
-skills, and approve them for reuse.
-
-See the [CleanSlate integration guide](https://github.com/TheWariend/MuscleMemory/blob/main/integrations/cleanslate/README.md)
-for SDK setup and launch instructions, or the
-[MuscleMemory quick start](https://github.com/TheWariend/MuscleMemory#quick-start)
-for the other agents. Memory is opt-in; CleanSlate works without it.
+To share one memory with external agents, run MuscleMemory yourself and follow its
+[quick start](https://github.com/TheWariend/MuscleMemory#quick-start). Then point
+CleanSlate at that server with `CLEANSLATE_MUSCLEMEMORY_CONFIG`, as described in the
+[integration guide](https://github.com/TheWariend/MuscleMemory/blob/main/integrations/cleanslate/README.md).
 
 ### In the terminal
 

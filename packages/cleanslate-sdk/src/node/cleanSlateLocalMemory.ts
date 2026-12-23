@@ -181,7 +181,8 @@ export class CleanSlateLocalMemory {
 	}
 
 	private installed(): boolean {
-		return this.read<{ version?: string }>('installed.json')?.version === ENGINE_VERSION;
+		return this.read<{ version?: string }>('installed.json')?.version === ENGINE_VERSION
+			&& fs.existsSync(path.join(this.home, 'data'));
 	}
 
 	private async install(signal: AbortSignal): Promise<void> {

@@ -642,6 +642,7 @@ export class CleanSlatePluginsView {
 		dom.append(about, dom.$('p')).textContent = 'CleanSlate learns from sessions whose tests pass, and reuses what worked. A new skill is used after two more passing sessions and your approval in the dashboard. Each project keeps its own skills, and nothing is uploaded.';
 		const space = dom.append(about, dom.$('p'));
 		const aboutActions = dom.append(about, dom.$('.cleanSlate-plugin-detail-actions'));
+		aboutActions.style.justifyContent = 'flex-start';
 		const docs = this.button(aboutActions, 'About MuscleMemory', 'cleanSlate-plugin-detail-link', () => this.services?.openDocs());
 		this.icon(docs, Codicon.linkExternal);
 
