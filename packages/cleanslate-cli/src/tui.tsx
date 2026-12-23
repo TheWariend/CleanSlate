@@ -209,7 +209,7 @@ const COMMAND_PALETTE_ITEMS: readonly ICommandPaletteItem[] = [
 	{ id: '/changes', label: 'Changes', description: 'Show the current Git working tree' },
 	{ id: '/diff', label: 'Diff', description: 'Review current and per-turn changes' },
 	{ id: '/details', label: 'Tool details', description: 'Expand or collapse the selected tool item' },
-	{ id: '/memory', label: 'Memory', description: 'Learn from sessions on this computer: install, on, off, status, dashboard, delete, uninstall' },
+	{ id: '/memory', label: 'Memory', description: 'Learn from sessions on this computer: install, on, off, status, dashboard, online, online-off, online-delete, delete, uninstall' },
 	{ id: '/doctor', label: 'Doctor', description: 'Check the CLI, provider, workspace, and integrations' },
 	{ id: '/logout', label: 'Log out', description: 'Remove the saved credential for the active provider' },
 	{ id: '/clear', label: 'Clear', description: 'Clear conversation and transcript' },
@@ -2072,7 +2072,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			return;
 		}
 		if (value === '/help') {
-			append(transcriptEntry('system', '/setup · /new · /sessions · /resume <id> · /models · /model <id> · /provider <name> <model> · /provider reset · /reasoning <level> · /plan · /auto · /manual · shift+tab mode · /permissions read-only|default|full · /context · /changes · /diff · /details · /usage · /memory on|off|status|dashboard|delete · /doctor · /logout · /clear · /exit'));
+			append(transcriptEntry('system', '/setup · /new · /sessions · /resume <id> · /models · /model <id> · /provider <name> <model> · /provider reset · /reasoning <level> · /plan · /auto · /manual · shift+tab mode · /permissions read-only|default|full · /context · /changes · /diff · /details · /usage · /memory on|off|status|dashboard|online|online-off|online-delete|delete · /doctor · /logout · /clear · /exit'));
 			return;
 		}
 		if (value === '/details') {

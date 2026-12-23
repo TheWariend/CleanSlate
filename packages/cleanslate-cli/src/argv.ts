@@ -312,7 +312,7 @@ Options:
       --setup               Re-run interactive provider setup
       --doctor              Check the local CLI configuration
       --auth-list           List providers with saved credentials
-      --memory <action>     Learn from sessions on this computer: install, on, off, status, dashboard, delete, uninstall
+      --memory <action>     Learn from sessions on this computer: install, on, off, status, dashboard, online, online-off, online-delete, delete, uninstall
       --logout              Remove the active provider credential
   -h, --help                Show help
   -v, --version             Show version

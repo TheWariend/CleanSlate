@@ -5,6 +5,19 @@
 
 export type LocalMemoryState = 'off' | 'installing' | 'starting' | 'on' | 'error';
 
+/** Saving a copy of learned skills to the person's thewariend.com account. Off until they ask. */
+export interface ILocalMemoryOnline {
+	/** `waiting`: the person still has to say yes in their browser. */
+	readonly state: 'off' | 'waiting' | 'on';
+	readonly account?: string;
+	/** While waiting: the browser shows this code too. */
+	readonly code?: string;
+	/** While waiting, when no browser could be opened. */
+	readonly link?: string;
+	/** Why turning it on failed, or why the last upload did. */
+	readonly error?: string;
+}
+
 export interface ILocalMemoryStatus {
 	/** The engine is on this computer. Memory can only be turned on after that. */
 	readonly installed: boolean;
@@ -15,11 +28,14 @@ export interface ILocalMemoryStatus {
 	readonly error?: string;
 	/** Everything memory keeps on this computer, including the downloaded engine. */
 	readonly bytes: number;
+	readonly online: ILocalMemoryOnline;
 }
 
 /** One serializable request, so a host can forward it over IPC. */
 export interface ILocalMemoryRequest {
-	readonly action: 'status' | 'install' | 'uninstall' | 'enable' | 'disable' | 'dashboard' | 'deleteAll';
+	readonly action: 'status' | 'install' | 'uninstall' | 'enable' | 'disable' | 'dashboard' | 'deleteAll'
+	/** Save learned skills online, stop, or stop and delete the online copy. */
+	| 'onlineOn' | 'onlineOff' | 'onlineDelete';
 }
 
 export interface ILocalMemoryResponse {

@@ -41,13 +41,13 @@ test('the memory command reports progress, and explains unknown actions', async 
 	const states = [
 		{ installed: true, enabled: true, state: 'installing', step: 'Downloading the memory engine', bytes: 0 },
 		{ installed: true, enabled: true, state: 'installing', step: 'Downloading the memory engine', bytes: 5 },
-		{ installed: true, enabled: true, state: 'on', bytes: 480_000_000 },
+		{ installed: true, enabled: true, state: 'on', bytes: 480_000_000, online: { state: 'off' } },
 	];
 	const calls: string[] = [], progress: string[] = [];
 	const local = {
 		installed: true, install() { calls.push('install'); }, async uninstall() { calls.push('uninstall'); },
 		enable() { calls.push('enable'); }, async disable() { calls.push('disable'); }, async deleteAll() { calls.push('delete'); },
-		async status() { return states.length > 1 ? states.shift() : states[0]; }, async dashboard() { return 'http://127.0.0.1:1/dashboard/'; },
+		async status() { return { online: { state: 'off' }, ...(states.length > 1 ? states.shift() : states[0]) }; }, async dashboard() { return 'http://127.0.0.1:1/dashboard/'; },
 	} as unknown as CleanSlateLocalMemory;
 	assert.match(await runMemoryCommand(local, 'on', text => progress.push(text)), /^Memory is on · 480 MB/);
 	assert.ok(progress.length >= 1 && progress[0].includes('downloading the memory engine'));
@@ -57,6 +57,31 @@ test('the memory command reports progress, and explains unknown actions', async 
 	assert.match(await runMemoryCommand(local, 'uninstall'), /kept for a later install/);
 	assert.deepEqual(calls, ['enable', 'delete', 'install', 'uninstall']);
 	await assert.rejects(runMemoryCommand(local, 'enabled'), /Use install, on, off/);
+});
+
+test('saving skills online shows the code, waits for the answer, and can be undone', async () => {
+	const answers: object[] = [{ state: 'waiting' }, { state: 'waiting', code: 'ABCD-1234' },
+		{ state: 'waiting', code: 'ABCD-1234', link: 'https://example.com/connect' }, { state: 'on', account: 'sam@example.com', error: 'No connection' }];
+	const calls: string[] = [], progress: string[] = [];
+	let memory = 'on';
+	const local = {
+		async onlineOn() { calls.push('on'); },
+		async onlineOff(copy: boolean) { calls.push(copy ? 'delete' : 'off'); answers[0] = { state: 'off' }; },
+		async status() { return { state: memory, installed: true, bytes: 0, online: answers.length > 1 ? answers.shift() : answers[0] }; },
+	} as unknown as CleanSlateLocalMemory;
+	assert.match(await runMemoryCommand(local, 'online', text => progress.push(text)), /^Skills are saved online for sam@example\.com.*\nLast upload: No connection$/);
+	assert.deepEqual(progress, ['Answer in your browser. It should show this code: ABCD-1234',
+		'Answer in your browser. It should show this code: ABCD-1234\nhttps://example.com/connect']);
+	assert.match(await runMemoryCommand(local, 'status'), /saved online for sam@example\.com/);
+	memory = 'off';
+	assert.match(await runMemoryCommand(local, 'status'), /^Memory is off[^]*saved online for sam@example\.com while memory is on/);
+	assert.match(await runMemoryCommand(local, 'online-off'), /stays until you delete it/);
+	assert.match(await runMemoryCommand(local, 'online-delete'), /not saved online/);
+	answers[0] = { state: 'on', account: 'sam@example.com' };
+	assert.match(await runMemoryCommand(local, 'online-delete'), /^Deleted/);
+	answers[0] = { state: 'off', error: 'Nothing was turned on' };
+	await assert.rejects(runMemoryCommand(local, 'online'), /Nothing was turned on/);
+	assert.deepEqual(calls, ['on', 'off', 'delete', 'on']);
 });
 
 test('a configured run gets the note and is recorded, with the stream unchanged', { skip: !SDK && 'set MUSCLEMEMORY_SDK_NODE_MODULE to the MuscleMemory SDK dist/node.js' }, async t => {

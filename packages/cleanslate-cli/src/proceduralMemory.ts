@@ -99,14 +99,22 @@ export async function withMemory(projectContext: string, memory: CliProceduralMe
 	return [projectContext, note].filter(Boolean).join('\n\n');
 }
 
-export const MEMORY_USAGE = 'Use install, on, off, status, dashboard, delete, or uninstall.';
+export const MEMORY_USAGE = 'Use install, on, off, status, dashboard, online, online-off, online-delete, delete, or uninstall.';
+
+const WEB_DASHBOARD = 'https://thewariend.com/musclememory/dashboard';
+
+function lastUpload(online: ILocalMemoryStatus['online']): string {
+	return online.error ? `\nLast upload: ${online.error}` : '';
+}
 
 function describe(status: ILocalMemoryStatus): string {
 	const size = status.bytes ? ` · ${Math.max(1, Math.round(status.bytes / 1_000_000))} MB on this computer` : '';
+	const online = status.online.state === 'on'
+		? `\nSkills are saved online for ${status.online.account}${status.state === 'off' ? ' while memory is on' : ''}: ${WEB_DASHBOARD}${lastUpload(status.online)}` : '';
 	switch (status.state) {
-		case 'on': return `Memory is on${size}. Review what it learned with "dashboard".`;
+		case 'on': return `Memory is on${size}. Review what it learned with "dashboard".${online}`;
 		case 'off': return status.installed
-			? `Memory is off${size}. Turn it on with "on".`
+			? `Memory is off${size}. Turn it on with "on".${online}`
 			: 'MuscleMemory is not installed. "install" downloads about 500 MB once.';
 		case 'error': return `Memory has a problem: ${status.error}`;
 		default: return `Memory: ${(status.step ?? 'starting').toLowerCase()}…`;
@@ -128,6 +136,13 @@ export async function runMemoryCommand(local: CleanSlateLocalMemory, action: str
 		case 'off': await local.disable(); break;
 		case 'delete': await local.deleteAll(); return 'Deleted every learned skill and recorded session, and turned memory off.';
 		case 'dashboard': return `Open this link in a browser. It works once, for 5 minutes:\n${await local.dashboard()}`;
+		case 'online': return saveOnline(local, onProgress);
+		case 'online-off': await local.onlineOff(false); return `Skills are no longer saved online. The copy already there stays until you delete it: ${WEB_DASHBOARD}`;
+		case 'online-delete': {
+			if ((await local.status()).online.state !== 'on') { return `Skills are not saved online from this computer. Delete older copies here: ${WEB_DASHBOARD}`; }
+			await local.onlineOff(true);
+			return 'Deleted this computer’s online skills, and stopped saving them online.';
+		}
 		case '': case 'status': return describe(await local.status());
 		default: throw new Error(MEMORY_USAGE);
 	}
@@ -135,6 +150,19 @@ export async function runMemoryCommand(local: CleanSlateLocalMemory, action: str
 		const status = await local.status();
 		const text = describe(status);
 		if (status.state !== 'installing' && status.state !== 'starting') { return text; }
+		if (text !== shown) { onProgress(text); shown = text; }
+		await new Promise(resolve => setTimeout(resolve, 300));
+	}
+}
+
+/** Asks in the browser, and waits for the answer. */
+async function saveOnline(local: CleanSlateLocalMemory, onProgress: (text: string) => void): Promise<string> {
+	await local.onlineOn();
+	for (let shown = ''; ;) {
+		const { online } = await local.status();
+		if (online.state === 'on') { return `Skills are saved online for ${online.account}. See them at ${WEB_DASHBOARD}${lastUpload(online)}`; }
+		if (online.state === 'off') { throw new Error(online.error ?? 'Nothing was turned on.'); }
+		const text = online.code ? `Answer in your browser. It should show this code: ${online.code}${online.link ? `\n${online.link}` : ''}` : '';
 		if (text !== shown) { onProgress(text); shown = text; }
 		await new Promise(resolve => setTimeout(resolve, 300));
 	}
