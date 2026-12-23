@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { createElement, type ReactElement } from 'react';
 import { Box, render, Text } from 'ink';
 import { centeredLogoRows, CLEANSLATE_BANNER_ROWS, CleanSlateBanner, CleanSlateCenteredLogo } from '../brand.js';
-import { nextPromptAnchor, promptAnchorFitsViewport, promptAnchorMinHeight, settlePromptAnchor } from '../promptAnchor.js';
+import { nextPromptAnchor, promptAnchorFitsViewport, promptAnchorMinHeight, settlePromptAnchor, wrappedRowCount } from '../promptAnchor.js';
 
 const input = { historyKey: 'a', itemCount: 1, bannerRows: 6, viewportRows: 24 };
 
@@ -60,6 +60,7 @@ test('banner takes its declared number of rows', async () => {
 		), width);
 		assert.equal(rows.indexOf('below'), CLEANSLATE_BANNER_ROWS);
 		assert.equal(rows[1].indexOf('CLEANSLATE'), 2);
+		assert.equal(rows[2].indexOf('session'), 2);
 	}
 });
 
@@ -77,4 +78,12 @@ test('start screen logo shrinks and then disappears when space runs out', () => 
 	assert.deepEqual([11, 10, 8, 6, 4].map(rows => centeredLogoRows(rows, 80)?.length), [9, 7, 5, 3, undefined]);
 	assert.equal(centeredLogoRows(20, 20)?.length, 7);
 	assert.equal(centeredLogoRows(20, 9), undefined);
+});
+
+test('wrapped text rows are counted the way the terminal draws them', () => {
+	assert.equal(wrappedRowCount('Type /help for commands.', 30), 1);
+	assert.equal(wrappedRowCount('Type /help for commands.', 18), 2);
+	assert.equal(wrappedRowCount('abcdefghij', 4), 3);
+	assert.equal(wrappedRowCount('one\ntwo', 10), 2);
+	assert.equal(wrappedRowCount('', 10), 1);
 });

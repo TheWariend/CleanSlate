@@ -75,3 +75,22 @@ export function settlePromptAnchor(anchor: IPromptAnchor, liveRows: number): IPr
 export function promptAnchorFitsViewport(anchor: IPromptAnchor): boolean {
 	return anchor.bottomRow <= usableRows(anchor.viewportRows);
 }
+
+/** Rows taken by text wrapped at spaces, with words longer than a row broken across rows. */
+export function wrappedRowCount(text: string, width: number): number {
+	const safeWidth = Math.max(1, width);
+	let rows = 0;
+	for (const line of text.split('\n')) {
+		rows += 1;
+		let used = 0;
+		for (const word of line.match(/\s+|\S+/g) ?? []) {
+			if (used > 0 && used + word.length > safeWidth) {
+				rows += 1;
+				used = 0;
+			}
+			rows += Math.max(0, Math.ceil(word.length / safeWidth) - 1);
+			used += word.length > safeWidth ? word.length % safeWidth || safeWidth : word.length;
+		}
+	}
+	return rows;
+}

@@ -32,7 +32,7 @@ import {
 import { createEditPreview, ICliEditPreview } from './editPreview.js';
 import { CliPermissionMode, CliPermissionPolicy } from './permissions.js';
 import { getCleanSlateWorkspaceStorageHome } from './config.js';
-import { nextPromptAnchor, promptAnchorFitsViewport, promptAnchorMinHeight, settlePromptAnchor, type IPromptAnchor } from './promptAnchor.js';
+import { nextPromptAnchor, promptAnchorFitsViewport, promptAnchorMinHeight, settlePromptAnchor, wrappedRowCount, type IPromptAnchor } from './promptAnchor.js';
 import { clearInteractiveScreen, eraseVisibleRows, isTerminalMouseEvent, terminalMouseEvent, terminalMouseWheelDirection } from './terminalScreen.js';
 import { displayPath } from './displayPath.js';
 import { useTerminalSize } from './useTerminalSize.js';
@@ -255,7 +255,8 @@ export function filterCommandPaletteItems(input: string, mode: CliInteractiveMod
 // remainder of the hint list. Scrolling is the terminal's own now, so it is not advertised here.
 const FOOTER_HELP = 'shift+tab mode · ctrl+o details · / commands';
 const TRANSCRIPT_FIRST_ROW = 6;
-const START_HINT_ROWS = 3;
+const START_HINTS = ['What are we building?', 'Describe a task.', 'Type /help for commands.'];
+const PROMPT_PLACEHOLDER = 'Ask CleanSlate…';
 
 function PromptInput(props: {
 	value: string;
@@ -2478,12 +2479,15 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	// Rows left on the start screen between its hints and the model line. An open overlay needs
 	// that space, so the logo steps aside for it.
 	const overlayOpen = overlayRows > 0 || showProviders || showPermissions || !!reasoningOptions || !!modelTermination;
-	const promptTextWidth = Math.max(1, viewportColumns - contextStatus.length - 8);
-	const promptRows = 2 + Math.ceil((input.length + 1) / promptTextWidth);
-	const helpRows = Math.ceil((headerModeLabel.length + FOOTER_HELP.length + 4) / viewportColumns);
+	const promptTextWidth = viewportColumns - contextStatus.length - 8;
 	const startScreenFreeRows = overlayOpen
 		? 0
-		: promptAnchorMinHeight(anchor) - START_HINT_ROWS - 1 - promptRows - helpRows;
+		: promptAnchorMinHeight(anchor)
+			- START_HINTS.reduce((rows, hint) => rows + wrappedRowCount(hint, contentWidth), 0)
+			- 1 // model line
+			- 2 // prompt frame
+			- wrappedRowCount(input ? `${input}_` : PROMPT_PLACEHOLDER, promptTextWidth)
+			- wrappedRowCount(` ${headerModeLabel} · ${FOOTER_HELP}`, viewportColumns);
 
 	return (
 		<Box flexDirection="column">
@@ -2531,9 +2535,9 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 						: <>
 							{staticEntries.length === 0 && liveEntries.length === 0 && (
 								<>
-									<Text bold>What are we building?</Text>
-									<Text color={COLORS.muted}>Describe a task.</Text>
-									<Text color={COLORS.muted}>Type /help for commands.</Text>
+									<Text bold>{START_HINTS[0]}</Text>
+									<Text color={COLORS.muted}>{START_HINTS[1]}</Text>
+									<Text color={COLORS.muted}>{START_HINTS[2]}</Text>
 									<CleanSlateCenteredLogo availableRows={startScreenFreeRows} columns={contentWidth} />
 								</>
 							)}
@@ -2608,7 +2612,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 										}
 										void submit(value);
 									}}
-									placeholder="Ask CleanSlate…"
+									placeholder={PROMPT_PLACEHOLDER}
 								/>
 							</>}
 						</Box>
