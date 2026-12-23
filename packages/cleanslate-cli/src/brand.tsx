@@ -9,43 +9,73 @@ import { Box, Text } from 'ink';
 /** Rows taken by {@link CleanSlateBanner}. */
 export const CLEANSLATE_BANNER_ROWS = 4;
 
-const LOGO_COLORS = { top: '#fafafa', side: '#b4b4bb', bottom: '#73737d' };
+type LogoRow = ReadonlyArray<readonly [color: string, text: string]>;
+
+const white = '#fafafa';
+const gray = '#b4b4bb';
+const dark = '#73737d';
 
 /**
- * Portable terminal rendering of the faceted C used by the CleanSlate desktop
- * application. It deliberately uses standard Unicode blocks instead of a
- * terminal-specific inline-image protocol. Half blocks keep the strokes light.
+ * Portable terminal rendering of the folded C used by the CleanSlate desktop
+ * application, largest first. It deliberately uses standard Unicode Braille
+ * patterns instead of a terminal-specific inline-image protocol. Every other
+ * dot is drawn, which keeps the shape light and its corners sharp.
  */
-const SMALL_LOGO = [
-	{ color: LOGO_COLORS.top, text: ' ▄▀▀▀▀' },
-	{ color: LOGO_COLORS.side, text: '█     ' },
-	{ color: LOGO_COLORS.bottom, text: ' ▀▄▄▄▄' }
+const LOGOS: ReadonlyArray<readonly LogoRow[]> = [
+	[
+		[[white, '    ⢀⢄⢔⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕']],
+		[[white, ' ⢀⢀⢔⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕']],
+		[[gray, '⢔'], [white, '⢕⢕⢕⢕⢕⠑⠑⠑⠑⠑⠑⠑⠑⠑⠑⠑⠑⠑⠑']],
+		[[gray, '⢕⢕⢕⢕⢕⢕              ']],
+		[[gray, '⢕⢕⢕⢕⢕⢕              ']],
+		[[gray, '⢕⢕⢕⢕⢕⢕              ']],
+		[[gray, '⠑'], [dark, '⢕⢕⢕⢕⢕⢔⢔⢔'], [white, '⢔⢔⢔⢔⢔⢔⢔⢔⢔⢔⢔']],
+		[[dark, '  ⠑⢕⢕⢕⢕⢕⢕⢕⢕⢕'], [white, '⢕⢕⢕⢕⢕⢕⢕⢕']],
+		[[dark, '     ⠑⢕⢕⢕⢕⢕⢕⢕⢕'], [white, '⢕⢕⢕⢕⢕⢕']]
+	],
+	[
+		[[white, '   ⢀⢔⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕']],
+		[[white, '⢀⢔⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕⢕']],
+		[[gray, '⢕⢕⢕⢕⢕           ']],
+		[[gray, '⢕⢕⢕⢕⢕           ']],
+		[[gray, '⢕⢕⢕⢕⢕'], [dark, '⢀⢀'], [white, '⢀⢀⢀⢀⢀⢀⢀⢀⢀']],
+		[[dark, ' ⠑⢕⢕⢕⢕⢕⢕'], [white, '⢕⢕⢕⢕⢕⢕⢕⢕']],
+		[[dark, '   ⠑⢕⢕⢕⢕⢕⢕⢕'], [white, '⢕⢕⢕⢕⢕']]
+	],
+	[
+		[[white, ' ⢀⢔⢔⢕⢕⢕⢕⢕⢕⢕']],
+		[[gray, '⢔'], [white, '⢕⢕⠕⠑⠑⠑⠑⠑⠑⠑']],
+		[[gray, '⢕⢕⢕⠅       ']],
+		[[gray, '⠑⢕⢕'], [dark, '⢅⢄'], [white, '⢄⢄⢄⢄⢄⢄']],
+		[[dark, '  ⠑⢕⢕⢕⢕'], [white, '⢕⢕⢕⢕']]
+	],
+	[
+		[[gray, '⢀'], [white, '⢔⠔⠕⠕⠕⠕⠕']],
+		[[gray, '⢕⢕⠅     ']],
+		[[dark, '⠁⠑⢕⢕⢕'], [white, '⢕⢕⢕']]
+	]
 ];
 
-const LARGE_LOGO = [
-	{ color: LOGO_COLORS.top, text: '   ▄▀▀▀▀▀▀▀▀▀' },
-	{ color: LOGO_COLORS.top, text: ' ▄▀          ' },
-	{ color: LOGO_COLORS.side, text: '█            ' },
-	{ color: LOGO_COLORS.side, text: '█            ' },
-	{ color: LOGO_COLORS.bottom, text: ' ▀▄          ' },
-	{ color: LOGO_COLORS.bottom, text: '   ▀▄▄▄▄▄▄▄▄▄' }
-];
-
-function LogoRows({ rows }: { rows: typeof SMALL_LOGO }) {
-	return <>{rows.map((row, index) => <Text key={index} color={row.color}>{row.text}</Text>)}</>;
-}
-
-export function CleanSlateTerminalLogo() {
+function LogoRows({ rows }: { rows: readonly LogoRow[] }) {
 	return (
-		<Box flexDirection="column" flexShrink={0} marginRight={4}>
-			<LogoRows rows={SMALL_LOGO} />
+		<Box flexDirection="column" flexShrink={0}>
+			{rows.map((row, index) => (
+				<Text key={index}>{row.map(([color, text], part) => <Text key={part} color={color}>{text}</Text>)}</Text>
+			))}
 		</Box>
 	);
 }
 
+export function CleanSlateTerminalLogo() {
+	return <Box flexShrink={0} marginRight={2}><LogoRows rows={LOGOS[LOGOS.length - 1]} /></Box>;
+}
+
 /** The largest logo that leaves a blank row above and below it, or undefined when none fits. */
-export function centeredLogoRows(availableRows: number, columns: number): typeof SMALL_LOGO | undefined {
-	return [LARGE_LOGO, SMALL_LOGO].find(rows => availableRows >= rows.length + 2 && columns >= rows[0].text.length + 2);
+export function centeredLogoRows(availableRows: number, columns: number): readonly LogoRow[] | undefined {
+	return LOGOS.find(rows => {
+		const width = rows[0].reduce((total, [, text]) => total + text.length, 0);
+		return availableRows >= rows.length + 2 && columns >= width + 2;
+	});
 }
 
 /** Fills the free space of its column and centers the logo in it. */

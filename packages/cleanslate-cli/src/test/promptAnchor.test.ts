@@ -64,18 +64,17 @@ test('banner takes its declared number of rows', async () => {
 });
 
 test('start screen logo is centered in the free space', async () => {
-	const rows = await firstFrame(createElement(Box, { width: 81, height: 16, flexDirection: 'column' },
-		createElement(CleanSlateCenteredLogo, { availableRows: 16, columns: 81 })
-	), 81);
+	const rows = await firstFrame(createElement(Box, { width: 80, height: 17, flexDirection: 'column' },
+		createElement(CleanSlateCenteredLogo, { availableRows: 17, columns: 80 })
+	), 80);
 	const drawn = rows.map((row, index) => row.trim() ? index : -1).filter(index => index >= 0);
-	assert.deepEqual([drawn[0], drawn.at(-1)], [5, 10]);
-	assert.equal(rows[7].indexOf('█'), (81 - 13) / 2);
-	assert.equal(rows[5].trimEnd().length, (81 + 13) / 2);
+	assert.deepEqual([drawn[0], drawn.at(-1)], [4, 12]);
+	assert.equal(rows[8].search(/\S/), (80 - 20) / 2);
+	assert.equal(rows[4].trimEnd().length, (80 + 20) / 2);
 });
 
 test('start screen logo shrinks and then disappears when space runs out', () => {
-	assert.equal(centeredLogoRows(8, 80)?.length, 6);
-	assert.equal(centeredLogoRows(7, 80)?.length, 3);
-	assert.equal(centeredLogoRows(4, 80), undefined);
-	assert.equal(centeredLogoRows(20, 7), undefined);
+	assert.deepEqual([11, 10, 8, 6, 4].map(rows => centeredLogoRows(rows, 80)?.length), [9, 7, 5, 3, undefined]);
+	assert.equal(centeredLogoRows(20, 20)?.length, 7);
+	assert.equal(centeredLogoRows(20, 9), undefined);
 });
