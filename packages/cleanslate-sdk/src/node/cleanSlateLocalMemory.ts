@@ -278,7 +278,7 @@ export class CleanSlateLocalMemory {
 			}
 			await new Promise(resolve => setTimeout(resolve, 150));
 		}
-		child.kill();
+		await stop(child);
 		throw new Error(signal.aborted ? 'Cancelled.' : `Memory could not start. See ${path.join(this.home, 'server.log')}`);
 	}
 
@@ -290,9 +290,10 @@ export class CleanSlateLocalMemory {
 
 	private async stopServer(): Promise<void> {
 		const server = await this.running();
-		this.child?.kill();
+		const child = this.child;
 		this.child = undefined;
-		if (!server) { return; }
+		if (child) { await stop(child); }
+		if (!server || server.pid === child?.pid) { return; }
 		try { process.kill(server.pid); } catch { /* It already stopped. */ }
 		for (let i = 0; i < 50 && alive(server.pid); i++) { await new Promise(resolve => setTimeout(resolve, 100)); }
 	}
@@ -368,6 +369,18 @@ async function healthy(port: number): Promise<boolean> {
 		const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2_000) });
 		return response.ok && (await response.json() as { product?: string }).product === 'MuscleMemory';
 	} catch { return false; }
+}
+
+/** Windows keeps the folder locked until the process has really ended, so wait for that. */
+async function stop(child: ChildProcess): Promise<void> {
+	if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) { return; }
+	const ended = new Promise<void>(resolve => child.once('exit', () => resolve()));
+	child.ref();
+	child.kill();
+	let timer: NodeJS.Timeout | undefined;
+	await Promise.race([ended, new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })]);
+	clearTimeout(timer);
+	child.unref();
 }
 
 function alive(pid: number): boolean {
