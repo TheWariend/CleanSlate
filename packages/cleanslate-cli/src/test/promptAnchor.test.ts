@@ -42,8 +42,8 @@ test('prompt anchor follows the viewport when it is resized', () => {
 	assert.equal(promptAnchorMinHeight(nextPromptAnchor(start, { ...input, viewportRows: 15 }, 17)), 8);
 });
 
-test('banner is centered and takes its declared number of rows', async () => {
-	for (const width of [20, 80]) {
+test('banner centers the logo, keeps the text on the left and takes its declared rows', async () => {
+	for (const width of [36, 80]) {
 		const stdout = Object.assign(new PassThrough(), { columns: width, rows: 24 });
 		let frame = '';
 		stdout.once('data', chunk => { frame = String(chunk); });
@@ -55,9 +55,9 @@ test('banner is centered and takes its declared number of rows', async () => {
 		await app.waitUntilExit();
 		const rows = frame.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').split('\n');
 		assert.equal(rows.indexOf('below'), CLEANSLATE_BANNER_ROWS);
-		assert.equal(rows[CLEANSLATE_BANNER_ROWS - 1].trim(), '');
-		assert.notEqual(rows[CLEANSLATE_BANNER_ROWS - 2].trim(), '');
-		assert.equal(rows.findIndex(row => row.includes('CLEANSLATE')), 3);
-		assert.equal(rows[3].indexOf('CLEANSLATE'), (width - 10) / 2);
+		// The logo is six columns wide and its middle row starts with its leftmost block.
+		assert.equal(rows[2].indexOf('█'), (width - 6) / 2);
+		assert.equal(rows[2].indexOf('CLEANSLATE'), 2);
+		assert.equal(rows[4].indexOf('session'), 2);
 	}
 });

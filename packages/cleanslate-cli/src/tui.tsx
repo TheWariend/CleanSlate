@@ -2245,7 +2245,6 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			runtimeRef.current?.clearConversation();
 			sessionRef.current.runtimeSnapshot = undefined;
 			replaceTranscript(() => []);
-			clearInteractiveScreen(stdout);
 			setTranscriptEpoch(value => value + 1);
 			return;
 		}
@@ -2521,11 +2520,11 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 						/>
 						: <>
 							{staticEntries.length === 0 && liveEntries.length === 0 && (
-								<Box flexDirection="column" alignItems="center">
+								<>
 									<Text bold>What are we building?</Text>
 									<Text color={COLORS.muted}>Describe a task.</Text>
 									<Text color={COLORS.muted}>Type /help for commands.</Text>
-								</Box>
+								</>
 							)}
 							{liveLines.map(line => <TranscriptViewportLine key={line.key} line={line} width={contentWidth} />)}
 						</>}

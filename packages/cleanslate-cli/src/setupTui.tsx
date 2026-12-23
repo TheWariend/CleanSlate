@@ -177,7 +177,7 @@ export function CleanSlateSetupTui({ initialProvider, providerSelected = false, 
 	const activeField = provider ? fieldsFor(provider, hasCredential?.(provider) ?? false, savedSetup?.(provider))[fieldIndex] : undefined;
 	return (
 		<Box flexDirection="column">
-			<CleanSlateBanner width={columns} detail="first-run setup" />
+			<CleanSlateBanner width={columns} subtitle="first-run setup" />
 			<Box flexDirection="column" paddingX={2} paddingY={1}>
 				<Text bold>Connect your model provider</Text>
 				<Text color={COLORS.muted}>Your provider credential is stored in {CREDENTIAL_STORAGE_DESCRIPTION} and is never written to the session transcript.</Text>
@@ -261,7 +261,7 @@ export function CleanSlateModelSetupTui({ provider, models, current, onComplete,
 	const start = Math.max(0, Math.min(selected - 6, uniqueModels.length - 12));
 	return (
 		<Box flexDirection="column">
-			<CleanSlateBanner width={columns} detail="choose model" />
+			<CleanSlateBanner width={columns} subtitle="choose model" />
 			<Box flexDirection="column" paddingX={2} paddingY={1}>
 				<Text bold>{PROVIDER_LABELS[provider]}</Text>
 				{manual ? (
