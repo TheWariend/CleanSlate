@@ -113,6 +113,12 @@ test('visible rows are erased without a full-screen clear', () => {
 	assert.equal(writes.join('').split('\u001b[2K').length - 1, 3);
 	assert.equal(writes.join('').includes('\u001b[2J'), false);
 
+	for (const rows of [0, undefined]) {
+		writes.length = 0;
+		eraseVisibleRows({ ...output, rows } as unknown as NodeJS.WriteStream);
+		assert.ok(writes.join('').includes('\u001b[2K'), 'an unknown height still erases');
+	}
+
 	writes.length = 0;
 	eraseVisibleRows({ ...output, isTTY: false } as unknown as NodeJS.WriteStream);
 	assert.deepEqual(writes, []);
