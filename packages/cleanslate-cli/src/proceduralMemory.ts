@@ -103,13 +103,18 @@ export const MEMORY_USAGE = 'Use install, on, off, status, dashboard, online, on
 
 const WEB_DASHBOARD = 'https://thewariend.com/musclememory/dashboard';
 
+function lastUpload(online: ILocalMemoryStatus['online']): string {
+	return online.error ? `\nLast upload: ${online.error}` : '';
+}
+
 function describe(status: ILocalMemoryStatus): string {
 	const size = status.bytes ? ` · ${Math.max(1, Math.round(status.bytes / 1_000_000))} MB on this computer` : '';
+	const online = status.online.state === 'on'
+		? `\nSkills are saved online for ${status.online.account}${status.state === 'off' ? ' while memory is on' : ''}: ${WEB_DASHBOARD}${lastUpload(status.online)}` : '';
 	switch (status.state) {
-		case 'on': return `Memory is on${size}. Review what it learned with "dashboard".${status.online.state === 'on'
-			? `\nSkills are saved online for ${status.online.account}: ${WEB_DASHBOARD}${status.online.error ? `\nLast upload: ${status.online.error}` : ''}` : ''}`;
+		case 'on': return `Memory is on${size}. Review what it learned with "dashboard".${online}`;
 		case 'off': return status.installed
-			? `Memory is off${size}. Turn it on with "on".`
+			? `Memory is off${size}. Turn it on with "on".${online}`
 			: 'MuscleMemory is not installed. "install" downloads about 500 MB once.';
 		case 'error': return `Memory has a problem: ${status.error}`;
 		default: return `Memory: ${(status.step ?? 'starting').toLowerCase()}…`;
@@ -153,14 +158,12 @@ export async function runMemoryCommand(local: CleanSlateLocalMemory, action: str
 /** Asks in the browser, and waits for the answer. */
 async function saveOnline(local: CleanSlateLocalMemory, onProgress: (text: string) => void): Promise<string> {
 	await local.onlineOn();
-	for (let shown = false; ;) {
+	for (let shown = ''; ;) {
 		const { online } = await local.status();
-		if (online.state === 'on') { return `Skills are saved online for ${online.account}. See them at ${WEB_DASHBOARD}`; }
+		if (online.state === 'on') { return `Skills are saved online for ${online.account}. See them at ${WEB_DASHBOARD}${lastUpload(online)}`; }
 		if (online.state === 'off') { throw new Error(online.error ?? 'Nothing was turned on.'); }
-		if (online.code && !shown) {
-			shown = true;
-			onProgress(`Answer in your browser. It should show this code: ${online.code}${online.link ? `\n${online.link}` : ''}`);
-		}
+		const text = online.code ? `Answer in your browser. It should show this code: ${online.code}${online.link ? `\n${online.link}` : ''}` : '';
+		if (text !== shown) { onProgress(text); shown = text; }
 		await new Promise(resolve => setTimeout(resolve, 300));
 	}
 }

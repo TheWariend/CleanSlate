@@ -30,6 +30,9 @@ const START_TIMEOUT = 60_000;
 /** What memory learned and recorded, and the keys to it. Everything else can be downloaded again. */
 const LEARNED = ['data', 'journals', 'projects.json', 'hosts'];
 
+/** The engine's connection to the person's account. */
+const CONNECTION = path.join('data', 'online.json');
+
 /** The engine's own dashboard command only covers one project. Arguments are the projects' names. */
 const SIGN_IN = `
 import sys
@@ -120,6 +123,7 @@ export class CleanSlateLocalMemory {
 	/** Remove the engine and its downloads. What memory learned stays, for a later install. */
 	async uninstall(): Promise<void> {
 		await this.disable();
+		await this.disconnect();
 		for (const name of await fs.promises.readdir(this.home).catch(() => [])) {
 			if (!LEARNED.includes(name)) { await this.remove(name); }
 		}
@@ -149,9 +153,14 @@ export class CleanSlateLocalMemory {
 	/** Forget everything memory learned, and turn it off. The engine stays installed. */
 	async deleteAll(): Promise<void> {
 		await this.disable();
-		// The online copy is the person's to delete, but this computer must not stay connected.
-		if (this.online().state === 'on' && this.ready()) { await this.onlineOff(false).catch(() => { /* Offline. */ }); }
+		await this.disconnect();
 		for (const name of this.installed ? LEARNED : ['']) { await this.remove(name); }
+	}
+
+	/** The online copy is the person's to delete, but without its engine or its data this computer must not stay connected. */
+	private async disconnect(): Promise<void> {
+		if (this.online().state !== 'on') { return; }
+		await this.onlineOff(false).catch(() => this.remove(CONNECTION));
 	}
 
 	private remove(name: string): Promise<void> {
@@ -165,12 +174,19 @@ export class CleanSlateLocalMemory {
 	async onlineOn(): Promise<void> {
 		if (!this.enabled) { throw new Error('Turn memory on first.'); }
 		if (this.signIn || this.online().state === 'on') { return; }
-		await this.ensureRunning();
 		const signIn: ISignIn = this.signIn = { abort: new AbortController() };
 		this.signInError = undefined;
+		try {
+			await this.ensureRunning();
+		} catch (error) {
+			if (this.signIn === signIn) { this.signIn = undefined; }
+			throw error;
+		}
+		if (signIn.abort.signal.aborted) { return; }  // Turned off while memory was starting.
 		void this.cli(['login'], signIn.abort.signal, output => {
-			signIn.code ??= /this code: (\S+)/.exec(output)?.[1];
-			signIn.link ??= /^https:\/\/\S+$/m.exec(output)?.[0];
+			// Only whole lines: output can arrive in pieces.
+			signIn.code ??= /this code: (\S+)\r?\n/.exec(output)?.[1];
+			signIn.link ??= /^(https:\/\/\S+)\r?\n/m.exec(output)?.[1];
 		}).catch(error => {
 			if (!signIn.abort.signal.aborted) { this.signInError = error instanceof Error ? error.message : String(error); }
 		}).finally(() => { if (this.signIn === signIn) { this.signIn = undefined; } });
@@ -190,7 +206,7 @@ export class CleanSlateLocalMemory {
 
 	/** The engine keeps its connection beside its data. The key in it never leaves this method. */
 	private online(): ILocalMemoryOnline {
-		const connection = this.read<{ key?: string; account?: string }>(path.join('data', 'online.json'));
+		const connection = this.read<{ key?: string; account?: string }>(CONNECTION);
 		if (connection?.key) {
 			const error = this.read<{ error?: string }>(path.join('data', 'online-state.json'))?.error;
 			return { state: 'on', account: connection.account, ...(error ? { error } : {}) };

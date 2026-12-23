@@ -469,7 +469,7 @@ test('the web dashboard is off until it is turned on, and says that code is uplo
 	await expect(page.getByText('Opening your browser…')).toBeVisible();
 	await button('Cancel sign-in').click();
 	await button('Turn on web dashboard').click();
-	await page.evaluate(() => { qa.memory = { ...qa.memory, online: { state: 'waiting', code: 'ABCD-1234' } }; });
+	await page.evaluate(() => { qa.memory = { ...qa.memory, online: { state: 'waiting', code: 'ABCD-1234', link: 'https://example.com/connect' } }; });
 	await expect(page.getByText('It should show this code: ABCD-1234')).toBeVisible();
 	await page.evaluate(() => { qa.memory = { ...qa.memory, online: { state: 'on', account: 'sam@example.com' } }; });
 	await expect(page.getByText('saved to sam@example.com')).toBeVisible();

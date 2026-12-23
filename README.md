@@ -128,7 +128,7 @@ was learned for a later install.
 **Turn on web dashboard** (or `cleanslate --memory online`) saves a copy of your learned
 skills to your thewariend.com account, so you can see them from any browser. It is off
 until you agree in the browser. It uploads the skills from every project on this computer,
-including the small pieces of code in them, and never recorded sessions or your messages.
+including the small pieces of code in them, but never uploads recorded sessions or your messages.
 `--memory online-off` stops it, and `--memory online-delete` also deletes the online copy.
 
 To share one memory with external agents, run MuscleMemory yourself and follow its

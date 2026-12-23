@@ -670,7 +670,7 @@ export class CleanSlatePluginsView {
 		const showOnline = ({ state, online }: ILocalMemoryStatus) => {
 			web.hidden = state !== 'on' && online.state !== 'on';
 			const label = online.state === 'waiting'
-				? online.code ? `Answer in your browser. It should show this code: ${online.code}` : 'Opening your browser…'
+				? online.code ? `Answer in your browser. It should show this code: ${online.code}${online.link ? `. If it did not open, go to ${online.link}` : ''}` : 'Opening your browser…'
 				: online.state === 'on'
 					? `Learned skills from this computer are saved to ${online.account ?? 'your account'}.${online.error ? ` ${online.error}. CleanSlate will try again.` : ''}`
 					: online.error ?? 'See your skills from any browser. This uploads learned skills from every project on this computer, including the small pieces of code in them. Recorded sessions and your messages stay here. Your browser asks first.';

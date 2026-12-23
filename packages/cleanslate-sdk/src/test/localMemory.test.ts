@@ -225,7 +225,10 @@ test('skills are saved online only after the person agrees in the browser', asyn
 	assert.deepEqual((await memory.status()).online, { state: 'off' }, 'turning memory on does not turn this on');
 	assert.equal((await memory.handle({ action: 'onlineOn' })).status.online.state, 'waiting');
 	let { online } = await memory.status();
-	while (!online.code) { ({ online } = await memory.status()); }
+	for (let i = 0; i < 500 && !online.link; i++) {
+		await new Promise(resolve => setTimeout(resolve, 20));
+		({ online } = await memory.status());
+	}
 	assert.deepEqual(online, { state: 'waiting', code: 'ABCD-1234', link: 'https://example.com/connect' });
 	fs.writeFileSync(path.join(home, 'answer'), 'yes');
 	const status = await answered(memory);
@@ -247,6 +250,31 @@ test('saying no in the browser, or cancelling, leaves saving online off', async 
 	await memory.onlineOn();
 	assert.deepEqual((await answered(memory)).online, { state: 'off', error: 'Nothing was turned on' });
 	assert.equal(fs.existsSync(path.join(home, 'logouts')), false);
+});
+
+test('turning memory off while it starts also cancels the browser question', async t => {
+	const { home, create } = setup(t);
+	await turnOn(create());
+	const memory = create();
+	fs.writeFileSync(path.join(home, 'answer'), 'yes');
+	const asking = memory.onlineOn();
+	await memory.onlineOff(false);
+	await asking;
+	assert.deepEqual((await memory.status()).online, { state: 'off' });
+	await new Promise(resolve => setTimeout(resolve, 500));
+	assert.equal(fs.existsSync(path.join(home, 'data', 'online.json')), false);
+});
+
+test('uninstalling disconnects this computer before the engine is gone', async t => {
+	const { home, create } = setup(t);
+	const memory = create();
+	await turnOn(memory);
+	fs.writeFileSync(path.join(home, 'answer'), 'yes');
+	await memory.onlineOn();
+	assert.equal((await answered(memory)).online.state, 'on');
+	await memory.uninstall();
+	assert.equal((await memory.status()).online.state, 'off');
+	assert.equal(fs.existsSync(path.join(home, 'data')), true, 'what it learned stays');
 });
 
 test('deleting everything on this computer also disconnects it', async t => {
