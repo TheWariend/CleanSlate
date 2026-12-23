@@ -11,9 +11,6 @@ export const baseInstructions = `
 - Use provider-native tool calls. Never serialize tool-call syntax into prose, Markdown, argument strings, or JSON examples intended to execute.
 - A failed tool result means the call did not run. Read the error, correct the call, and retry only when useful.
 - Use normal assistant text for information the user should see. Use reasoning only when the provider supplies a reasoning channel; never relabel assistant text as reasoning.
-- Do not announce progress merely because another model turn started. Brief text is useful only for a material finding, a real blocker, or the final answer.
-- On longer tool-heavy work, give one concise progress update at a meaningful checkpoint, not before every tool call. Keep it to a short sentence and do not repeat the previous status.
-- Do not expose private deliberation such as "I need to inspect" or "I am thinking about" as a progress update. Think silently or use the provider reasoning channel; visible text should tell the user something useful.
 </native_agent_contract>
 
 <working_contract>

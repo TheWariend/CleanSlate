@@ -36,6 +36,7 @@ import { CleanSlateThreadService } from '@cleanslate/sdk/services/cleanSlateThre
 import { CleanSlateReadFileState, CleanSlateTool, CleanSlateToolContext, CleanSlateToolSurface, ALL_TOOLS } from '@cleanslate/sdk/services/cleanSlateTools.js';
 import { AgentDefinition } from '@cleanslate/sdk/composer/registry/agentSchema.js';
 import { AsyncQueue, CleanSlateStreamPart, IExecutionLoopSettings } from '@cleanslate/sdk/agent/cleanSlateAgentTypes.js';
+import { CleanSlateVisibleText } from '@cleanslate/sdk/agent/cleanSlateVisibleText.js';
 import { CleanSlateAgentContextHelper } from './cleanSlateAgentContext.js';
 import { CleanSlateAgentParsingSupport } from '@cleanslate/sdk/agent/cleanSlateAgentParsing.js';
 import { CleanSlateAgentExecutionSupport } from '@cleanslate/sdk/agent/cleanSlateAgentExecutionSupport.js';
@@ -730,6 +731,9 @@ export class CleanSlateAgent {
 		return { role: 'user', content };
 	}
 
+	/** Off for child agents: only the parent agent reads their text. */
+	private progressUpdates = true;
+
     private async * streamWithToolExecution(
         messages: IChatMessage[],
         phaseObjective: string,
@@ -781,7 +785,7 @@ export class CleanSlateAgent {
 				activeThreadService,
 				activeTaskSessionService,
 				signal,
-				{ interactionMode: uiMode === 'Chat' ? 'chat' : 'agent', executionFlow: executionSettings.executionFlow, executionBudget, deferredSemanticContext }
+				{ interactionMode: uiMode === 'Chat' ? 'chat' : 'agent', executionFlow: executionSettings.executionFlow, executionBudget, deferredSemanticContext, progressUpdates: this.progressUpdates && !this.browserChatMode }
 			);
 		} finally {
 			this.activeExecutionBudget = previousExecutionBudget;
@@ -858,7 +862,7 @@ export class CleanSlateAgent {
             hasCloud: openFilePaths.some((path: string) => /(docker|kubernetes|k8s|github\/workflows)/i.test(path))
         };
 
-        const parsedCommand = parseSlashCommand(userMessage, effectiveMode, this.currentAgentDef, languageId, discoveredContext);
+        const parsedCommand = parseSlashCommand(userMessage, effectiveMode, this.currentAgentDef, languageId, discoveredContext, undefined, this.progressUpdates);
         const config = this.configService.getConfiguration();
         const useLeanExecutionContext = phase === AgentPhase.EXECUTION;
         const systemInstruction = parsedCommand.systemInstruction;
@@ -1389,7 +1393,7 @@ export class CleanSlateAgent {
 
         const context = await this.cleanSlateContextService.getContext();
         const languageId = context.activeFile?.languageId;
-        const { systemInstruction } = parseSlashCommand(spec, 'Execution', this.currentAgentDef, languageId);
+        const { systemInstruction } = parseSlashCommand(spec, 'Execution', this.currentAgentDef, languageId, undefined, undefined, this.progressUpdates);
         const promptContext = await this.buildPromptContext(context, false, signal);
         const jitSemanticContext = await this.buildJitSemanticContext(spec);
 
@@ -1431,6 +1435,7 @@ export class CleanSlateAgent {
 		const childTaskSessionService = new CleanSlateTaskSessionService();
 		const childAgent = this.instantiationService.createInstance(CleanSlateAgent, childThreadService, childTaskSessionService);
 		childAgent.setSessionId(context.id);
+		childAgent.progressUpdates = false;
 		childAgent.setToolSurface(this.toolContext.surface);
 		childAgent.setIdeWorkspaceContextService(this.workspaceContextService);
 		childAgent.registeredTools = childAgent.registeredTools.filter(tool =>
@@ -1439,14 +1444,12 @@ export class CleanSlateAgent {
 			&& tool.name !== 'list_workers'
 			&& tool.name !== 'cancel_worker'
 		);
-		let output = '';
+		const output = new CleanSlateVisibleText();
 		for await (const part of childAgent.runWorkerSubagent(request.prompt, request.description, context.signal)) {
 			context.emitStreamPart(part);
-			if ((part.type === 'chat_text' || part.type === 'text') && part.content) {
-				output += part.content;
-			}
+			output.append(part);
 		}
-		return output.trim();
+		return output.toString().trim();
 	}
 
 	private createExecutionRunnerOptions(runtimeSession: CleanSlateAgentSession = this.agentSession): IExecutionRunnerOptions {

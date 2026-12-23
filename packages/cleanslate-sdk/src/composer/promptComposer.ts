@@ -5,6 +5,7 @@
 
 import { IChatMessagePart } from '../protocol/cleanSlateAI.js';
 import { baseInstructions } from './instructions/baseInstructions.js';
+import { PROGRESS_UPDATE_INSTRUCTIONS, PROGRESS_UPDATES_OFF_INSTRUCTION } from './instructions/progressUpdates.js';
 import { CORE_IDENTITY } from './kernel/coreKernel.js';
 import { TOOL_PROTOCOLS } from './kernel/toolProtocols.js';
 import { CODING_STANDARDS, EXACT_EDIT_PRECISION_GUIDELINES } from './kernel/editingRules.js';
@@ -27,6 +28,8 @@ export interface ComposePromptOptions {
 	command?: string;
 	languageId?: string;
 	userMessage?: string;
+	/** Whether to ask for progress updates between tool calls. Defaults to true; chat mode never asks. */
+	progressUpdates?: boolean;
 	discoveredContext?: {
 		hasDatabase?: boolean;
 		hasFrontend?: boolean;
@@ -65,11 +68,12 @@ export function composePrompt(options: ComposePromptOptions): IChatMessagePart[]
 	const coreIdentity = configuredName
 		? `You are ${configuredName}${configuredTitle ? `, ${configuredTitle}` : ''}, a user-configured agent working toward the user's goal using the capabilities exposed by the host. Use this configured name whenever you identify yourself; do not replace it with the platform's default agent name. Follow the standing role below in every turn while preserving unrelated user work and preferring evidence over assumptions.`
 		: chatMode ? CHAT_CORE_IDENTITY : generalPurpose ? GENERAL_CORE_IDENTITY : CORE_IDENTITY;
+	const progressInstructions = options.progressUpdates === false ? PROGRESS_UPDATES_OFF_INSTRUCTION : PROGRESS_UPDATE_INSTRUCTIONS;
 	const staticParts = chatMode
 		? [coreIdentity, CHAT_BASE_INSTRUCTIONS]
 		: generalPurpose
-		? [coreIdentity, GENERAL_BASE_INSTRUCTIONS, TOOL_PROTOCOLS]
-		: [coreIdentity, baseInstructions, TOOL_PROTOCOLS, CODING_STANDARDS, EXACT_EDIT_PRECISION_GUIDELINES];
+		? [coreIdentity, GENERAL_BASE_INSTRUCTIONS, progressInstructions, TOOL_PROTOCOLS]
+		: [coreIdentity, baseInstructions, progressInstructions, TOOL_PROTOCOLS, CODING_STANDARDS, EXACT_EDIT_PRECISION_GUIDELINES];
 	const agentDefinition = options.agentDefinition;
 	if (agentDefinition?.identity) {
 		staticParts.push(`Standing role (${agentDefinition.name}):\n${agentDefinition.identity}`);

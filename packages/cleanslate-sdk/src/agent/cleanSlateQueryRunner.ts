@@ -59,6 +59,8 @@ export interface IExecutionRunOptions {
 	stopOnPhaseTransition?: boolean;
 	executionFlow?: CleanSlateExecutionFlow;
 	executionBudget?: ICleanSlateExecutionBudget;
+	/** Reminds the model to update the user after a long silence. Defaults to true. */
+	progressUpdates?: boolean;
 	/** Warmed semantic context injected into the first turn's context message when ready; never awaited. */
 	deferredSemanticContext?: ICleanSlateDeferredContext;
 }

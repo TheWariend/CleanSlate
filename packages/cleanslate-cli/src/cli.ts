@@ -630,7 +630,20 @@ async function runOneShot(
 	let assistantText = '';
 	session.transcript.push(transcriptEntry('user', args.task!));
 	try {
+		let turnEnded = false;
 		for await (const part of runtime.run(args.task!, abort.signal)) {
+			if (part.type === 'assistant_turn_start' || part.type === 'assistant_turn_complete') {
+				turnEnded = true;
+			} else if (part.type === 'chat_text' && part.content) {
+				// Keep a paragraph break between a progress update and the next message.
+				if (turnEnded && assistantText) {
+					assistantText += '\n\n';
+					if (!args.json) {
+						process.stdout.write('\n\n');
+					}
+				}
+				turnEnded = false;
+			}
 			if (args.json) {
 				process.stdout.write(`${JSON.stringify(part)}\n`);
 			} else {
