@@ -37,6 +37,7 @@ import { openCleanSlateSettingsWindow } from '../settings/cleanSlateSettingsLaun
 import { CleanSlateAgentWorkspaceOverlay, CLEANSLATE_AGENT_MANAGER_IDE_HANDOFF_KEY } from '../agentManager/cleanSlateAgentWorkspaceOverlay.js';
 import { CLEANSLATE_AGENT_WORKSPACE_EXIT_COMMAND_ID, CLEANSLATE_AGENT_WORKSPACE_OPEN_COMMAND_ID } from '../agentManager/cleanSlateAgentWorkspaceCommands.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../common/contributions.js';
+import { ICleanSlateConfigurationService, ICleanSlateMainService } from '../../../../services/cleanSlate/common/core/cleanSlateAI.js';
 import { mainWindow } from '../../../../../base/browser/window.js';
 import { IURLService } from '../../../../../platform/url/common/url.js';
 import { Disposable } from '../../../../../base/common/lifecycle.js';
@@ -236,6 +237,42 @@ class CleanSlateThemeMigrationContribution implements IWorkbenchContribution {
 registerWorkbenchContribution2(
 	CleanSlateThemeMigrationContribution.ID,
 	CleanSlateThemeMigrationContribution,
+	WorkbenchPhase.AfterRestored
+);
+
+/**
+ * Hands the main process the resolved provider configuration as soon as the
+ * workbench is up.
+ *
+ * Settings and secrets live in the renderer, so a scheduled run in the main
+ * process has no credentials of its own. The Agent Manager used to be the only
+ * thing that pushed them, which meant a task due before anyone opened the Agent
+ * Manager failed with "CleanSlate has not loaded your provider settings yet".
+ * Pushing here — and again whenever the configuration changes — makes a due run
+ * work from a cold start. The configuration is held in memory only.
+ */
+class CleanSlateScheduledRunConfigurationContribution extends Disposable implements IWorkbenchContribution {
+	static readonly ID = 'workbench.contrib.cleanSlateScheduledRunConfiguration';
+
+	constructor(
+		@ICleanSlateConfigurationService configurationService: ICleanSlateConfigurationService,
+		@ICleanSlateMainService mainService: ICleanSlateMainService,
+		@ILogService logService: ILogService,
+	) {
+		super();
+		const push = () => {
+			configurationService.getResolvedConfiguration()
+				.then(configuration => mainService.setScheduledRunConfiguration(configuration))
+				.catch(error => logService.warn('[CleanSlate] Unable to share provider settings with scheduled runs:', error));
+		};
+		push();
+		this._register(configurationService.onDidChangeConfiguration(() => push()));
+	}
+}
+
+registerWorkbenchContribution2(
+	CleanSlateScheduledRunConfigurationContribution.ID,
+	CleanSlateScheduledRunConfigurationContribution,
 	WorkbenchPhase.AfterRestored
 );
 

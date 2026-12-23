@@ -37,9 +37,20 @@ export interface ICleanSlateScheduledTaskFormOptions {
 	/** Provider/model used right now, offered as the default choice. */
 	readonly currentProvider?: string;
 	readonly currentModel?: string;
-	readonly onSubmit: (input: ICreateScheduledTaskInput) => Promise<void> | void;
+	readonly onSubmit: (input: IScheduledTaskFormSubmission) => Promise<void> | void;
 	readonly onClose: () => void;
 }
+
+/**
+ * What the form hands back. `provider` and `model` are `null` — never
+ * `undefined` — when the person chose "Current default", because the IPC
+ * channel serializes as JSON and would drop an undefined key, leaving the
+ * previously pinned model in place.
+ */
+export type IScheduledTaskFormSubmission = Omit<ICreateScheduledTaskInput, 'provider' | 'model'> & {
+	readonly provider: string | null;
+	readonly model: string | null;
+};
 
 const PERMISSION_MODES: readonly { mode: CleanSlateScheduledPermissionMode; label: string; description: string }[] = [
 	{ mode: 'read-only', label: localize('cleanSlate.scheduled.permissions.readOnly', 'Read only'), description: localize('cleanSlate.scheduled.permissions.readOnlyDetail', 'Inspect and report. No file edits or commands.') },
@@ -228,11 +239,13 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 						projectName: selectedProject?.label,
 						projectRoot: selectedProject?.folderPath,
 						scheduleText: scheduleValue,
-						// Both keys are always present: choosing "Current default"
-						// sends undefined so the saved model is cleared rather
-						// than silently kept.
-						provider: selectedModel?.provider,
-						model: selectedModel?.model,
+						// Both keys are always present, and "Current default"
+						// sends null rather than undefined: the IPC channel
+						// serializes as JSON, which drops undefined keys, so an
+						// undefined model would arrive as "no change" and the
+						// old pinned model would silently survive.
+						provider: selectedModel?.provider ?? null,
+						model: selectedModel?.model ?? null,
 						permissionMode
 					});
 					this.close();

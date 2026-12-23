@@ -5004,9 +5004,16 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			currentModel: model.model,
 			onSubmit: async input => {
 				if (task) {
+					// `null` is meaningful here: it clears a pinned model back
+					// to "Current default". It survives the IPC boundary where
+					// `undefined` would not.
 					await this.cleanSlateMainService.updateScheduledTask(task.id, input);
 				} else {
-					await this.cleanSlateMainService.createScheduledTask(input);
+					await this.cleanSlateMainService.createScheduledTask({
+						...input,
+						provider: input.provider ?? undefined,
+						model: input.model ?? undefined
+					});
 				}
 				await this.loadScheduledTasks();
 			},

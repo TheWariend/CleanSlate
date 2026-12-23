@@ -7,6 +7,10 @@
  * Schedules for unattended agent runs. Pure date math on purpose: the runner,
  * the desktop scheduler service and tests all inject their own clock, so no
  * module here may call Date.now() directly.
+ *
+ * The parser never guesses. A schedule it cannot represent exactly is rejected
+ * with a message naming what it could not read, because silently saving a
+ * different schedule than the one written is worse than refusing it.
  */
 
 export const CLEANSLATE_SCHEDULE_INTERVAL_UNITS = ['minute', 'hour', 'day', 'week', 'month'] as const;
@@ -19,6 +23,12 @@ export interface ICleanSlateScheduleInterval {
 	readonly every: number;
 	/** Local wall-clock time for day/week/month schedules, or minutes-past-hour for hour schedules. */
 	readonly at?: string;
+	/**
+	 * Every time of day the schedule fires at, e.g. "every day at 9am and 5pm".
+	 * When present it supersedes `at`, which keeps the first entry so older
+	 * readers still see a usable time.
+	 */
+	readonly times?: readonly string[];
 	/** 0 (Sunday) through 6 (Saturday) for week schedules. */
 	readonly weekday?: number;
 	/**
@@ -28,6 +38,11 @@ export interface ICleanSlateScheduleInterval {
 	readonly weekdays?: readonly number[];
 	/** 1 through 31 for month schedules; capped to the month's last day. */
 	readonly dayOfMonth?: number;
+	/**
+	 * Several days of the month, e.g. "every 1st and 15th". When present it
+	 * supersedes `dayOfMonth`.
+	 */
+	readonly daysOfMonth?: readonly number[];
 }
 
 export interface ICleanSlateScheduleSpec {
@@ -54,6 +69,12 @@ const MERIDIEM_TIME_PATTERN = /(?:^|[\s@])(\d{1,2})(?::([0-5]\d))?\s*(am|pm)\b/g
 const AT_TIME_PATTERN = /(?:^|\s)(?:at|@)\s*(?:the\s+)?(\d{1,2})(?::([0-5]\d))?(?:\s*(am|pm))?(?:\s+o'?clock)?(?=[\s,]|$)/g;
 /** A bare `17:00` with no "at" in front of it. */
 const CLOCK_TIME_PATTERN = /(?:^|[\s,])(\d{1,2}):([0-5]\d)(?:\s*(am|pm))?\b/g;
+/** `1st`, `15th`, `22nd` — a day of the month. */
+const ORDINAL_DAY_PATTERN = /\b(\d{1,2})(?:st|nd|rd|th)\b/g;
+/** `first monday`, `last friday` — an nth weekday, which this scheduler cannot express. */
+const NTH_WEEKDAY_PATTERN = /\b(first|second|third|fourth|fifth|last)\s+(?:[a-z]+\s+)?(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/;
+/** `except sunday`, `excluding friday`, `but not monday`. */
+const EXCEPT_PATTERN = /(?:^|\s)(?:except|excluding|but\s+not|other\s+than)\s+(.+)$/;
 
 export class CleanSlateScheduleError extends Error {
 	constructor(message: string) {
@@ -114,9 +135,9 @@ function weekdaysInText(text: string): number[] {
 }
 
 /**
- * Every distinct time of day mentioned in the text. A schedule can only fire
- * at one time, so more than one is rejected instead of silently dropping all
- * but the first.
+ * Every distinct time of day mentioned in the text, in the order written.
+ * Several times are a real schedule ("every day at 9am and 5pm"), so they are
+ * kept as a list rather than collapsed to the first one.
  */
 function timesOfDayInText(text: string): string[] {
 	const found: string[] = [];
@@ -138,6 +159,23 @@ function timesOfDayInText(text: string): string[] {
 	return found;
 }
 
+/** Every day of the month written as an ordinal, e.g. "the 1st and 15th". */
+function daysOfMonthInText(text: string): number[] {
+	const found: number[] = [];
+	for (const match of text.matchAll(ORDINAL_DAY_PATTERN)) {
+		const day = Number(match[1]);
+		// An ordinal outside 1–31 is not a day of any month. Dropping it would
+		// silently turn "the 40th" into "the 1st", so it is rejected instead.
+		if (day < 1 || day > 31) {
+			throw new CleanSlateScheduleError(`There is no day ${match[0]} in a month.`);
+		}
+		if (!found.includes(day)) {
+			found.push(day);
+		}
+	}
+	return found;
+}
+
 function singularUnit(unit: string): CleanSlateScheduleIntervalUnit {
 	const normalized = unit.toLowerCase().replace(/s$/, '');
 	if (normalized === 'min') {
@@ -149,11 +187,20 @@ function singularUnit(unit: string): CleanSlateScheduleIntervalUnit {
 	return normalized as CleanSlateScheduleIntervalUnit;
 }
 
+/** `weekdays` names Monday through Friday; `weekends` names Saturday and Sunday. */
+function weekdayKeywordSet(text: string): number[] | undefined {
+	const weekdays = /(?:^|\s)weekdays?(?:\s|$)/.test(text) ? [1, 2, 3, 4, 5] : [];
+	const weekends = /(?:^|\s)weekends?(?:\s|$)/.test(text) ? [0, 6] : [];
+	const union = [...weekdays, ...weekends];
+	return union.length ? union : undefined;
+}
+
 /**
  * Parses a human schedule such as `run the tests every night at 2:00`,
  * `every 15 minutes`, `every monday at 9am`, `every weekday at 9am`,
- * `every monday and wednesday at 9am`, `daily at 8pm` or
- * `monthly on the 1st at 8:00`.
+ * `every monday and wednesday at 9am`, `every day except sunday at 9am`,
+ * `every 2 weeks on monday and friday`, `every day at 9am and 5pm`,
+ * `daily at 8pm`, `monthly on the 1st at 8:00` or `every 1st and 15th at 8:00`.
  */
 export function parseCleanSlateSchedule(text: string): ICleanSlateScheduleSpec {
 	const normalized = text.trim().toLowerCase().replace(/,/g, ' ').replace(/\s+/g, ' ');
@@ -161,17 +208,40 @@ export function parseCleanSlateSchedule(text: string): ICleanSlateScheduleSpec {
 		throw new CleanSlateScheduleError('A schedule is required.');
 	}
 
-	const times = timesOfDayInText(normalized);
-	if (times.length > 1) {
+	// An nth weekday ("first monday of the month") is a real schedule this
+	// scheduler cannot express. Rejecting it is the only honest answer.
+	const nthWeekday = NTH_WEEKDAY_PATTERN.exec(normalized);
+	if (nthWeekday) {
 		throw new CleanSlateScheduleError(
-			`CleanSlate can only run a task at one time of day, but this schedule names ${times.join(' and ')}. `
-			+ 'Create one task per time.'
+			`CleanSlate cannot schedule "${nthWeekday[0]}". Use a day of the month instead, such as "monthly on the 1st at 9:00".`
 		);
 	}
+
+	const times = timesOfDayInText(normalized);
 	const atTime = times[0];
 
-	const onMatch = /(?:^|\s)on\s+(?:(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?|([a-z]+))(?:\s|$)/.exec(normalized);
-	const dayOfMonth = onMatch?.[1] !== undefined ? Number(onMatch[1]) : undefined;
+	// "except sunday" removes days from whatever set the rest of the text names.
+	const exceptMatch = EXCEPT_PATTERN.exec(normalized);
+	const excludedWeekdays = exceptMatch ? weekdaysInText(exceptMatch[1]) : [];
+	const baseText = exceptMatch ? normalized.slice(0, exceptMatch.index) : normalized;
+
+	const baseWeekdays = [...new Set([
+		...(weekdayKeywordSet(baseText) ?? []),
+		...weekdaysInText(baseText)
+	])].sort((left, right) => left - right);
+
+	let namedWeekdays: number[] | undefined = baseWeekdays.length ? baseWeekdays : undefined;
+	let excludesDays = false;
+	if (excludedWeekdays.length) {
+		const base = namedWeekdays ?? [0, 1, 2, 3, 4, 5, 6];
+		namedWeekdays = base.filter(day => !excludedWeekdays.includes(day));
+		excludesDays = true;
+		if (!namedWeekdays.length) {
+			throw new CleanSlateScheduleError(`This schedule excludes every day of the week: ${text}`);
+		}
+	}
+
+	const daysOfMonth = daysOfMonthInText(normalized);
 
 	const everyMatch = /(?:^|\s)every(?:\s+(?:other|second))?\s+(.+?)(?:\s+at\s|\s+on\s|$)/.exec(normalized);
 	const everyOther = /(?:^|\s)every\s+(?:other|second)\s/.test(normalized);
@@ -181,19 +251,30 @@ export function parseCleanSlateSchedule(text: string): ICleanSlateScheduleSpec {
 	const intervalMatch = INTERVAL_PATTERN.exec(everyText);
 	const every = everyOther ? 2 : undefined;
 
-	// "every weekday" and "every weekend" name a set rather than a single day.
-	const weekdaySet = /(?:^|\s)weekdays?(?:\s|$)/.test(normalized) && !/(?:^|\s)weekends?(?:\s|$)/.test(normalized)
-		? [1, 2, 3, 4, 5]
-		: /(?:^|\s)weekends?(?:\s|$)/.test(normalized)
-			? [0, 6]
-			: undefined;
-	const namedWeekdays = weekdaySet ?? weekdaysInText(normalized);
+	/** A day schedule that excludes weekdays is really a weekly schedule. */
+	const unitFor = (unit: CleanSlateScheduleIntervalUnit): CleanSlateScheduleIntervalUnit =>
+		excludesDays && unit === 'day' ? 'week' : unit;
+
+	const build = (unit: CleanSlateScheduleIntervalUnit, count: number, defaultAt?: string): ICleanSlateScheduleSpec => {
+		const resolved = unitFor(unit);
+		if ((resolved === 'minute' || resolved === 'hour') && times.length > 1) {
+			throw new CleanSlateScheduleError(
+				`CleanSlate cannot run a task at ${times.join(' and ')} on an ${resolved === 'hour' ? 'hourly' : 'every-minute'} schedule. `
+				+ 'Use a daily schedule for several times of day.'
+			);
+		}
+		return buildInterval(resolved, count, {
+			times,
+			defaultAt,
+			weekdays: namedWeekdays,
+			daysOfMonth
+		});
+	};
 
 	// Explicit counts first: `every 15 minutes`, `every 2 weeks`.
 	if (intervalMatch) {
 		const count = Math.max(1, Number(intervalMatch[1]));
-		const unit = singularUnit(intervalMatch[2]);
-		return buildInterval(unit, every ?? count, { atTime, weekdays: namedWeekdays, dayOfMonth });
+		return build(singularUnit(intervalMatch[2]), every ?? count);
 	}
 
 	// Prefix forms: `daily at 8pm`, `monthly on the 1st at 8:00`, `hourly`.
@@ -204,43 +285,58 @@ export function parseCleanSlateSchedule(text: string): ICleanSlateScheduleSpec {
 			: prefixMatch[1] === 'monthly' ? 'month'
 			: prefixMatch[1] === 'hourly' ? 'hour'
 			: 'minute';
-		return buildInterval(unit, 1, { atTime, weekdays: namedWeekdays, dayOfMonth });
+		return build(unit, 1);
 	}
 
 	// Bare-word forms after "every": `every night`, `every monday`, `every week`.
 	if (everyMatch) {
 		const word = everyText;
 		if (word === 'night' || word === 'nightly') {
-			return buildInterval('day', every ?? 1, { atTime, defaultAt: '02:00' });
+			return build('day', every ?? 1, '02:00');
 		}
 		if (word === 'day' || word === 'morning') {
-			return buildInterval('day', every ?? 1, { atTime, defaultAt: '09:00' });
+			return build('day', every ?? 1, '09:00');
 		}
-		if (namedWeekdays.length) {
-			return buildInterval('week', every ?? 1, { atTime, weekdays: namedWeekdays, defaultAt: '09:00' });
+		if (namedWeekdays?.length) {
+			return build('week', every ?? 1, '09:00');
 		}
 		if (word === 'week' || word === 'weeks') {
-			return buildInterval('week', every ?? 1, { atTime, weekdays: [1], defaultAt: '09:00' });
+			return build('week', every ?? 1, '09:00');
 		}
 		if (word === 'month' || word === 'months') {
-			return buildInterval('month', every ?? 1, { atTime, dayOfMonth, defaultAt: '09:00' });
+			return build('month', every ?? 1, '09:00');
 		}
 		if (word === 'hour' || word === 'hours') {
-			return buildInterval('hour', every ?? 1, { atTime });
+			return build('hour', every ?? 1);
 		}
 		if (word === 'minute' || word === 'minutes' || word === 'min' || word === 'mins') {
-			return buildInterval('minute', every ?? 1, {});
+			return build('minute', every ?? 1);
 		}
+		// `every 1st and 15th`: days of the month with no unit word.
+		if (daysOfMonth.length) {
+			return build('month', every ?? 1, '09:00');
+		}
+		// An "every …" clause this parser does not understand must not fall
+		// through to a daily schedule: that would save a different schedule
+		// than the one written.
+		throw new CleanSlateScheduleError(
+			`CleanSlate does not understand "${everyText}" in this schedule. Try "every day at 9:00", "every monday at 9:00" or "every 15 minutes".`
+		);
 	}
 
 	// A named weekday with no "every": `monday at 9am`.
-	if (namedWeekdays.length) {
-		return buildInterval('week', 1, { atTime, weekdays: namedWeekdays, defaultAt: '09:00' });
+	if (namedWeekdays?.length) {
+		return build('week', 1, '09:00');
+	}
+
+	// Days of the month with no "every": `on the 1st and 15th at 8:00`.
+	if (daysOfMonth.length) {
+		return build('month', 1, '09:00');
 	}
 
 	// A bare time with no unit at all reads as a daily schedule.
 	if (atTime) {
-		return buildInterval('day', 1, { atTime });
+		return build('day', 1);
 	}
 
 	throw new CleanSlateScheduleError(`Unrecognized schedule: ${text}`);
@@ -249,32 +345,61 @@ export function parseCleanSlateSchedule(text: string): ICleanSlateScheduleSpec {
 function buildInterval(
 	unit: CleanSlateScheduleIntervalUnit,
 	every: number,
-	fields: { atTime?: string; defaultAt?: string; weekdays?: readonly number[]; dayOfMonth?: number }
+	fields: {
+		times?: readonly string[];
+		defaultAt?: string;
+		weekdays?: readonly number[];
+		daysOfMonth?: readonly number[];
+	}
 ): ICleanSlateScheduleSpec {
-	if (fields.dayOfMonth !== undefined && (fields.dayOfMonth < 1 || fields.dayOfMonth > 31)) {
-		throw new CleanSlateScheduleError(`Invalid day of month: ${fields.dayOfMonth}`);
+	const invalidDay = fields.daysOfMonth?.find(day => day < 1 || day > 31);
+	if (invalidDay !== undefined) {
+		throw new CleanSlateScheduleError(`Invalid day of month: ${invalidDay}`);
 	}
 	if (unit === 'minute') {
 		return { interval: { unit, every } };
 	}
 	if (unit === 'hour') {
 		// For hour schedules `at` carries the minutes-past-hour, not a full time.
-		const minutes = fields.atTime ? parseTimeOfDay(fields.atTime).minutes : undefined;
+		const minutes = fields.times?.length ? parseTimeOfDay(fields.times[0]).minutes : undefined;
 		return { interval: { unit, every, at: minutes === undefined ? undefined : `00:${String(minutes).padStart(2, '0')}` } };
 	}
+	const times = fields.times?.length ? [...fields.times] : [fields.defaultAt ?? '09:00'];
+	const at = times[0];
+	const timesField = times.length > 1 ? times : undefined;
 	if (unit === 'week') {
-		const weekdays = [...new Set(fields.weekdays ?? [1])].sort((a, b) => a - b);
+		const weekdays = [...new Set(fields.weekdays ?? [1])].sort((left, right) => left - right);
 		return {
 			interval: {
 				unit,
 				every,
-				at: fields.atTime ?? fields.defaultAt ?? '09:00',
+				at,
+				times: timesField,
 				weekday: weekdays[0],
 				weekdays: weekdays.length > 1 ? weekdays : undefined
 			}
 		};
 	}
-	return { interval: { unit, every, at: fields.atTime ?? fields.defaultAt ?? '09:00', dayOfMonth: unit === 'month' ? fields.dayOfMonth ?? 1 : undefined } };
+	if (unit === 'month') {
+		const days = [...new Set(fields.daysOfMonth ?? [1])].sort((left, right) => left - right);
+		return {
+			interval: {
+				unit,
+				every,
+				at,
+				times: timesField,
+				dayOfMonth: days[0],
+				daysOfMonth: days.length > 1 ? days : undefined
+			}
+		};
+	}
+	return { interval: { unit, every, at, times: timesField } };
+}
+
+function isDayList(value: unknown): value is readonly number[] {
+	return Array.isArray(value)
+		&& value.length > 0
+		&& value.every(day => typeof day === 'number' && Number.isInteger(day) && day >= 0 && day <= 31);
 }
 
 export function isCleanSlateScheduleInterval(value: unknown): value is ICleanSlateScheduleInterval {
@@ -285,11 +410,13 @@ export function isCleanSlateScheduleInterval(value: unknown): value is ICleanSla
 		&& Number.isFinite(interval.every)
 		&& interval.every >= 1
 		&& (interval.at === undefined || typeof interval.at === 'string')
+		&& (interval.times === undefined || (Array.isArray(interval.times)
+			&& interval.times.length > 0
+			&& interval.times.every(time => typeof time === 'string')))
 		&& (interval.weekday === undefined || (typeof interval.weekday === 'number' && interval.weekday >= 0 && interval.weekday <= 6))
-		&& (interval.weekdays === undefined || (Array.isArray(interval.weekdays)
-			&& interval.weekdays.length > 0
-			&& interval.weekdays.every(day => typeof day === 'number' && day >= 0 && day <= 6)))
-		&& (interval.dayOfMonth === undefined || (typeof interval.dayOfMonth === 'number' && interval.dayOfMonth >= 1 && interval.dayOfMonth <= 31));
+		&& (interval.weekdays === undefined || isDayList(interval.weekdays))
+		&& (interval.dayOfMonth === undefined || (typeof interval.dayOfMonth === 'number' && interval.dayOfMonth >= 1 && interval.dayOfMonth <= 31))
+		&& (interval.daysOfMonth === undefined || isDayList(interval.daysOfMonth));
 }
 
 /** Fills gaps in a persisted schedule so a partially-saved task still schedules. */
@@ -301,13 +428,19 @@ export function normalizeCleanSlateSchedule(value: ICleanSlateScheduleSpec | und
 	if (interval.unit === 'minute') {
 		return { interval: { unit: 'minute', every: Math.max(1, Math.floor(interval.every)) } };
 	}
-	const weekdays = interval.weekdays ? [...new Set(interval.weekdays)].sort((a, b) => a - b) : undefined;
+	const weekdays = interval.weekdays ? [...new Set(interval.weekdays)].sort((left, right) => left - right) : undefined;
+	const daysOfMonth = interval.daysOfMonth ? [...new Set(interval.daysOfMonth)].sort((left, right) => left - right) : undefined;
+	const times = interval.times
+		? [...new Set(interval.times.map(normalizeTimeOfDay))]
+		: undefined;
 	return {
 		interval: {
 			...interval,
 			every: Math.max(1, Math.floor(interval.every)),
 			at: interval.at === undefined ? '09:00' : normalizeTimeOfDay(interval.at),
-			weekdays: weekdays && weekdays.length > 1 ? weekdays : undefined
+			times: times && times.length > 1 ? times : undefined,
+			weekdays: weekdays && weekdays.length > 1 ? weekdays : undefined,
+			daysOfMonth: daysOfMonth && daysOfMonth.length > 1 ? daysOfMonth : undefined
 		}
 	};
 }
@@ -325,6 +458,22 @@ function effectiveWeekdays(interval: ICleanSlateScheduleInterval): number[] {
 	return [interval.weekday ?? 1];
 }
 
+/** The days of the month a monthly schedule fires on. */
+function effectiveDaysOfMonth(interval: ICleanSlateScheduleInterval): number[] {
+	if (interval.daysOfMonth && interval.daysOfMonth.length) {
+		return [...interval.daysOfMonth];
+	}
+	return [interval.dayOfMonth ?? 1];
+}
+
+/** Every time of day a schedule fires at, whether stored as one or as a list. */
+function effectiveTimes(interval: ICleanSlateScheduleInterval): string[] {
+	if (interval.times && interval.times.length) {
+		return [...interval.times];
+	}
+	return [interval.at ?? '09:00'];
+}
+
 /** Local-time date math helpers; scheduler semantics live in wall-clock time. */
 function daysInMonth(year: number, monthIndex: number): number {
 	return new Date(year, monthIndex + 1, 0).getDate();
@@ -332,6 +481,38 @@ function daysInMonth(year: number, monthIndex: number): number {
 
 function atTimeOfDay(from: Date, hours: number, minutes: number): Date {
 	return new Date(from.getFullYear(), from.getMonth(), from.getDate(), hours, minutes, 0, 0);
+}
+
+/**
+ * Days since the epoch for a local calendar date. Built from UTC parts so a
+ * daylight-saving change cannot shift the count by an hour.
+ */
+function dayNumber(date: Date): number {
+	return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000);
+}
+
+/** 1970-01-05 was a Monday, so week 0 starts on a Monday in local time. */
+const WEEK_ANCHOR_DAY_NUMBER = 4;
+
+/**
+ * Which week a date falls in, counted from a fixed Monday. "Every 2 weeks"
+ * needs a stable anchor: counting from the previous occurrence would make the
+ * answer depend on when the question was asked.
+ */
+function weekIndex(date: Date): number {
+	return Math.floor((dayNumber(date) - WEEK_ANCHOR_DAY_NUMBER) / 7);
+}
+
+/** The earliest of several candidate times on one day that is still ahead. */
+function earliestAfter(from: Date, day: Date, times: readonly { hours: number; minutes: number }[]): Date | undefined {
+	let best: Date | undefined;
+	for (const at of times) {
+		const candidate = atTimeOfDay(day, at.hours, at.minutes);
+		if (candidate > from && (!best || candidate < best)) {
+			best = candidate;
+		}
+	}
+	return best;
 }
 
 /**
@@ -355,49 +536,61 @@ export function nextCleanSlateScheduleRun(spec: ICleanSlateScheduleSpec, from: D
 			return new Date(candidate.getFullYear(), candidate.getMonth(), candidate.getDate(), candidate.getHours() + every, minutes);
 		}
 		case 'day': {
-			const at = parseTimeOfDay(interval.at ?? '09:00');
-			let candidate = atTimeOfDay(from, at.hours, at.minutes);
-			if (candidate <= from) {
-				candidate = new Date(from.getFullYear(), from.getMonth(), from.getDate() + every, at.hours, at.minutes);
+			const times = effectiveTimes(interval).map(parseTimeOfDay);
+			// Today, then the next allowed day: `every: 2` skips tomorrow.
+			for (const offset of [0, every]) {
+				const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + offset);
+				const candidate = earliestAfter(from, day, times);
+				if (candidate) {
+					return candidate;
+				}
 			}
-			return candidate;
+			const at = times[0];
+			return atTimeOfDay(new Date(from.getFullYear(), from.getMonth(), from.getDate() + every), at.hours, at.minutes);
 		}
 		case 'week': {
-			const at = parseTimeOfDay(interval.at ?? '09:00');
+			const times = effectiveTimes(interval).map(parseTimeOfDay);
 			const weekdays = effectiveWeekdays(interval);
-			if (weekdays.length === 1) {
-				const daysUntilWeekday = (weekdays[0] - from.getDay() + 7) % 7;
-				let candidate = atTimeOfDay(new Date(from.getFullYear(), from.getMonth(), from.getDate() + daysUntilWeekday), at.hours, at.minutes);
-				if (candidate <= from) {
-					candidate = new Date(candidate.getFullYear(), candidate.getMonth(), candidate.getDate() + 7 * every, at.hours, at.minutes);
-				}
-				return candidate;
-			}
-			// Several weekdays: the next listed day, at most a week out.
-			for (let offset = 0; offset <= 7; offset++) {
+			// A multi-week schedule can skip a whole cycle, so the walk has to
+			// cover `every` weeks plus the current one.
+			const horizon = 7 * every + 7;
+			for (let offset = 0; offset <= horizon; offset++) {
 				const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + offset);
 				if (!weekdays.includes(day.getDay())) {
 					continue;
 				}
-				const candidate = atTimeOfDay(day, at.hours, at.minutes);
-				if (candidate > from) {
+				if (every > 1 && weekIndex(day) % every !== 0) {
+					continue;
+				}
+				const candidate = earliestAfter(from, day, times);
+				if (candidate) {
 					return candidate;
 				}
 			}
-			const fallback = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 7, at.hours, at.minutes);
-			return fallback;
+			const at = times[0];
+			return atTimeOfDay(new Date(from.getFullYear(), from.getMonth(), from.getDate() + 7 * every), at.hours, at.minutes);
 		}
 		case 'month': {
-			const at = parseTimeOfDay(interval.at ?? '09:00');
-			const requested = Math.min(Math.max(1, interval.dayOfMonth ?? 1), 31);
-			const dayOfMonth = Math.min(requested, daysInMonth(from.getFullYear(), from.getMonth()));
-			let candidate = new Date(from.getFullYear(), from.getMonth(), dayOfMonth, at.hours, at.minutes);
-			if (candidate <= from) {
-				const anchorMonth = new Date(from.getFullYear(), from.getMonth() + every, 1);
-				const capped = Math.min(requested, daysInMonth(anchorMonth.getFullYear(), anchorMonth.getMonth()));
-				candidate = new Date(anchorMonth.getFullYear(), anchorMonth.getMonth(), capped, at.hours, at.minutes);
+			const times = effectiveTimes(interval).map(parseTimeOfDay);
+			const requested = effectiveDaysOfMonth(interval).map(day => Math.min(Math.max(1, day), 31));
+			for (const monthOffset of [0, every]) {
+				const anchor = new Date(from.getFullYear(), from.getMonth() + monthOffset, 1);
+				const lastDay = daysInMonth(anchor.getFullYear(), anchor.getMonth());
+				let best: Date | undefined;
+				for (const day of requested) {
+					const candidate = earliestAfter(from, new Date(anchor.getFullYear(), anchor.getMonth(), Math.min(day, lastDay)), times);
+					if (candidate && (!best || candidate < best)) {
+						best = candidate;
+					}
+				}
+				if (best) {
+					return best;
+				}
 			}
-			return candidate;
+			const anchor = new Date(from.getFullYear(), from.getMonth() + every, 1);
+			const lastDay = daysInMonth(anchor.getFullYear(), anchor.getMonth());
+			const at = times[0];
+			return new Date(anchor.getFullYear(), anchor.getMonth(), Math.min(requested[0], lastDay), at.hours, at.minutes);
 		}
 	}
 }
@@ -442,10 +635,28 @@ export function missedCleanSlateScheduleRuns(
 	return latestMissed === undefined ? [] : [{ dueAt: latestMissed }];
 }
 
+/** `09:00`, or `09:00 and 17:00` when the schedule names several times. */
+function formatTimes(interval: ICleanSlateScheduleInterval): string {
+	return effectiveTimes(interval).join(' and ');
+}
+
+/** `Monday`, `Monday and Wednesday`, `Monday, Tuesday and Friday`. */
+function formatDayList(days: readonly number[]): string {
+	const names = days.map(day => WEEKDAY_FULL_NAMES[day]);
+	if (names.length <= 1) {
+		return names[0] ?? '';
+	}
+	if (names.length === 2) {
+		return `${names[0]} and ${names[1]}`;
+	}
+	return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 /**
  * Formats a schedule for the sidebar: `Every day at 02:00`,
  * `Every 15 minutes`, `Every Friday at 17:00`,
- * `Every Monday and Wednesday at 09:00`, `Monthly on the 1st at 08:00`.
+ * `Every Monday and Wednesday at 09:00`, `Monthly on the 1st at 08:00`,
+ * `Every day at 09:00 and 17:00`.
  */
 export function formatCleanSlateSchedule(spec: ICleanSlateScheduleSpec): string {
 	const interval = spec.interval;
@@ -455,17 +666,19 @@ export function formatCleanSlateSchedule(spec: ICleanSlateScheduleSpec): string 
 		case 'hour':
 			return interval.every === 1 ? 'Every hour' : `Every ${interval.every} hours`;
 		case 'day':
-			return interval.every === 1 ? `Every day at ${interval.at ?? '09:00'}` : `Every ${interval.every} days at ${interval.at ?? '09:00'}`;
+			return interval.every === 1
+				? `Every day at ${formatTimes(interval)}`
+				: `Every ${interval.every} days at ${formatTimes(interval)}`;
 		case 'week': {
-			const weekdays = effectiveWeekdays(interval);
-			const day = weekdays.length > 1
-				? weekdays.map(weekday => WEEKDAY_FULL_NAMES[weekday]).join(', ')
-				: WEEKDAY_FULL_NAMES[weekdays[0]];
-			return interval.every === 1 ? `Every ${day} at ${interval.at ?? '09:00'}` : `Every ${interval.every} weeks on ${day} at ${interval.at ?? '09:00'}`;
+			const day = formatDayList(effectiveWeekdays(interval));
+			return interval.every === 1
+				? `Every ${day} at ${formatTimes(interval)}`
+				: `Every ${interval.every} weeks on ${day} at ${formatTimes(interval)}`;
 		}
 		case 'month': {
-			const ordinal = ordinalDay(interval.dayOfMonth ?? 1);
-			return `Monthly on the ${ordinal} at ${interval.at ?? '09:00'}`;
+			const days = effectiveDaysOfMonth(interval).map(ordinalDay);
+			const day = days.length <= 1 ? days[0] : `${days.slice(0, -1).join(', ')} and ${days[days.length - 1]}`;
+			return `Monthly on the ${day} at ${formatTimes(interval)}`;
 		}
 	}
 }

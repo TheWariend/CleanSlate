@@ -298,6 +298,14 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
                 taskIds: change.taskIds
             });
         }));
+        // Seed the definitions from what was loaded at startup. `onDidChangeTasks`
+        // only fires when something changes, so without this a follow-up message
+        // in a scheduled chat after a restart would find no mode and be refused.
+        void this.scheduledTasks.listTasks().then(tasks => {
+            for (const task of tasks) {
+                this.scheduledTaskDefinitions.set(task.id, task);
+            }
+        }, error => this.logService.warn('[CleanSlate scheduled] Unable to load saved tasks:', error));
         this._register(this.scheduledTasks.onDidRunStart(event => {
             // The tool gate reads this before the run's first tool call.
             if (event.run.sessionId) {

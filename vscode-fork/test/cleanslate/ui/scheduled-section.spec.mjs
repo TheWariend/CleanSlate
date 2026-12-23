@@ -190,13 +190,23 @@ test('the New task form focuses Prompt, has one Cancel, and previews the schedul
 	const schedule = dialog.locator('input[type=text]');
 	await schedule.fill('every monday and wednesday at 9am');
 	const understood = dialog.locator('.cs-scheduled-understood');
-	await expect(understood).toContainText('Every Monday, Wednesday at 09:00');
+	await expect(understood).toContainText('Every Monday and Wednesday at 09:00');
 	await expect(understood).toContainText('next run');
 
-	// A schedule CleanSlate cannot read is explained, not silently accepted.
+	// Several times of day are one task, and both times are shown.
 	await schedule.fill('every day at 9am and 5pm');
+	await expect(understood).not.toHaveClass(/cs-scheduled-understood-error/);
+	await expect(understood).toContainText('Every day at 09:00 and 17:00');
+
+	// "except" removes a day instead of being read as the excluded day.
+	await schedule.fill('every day except sunday at 9am');
+	await expect(understood).not.toHaveClass(/cs-scheduled-understood-error/);
+	await expect(understood).toContainText('Every Monday, Tuesday, Wednesday, Thursday, Friday and Saturday at 09:00');
+
+	// A schedule CleanSlate cannot read is explained, not silently accepted.
+	await schedule.fill('first monday of the month at 9am');
 	await expect(understood).toHaveClass(/cs-scheduled-understood-error/);
-	await expect(understood).toContainText('one time of day');
+	await expect(understood).toContainText(/first monday/i);
 
 	// Read-only is preselected.
 	await expect(dialog.locator('button.cs-scheduled-permission[data-mode="read-only"]')).toHaveAttribute('aria-pressed', 'true');

@@ -36,8 +36,14 @@ export type IUpdateScheduledTaskInput = Partial<{
 	projectName?: string;
 	projectRoot?: string;
 	scheduleText: string;
-	provider?: string;
-	model?: string;
+	/**
+	 * `null` clears the pinned provider/model back to "Current default".
+	 * `undefined` is indistinguishable from an absent key once the object has
+	 * crossed the IPC boundary, because that channel serializes as JSON and
+	 * drops undefined values, so clearing has to be said explicitly.
+	 */
+	provider?: string | null;
+	model?: string | null;
 	permissionMode: CleanSlateScheduledPermissionMode;
 	paused: boolean;
 }>;

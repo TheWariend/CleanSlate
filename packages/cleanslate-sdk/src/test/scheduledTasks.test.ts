@@ -80,15 +80,101 @@ test('parses several named weekdays instead of silently keeping only the first',
 	assert.equal(single.interval.weekdays, undefined);
 });
 
-test('rejects several times of day instead of silently keeping only the first', () => {
-	assert.throws(() => parseCleanSlateSchedule('every day at 9am and 5pm'), (error: unknown) => {
+test('keeps every time of day instead of silently keeping only the first', () => {
+	const spec = parseCleanSlateSchedule('every day at 9am and 5pm');
+	assert.equal(spec.interval.unit, 'day');
+	assert.deepEqual(spec.interval.times, ['09:00', '17:00']);
+	// `at` still carries the first time so older readers keep working.
+	assert.equal(spec.interval.at, '09:00');
+	const weekly = parseCleanSlateSchedule('every monday at 9:00 and 17:00');
+	assert.deepEqual(weekly.interval.times, ['09:00', '17:00']);
+	assert.equal(weekly.interval.weekday, 1);
+	// One time keeps the single-time shape.
+	const single = parseCleanSlateSchedule('every day at 9am');
+	assert.equal(single.interval.times, undefined);
+	assert.equal(single.interval.at, '09:00');
+});
+
+test('fires at every time of day in one schedule', () => {
+	const spec = parseCleanSlateSchedule('every day at 9am and 5pm');
+	const morning = new Date(2026, 0, 15, 8, 0, 0, 0);
+	const first = nextCleanSlateScheduleRun(spec, morning);
+	assert.equal(first.getDate(), 15);
+	assert.equal(first.getHours(), 9);
+	const afterMorning = nextCleanSlateScheduleRun(spec, first);
+	assert.equal(afterMorning.getDate(), 15);
+	assert.equal(afterMorning.getHours(), 17);
+	const afterEvening = nextCleanSlateScheduleRun(spec, afterMorning);
+	assert.equal(afterEvening.getDate(), 16);
+	assert.equal(afterEvening.getHours(), 9);
+});
+
+test('honours "except" instead of turning it into the excluded day', () => {
+	const exceptSunday = parseCleanSlateSchedule('every day except sunday at 9am');
+	assert.equal(exceptSunday.interval.unit, 'week');
+	assert.deepEqual(exceptSunday.interval.weekdays, [1, 2, 3, 4, 5, 6]);
+	assert.equal(exceptSunday.interval.at, '09:00');
+	// The reported bug: this used to become "every Sunday".
+	assert.ok(!exceptSunday.interval.weekdays?.includes(0));
+
+	const exceptFriday = parseCleanSlateSchedule('every weekday except friday at 9am');
+	assert.deepEqual(exceptFriday.interval.weekdays, [1, 2, 3, 4]);
+
+	const excluding = parseCleanSlateSchedule('every day excluding saturday and sunday at 8:00');
+	assert.deepEqual(excluding.interval.weekdays, [1, 2, 3, 4, 5]);
+
+	assert.throws(() => parseCleanSlateSchedule('every day except every day at 9am'), CleanSlateScheduleError);
+});
+
+test('unions a weekday keyword with named days', () => {
+	const withSaturday = parseCleanSlateSchedule('every weekday and saturday at 9am');
+	assert.deepEqual(withSaturday.interval.weekdays, [1, 2, 3, 4, 5, 6]);
+	const weekendAndMonday = parseCleanSlateSchedule('every weekend and monday at 10:00');
+	assert.deepEqual(weekendAndMonday.interval.weekdays, [0, 1, 6]);
+});
+
+test('keeps every day of the month instead of silently keeping only the first', () => {
+	const spec = parseCleanSlateSchedule('every 1st and 15th at 8:00');
+	assert.equal(spec.interval.unit, 'month');
+	assert.deepEqual(spec.interval.daysOfMonth, [1, 15]);
+	assert.equal(spec.interval.at, '08:00');
+	const single = parseCleanSlateSchedule('monthly on the 1st at 8:00');
+	assert.equal(single.interval.dayOfMonth, 1);
+	assert.equal(single.interval.daysOfMonth, undefined);
+});
+
+test('rejects an nth weekday with a clear message instead of running every week', () => {
+	assert.throws(() => parseCleanSlateSchedule('first monday of the month at 9am'), (error: unknown) => {
 		assert.ok(error instanceof CleanSlateScheduleError);
-		assert.match(error.message, /one time of day/i);
-		assert.match(error.message, /09:00/);
-		assert.match(error.message, /17:00/);
+		assert.match(error.message, /first monday/i);
+		assert.match(error.message, /day of the month/i);
 		return true;
 	});
-	assert.throws(() => parseCleanSlateSchedule('every monday at 9:00 and 17:00'), CleanSlateScheduleError);
+	assert.throws(() => parseCleanSlateSchedule('last friday of the month at 17:00'), CleanSlateScheduleError);
+});
+
+test('honours "every N weeks" for a multi-weekday schedule', () => {
+	const spec = parseCleanSlateSchedule('every 2 weeks on monday and friday at 9am');
+	assert.equal(spec.interval.unit, 'week');
+	assert.equal(spec.interval.every, 2);
+	assert.deepEqual(spec.interval.weekdays, [1, 5]);
+	// 2026-01-15 is a Thursday. Both days of the following week are in the
+	// skipped cycle, so the first run is Monday the 19th.
+	const thursday = new Date(2026, 0, 15, 12, 0, 0, 0);
+	const monday = nextCleanSlateScheduleRun(spec, thursday);
+	assert.equal(monday.getDay(), 1);
+	assert.equal(monday.getDate(), 19);
+	// Friday of the same cycle still fires: the cycle is two weeks, not one day.
+	const friday = nextCleanSlateScheduleRun(spec, monday);
+	assert.equal(friday.getDay(), 5);
+	assert.equal(friday.getDate(), 23);
+	// The whole next week is skipped, so the run after that is two weeks on.
+	const afterFriday = nextCleanSlateScheduleRun(spec, friday);
+	assert.equal(afterFriday.getDay(), 1);
+	assert.equal(afterFriday.getDate(), 2);
+	assert.equal(afterFriday.getMonth(), 1);
+	// The reported bug: a weekly schedule would have fired on the 26th.
+	assert.notEqual(afterFriday.getDate(), 26);
 });
 
 test('rejects schedules it cannot understand', () => {
@@ -96,6 +182,8 @@ test('rejects schedules it cannot understand', () => {
 	assert.throws(() => parseCleanSlateSchedule('sometimes'), CleanSlateScheduleError);
 	assert.throws(() => parseCleanSlateSchedule('every 7 bananas'), CleanSlateScheduleError);
 	assert.throws(() => parseCleanSlateSchedule('monthly on the 40th at 8:00'), CleanSlateScheduleError);
+	// An "every …" clause it cannot read must not fall through to daily.
+	assert.throws(() => parseCleanSlateSchedule('every blue moon at 9am'), CleanSlateScheduleError);
 });
 
 test('computes the next daily occurrence in local time', () => {
@@ -161,7 +249,20 @@ test('formats schedules for display', () => {
 	assert.equal(formatCleanSlateSchedule(parseCleanSlateSchedule('monthly on the 1st at 8:00')), 'Monthly on the 1st at 08:00');
 	assert.equal(
 		formatCleanSlateSchedule(parseCleanSlateSchedule('every monday and wednesday at 9am')),
-		'Every Monday, Wednesday at 09:00'
+		'Every Monday and Wednesday at 09:00'
+	);
+	// Several times of day are shown together, not just the first.
+	assert.equal(
+		formatCleanSlateSchedule(parseCleanSlateSchedule('every day at 9am and 5pm')),
+		'Every day at 09:00 and 17:00'
+	);
+	assert.equal(
+		formatCleanSlateSchedule(parseCleanSlateSchedule('every 2 weeks on monday and friday at 9am')),
+		'Every 2 weeks on Monday and Friday at 09:00'
+	);
+	assert.equal(
+		formatCleanSlateSchedule(parseCleanSlateSchedule('every 1st and 15th at 8:00')),
+		'Monthly on the 1st and 15th at 08:00'
 	);
 });
 

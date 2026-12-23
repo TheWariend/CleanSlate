@@ -1480,6 +1480,22 @@ registerThemingParticipant((_theme, collector) => {
 			}
 
 			/* Scheduled runs: same row language as chats, with a status line. */
+			.cleanSlate-agent-manager-scheduled {
+				display: flex;
+				flex-direction: column;
+				flex: 0 0 auto;
+				/* A dozen tasks must not squeeze the chat list out of an 800px
+				   window, so the section scrolls on its own instead of growing. */
+				max-height: 40vh;
+				min-height: 0;
+				overflow-y: auto;
+				overflow-x: hidden;
+			}
+
+			.cleanSlate-agent-manager-scheduled:empty {
+				display: none;
+			}
+
 			.cleanSlate-scheduled-section {
 				display: flex;
 				flex-direction: column;
@@ -1607,13 +1623,20 @@ registerThemingParticipant((_theme, collector) => {
 				display: inline-flex;
 				align-items: center;
 				gap: 2px;
+				/* The row keeps its full width for "Next: …" until the actions
+				   are actually reachable, so the next run is not clipped on a
+				   row nobody is pointing at. */
 				flex: 0 0 auto;
+				width: 0;
+				overflow: hidden;
 				opacity: 0;
 				transition: opacity 120ms ease;
 			}
 
 			.cleanSlate-scheduled-task:hover .cleanSlate-scheduled-actions,
 			.cleanSlate-scheduled-task:focus-within .cleanSlate-scheduled-actions {
+				width: auto;
+				overflow: visible;
 				opacity: 1;
 			}
 

@@ -46,15 +46,64 @@ export function resolveCleanSlateScheduledRunConfiguration(
 	if (!base) {
 		throw new Error('CleanSlate has not loaded your provider settings yet. Open the Agent Manager and try again.');
 	}
+	const provider = (task.provider as ICleanSlateConfiguration['provider']) || base.provider;
+	const model = task.model || providerModel(base.providers, provider) || base.model;
 	return {
 		...base,
-		provider: (task.provider as ICleanSlateConfiguration['provider']) || base.provider,
-		model: task.model || base.model,
+		provider,
+		model,
+		// The runtime reads the model from the provider entry, not from the
+		// top-level field, so a pinned model has to be written to both or the
+		// run silently calls whatever model the chat was using.
+		providers: withProviderModel(base.providers, provider, model),
 		// Read-only by default; the scheduler never widens this itself.
 		editMode: task.permissionMode === 'full' ? 'auto' : 'manual',
 		planMode: false,
 		interactionMode: 'agent'
 	} as ICleanSlateHostedAgentRunRequest['configuration'];
+}
+
+/**
+ * The model a provider entry names.
+ *
+ * Azure OpenAI calls its model a deployment and Bedrock calls it a model id, so
+ * reading only `model` would miss the model of those two providers.
+ */
+function providerModel(
+	providers: ICleanSlateConfiguration['providers'],
+	provider: ICleanSlateConfiguration['provider']
+): string | undefined {
+	const entry = providers?.[provider] as { model?: string; deploymentName?: string; modelId?: string } | undefined;
+	return entry?.model ?? entry?.deploymentName ?? entry?.modelId;
+}
+
+/**
+ * Returns the provider map with `model` pinned on the selected provider.
+ *
+ * A task may name a provider the base configuration has no entry for (for
+ * example a task saved before the person switched providers), so the entry is
+ * created rather than skipped: the run still has to reach the right model.
+ */
+function withProviderModel(
+	providers: ICleanSlateConfiguration['providers'],
+	provider: ICleanSlateConfiguration['provider'],
+	model: string | undefined
+): ICleanSlateConfiguration['providers'] {
+	if (!model) {
+		return providers;
+	}
+	const existing = providers?.[provider];
+	// Azure OpenAI and Bedrock name their model differently, and writing `model`
+	// there would leave the run calling the old deployment or model id.
+	const pinned = provider === 'azureOpenAI'
+		? { deploymentName: model }
+		: provider === 'bedrock'
+			? { modelId: model }
+			: { model };
+	return {
+		...providers,
+		[provider]: { ...existing, ...pinned }
+	} as ICleanSlateConfiguration['providers'];
 }
 
 /**

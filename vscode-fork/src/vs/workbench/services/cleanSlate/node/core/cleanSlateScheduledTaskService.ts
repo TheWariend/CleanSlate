@@ -60,8 +60,9 @@ export interface ICleanSlateScheduledTaskService {
 		projectName?: string;
 		projectRoot?: string;
 		scheduleText: string;
-		provider?: string;
-		model?: string;
+		/** `null` clears the pinned provider/model back to "Current default". */
+		provider?: string | null;
+		model?: string | null;
 		permissionMode: CleanSlateScheduledPermissionMode;
 		paused: boolean;
 	}>): Promise<ICleanSlateScheduledTaskView | undefined>;
@@ -213,7 +214,7 @@ export class CleanSlateScheduledTaskService extends Disposable implements IClean
 
 	async updateTask(taskId: string, input: Partial<{
 		title: string; prompt: string; projectId: string; projectName?: string; projectRoot?: string;
-		scheduleText: string; provider?: string; model?: string; permissionMode: CleanSlateScheduledPermissionMode; paused: boolean;
+		scheduleText: string; provider?: string | null; model?: string | null; permissionMode: CleanSlateScheduledPermissionMode; paused: boolean;
 	}>): Promise<ICleanSlateScheduledTaskView | undefined> {
 		const existing = this.tasks.find(task => task.id === taskId);
 		if (!existing) {
@@ -230,10 +231,11 @@ export class CleanSlateScheduledTaskService extends Disposable implements IClean
 			schedule,
 			scheduleText: input.scheduleText ?? existing.scheduleText,
 			// `in` rather than `??`: choosing "Current default" sends an
-			// explicit undefined, which must clear the pinned model instead of
-			// silently keeping the old one.
-			provider: 'provider' in input ? input.provider : existing.provider,
-			model: 'model' in input ? input.model : existing.model,
+			// explicit null, which must clear the pinned model instead of
+			// silently keeping the old one. Null rather than undefined because
+			// the IPC channel serializes as JSON and drops undefined keys.
+			provider: 'provider' in input ? input.provider ?? undefined : existing.provider,
+			model: 'model' in input ? input.model ?? undefined : existing.model,
 			permissionMode: input.permissionMode ?? existing.permissionMode,
 			paused: input.paused ?? existing.paused,
 			updatedAt: Date.now()

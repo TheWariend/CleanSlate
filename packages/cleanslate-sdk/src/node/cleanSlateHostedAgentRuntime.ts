@@ -300,11 +300,29 @@ export class CleanSlateHostedAgentRuntime {
 		if (!entry || entry.controller.signal.aborted) {
 			return Promise.resolve(false);
 		}
-		// Only an explicit `auto` edit mode approves without a person. A
-		// scheduled run never reaches this branch unless its owner chose it.
+		const scheduled = entry.request.scheduledRun;
+		if (command.kind === 'edit') {
+			// A file edit only asks when the run is a scheduled occurrence whose
+			// owner chose "Ask for approvals". An interactive chat keeps the
+			// behaviour it has outside the scheduler: "Accept edits" applies
+			// edits without a prompt, so asking here would stall every chat.
+			if (!scheduled) {
+				return Promise.resolve(true);
+			}
+			// A scheduled run whose mode is unknown is treated as the strictest
+			// mode rather than as permission to write.
+			return scheduled.permissionMode === 'full' ? Promise.resolve(true) : this.enqueueApproval(entry, sessionId, command);
+		}
+		// Only an explicit `auto` edit mode approves a command without a
+		// person. A scheduled run never reaches this branch unless its owner
+		// chose it.
 		if (entry.request.configuration.editMode === 'auto') {
 			return Promise.resolve(true);
 		}
+		return this.enqueueApproval(entry, sessionId, command);
+	}
+
+	private enqueueApproval(entry: IHostedEntry, sessionId: string, command: { command: string; cwd?: string; reason?: string; kind?: 'command' | 'edit'; paths?: readonly string[] }): Promise<boolean> {
 		return new Promise(resolve => {
 			const request = { ...command, id: randomUUID(), sessionId, createdAt: Date.now() };
 			entry.approvals.set(request.id, { request, resolve });
