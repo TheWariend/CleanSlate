@@ -8,6 +8,7 @@ import { PathOutsideWorkspaceError, buildPathOutsideWorkspaceResult, isUriInIdeW
 import { Range } from '../core/range.js';
 import { CleanSlateFileHistory } from '../services/cleanSlateFileHistory.js';
 import { URI } from '../core/uri.js';
+import { requestCleanSlateMutationApproval } from './cleanSlateMutationApproval.js';
 
 /**
  * Tool: create_multiple_files
@@ -33,6 +34,15 @@ Input: { files: [{path: string, content: string}] }
         const results: Array<{ path: string; added: number; deleted: number; beforeContent: string; afterContent: string; created: boolean }> = [];
         const failed: string[] = [];
         const historyEntryIds: string[] = [];
+
+        const creationApproval = await requestCleanSlateMutationApproval(context, {
+            toolName: createMultipleFilesTool.name,
+            description: `Create ${input.files.length} file(s)`,
+            paths: input.files.map(file => file.path).filter((path): path is string => typeof path === 'string')
+        });
+        if (!creationApproval.ok) {
+            return creationApproval.result;
+        }
 
         for (const file of input.files) {
             const { path, content } = file;

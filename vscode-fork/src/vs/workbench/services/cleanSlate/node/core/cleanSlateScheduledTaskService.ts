@@ -21,6 +21,7 @@ import {
 	CLEANSLATE_SCHEDULED_PERMISSION_MODES,
 	ICleanSlateScheduledRunRecord,
 	ICleanSlateScheduledTask,
+	cleanSlateScheduledSessionId,
 	normalizeCleanSlateScheduledRun,
 	normalizeCleanSlateScheduledTask
 } from '@cleanslate/sdk/services/cleanSlateScheduledTaskService.js';
@@ -131,7 +132,9 @@ export class CleanSlateScheduledTaskService extends Disposable implements IClean
 		/** Latest hosted snapshot for a session, used to detect pending approvals. */
 		private readonly getHostedSnapshot: (sessionId: string) => ICleanSlateThreadSessionUpdate | undefined,
 		/** Resolves when a hosted run settles. */
-		private readonly whenHostedSettled: (sessionId: string) => Promise<void>
+		private readonly whenHostedSettled: (sessionId: string) => Promise<void>,
+		/** Stops a hosted run whose approval budget ran out. */
+		private readonly stopHostedRun: (sessionId: string) => void
 	) {
 		super();
 		this.store = new CleanSlateScheduledTaskFileStore(
@@ -140,12 +143,15 @@ export class CleanSlateScheduledTaskService extends Disposable implements IClean
 		const loaded = this.store.load();
 		this.tasks = loaded.tasks;
 		this.runs = loaded.runs;
+		// A run still marked running belongs to a process that is gone.
+		this.markInterruptedRuns();
 
 		this.runner = this._register(new CleanSlateScheduledTaskRunner({
 			runRequestFactory: task => this.buildRunRequest(task),
 			startHostedRun: request => this.startHostedRun(request),
 			whenRunSettled: sessionId => this.whenHostedSettled(sessionId),
 			getRunSnapshot: sessionId => this.getHostedSnapshot(sessionId),
+			stopHostedRun: sessionId => this.stopHostedRun(sessionId),
 			approvalTimeoutMs: 10 * 60_000,
 			logger: { info: message => this.logService.info(`[CleanSlate scheduled] ${message}`), warn: message => this.logService.warn(`[CleanSlate scheduled] ${message}`) },
 			observer: {
@@ -223,8 +229,11 @@ export class CleanSlateScheduledTaskService extends Disposable implements IClean
 			projectRoot: input.projectRoot ?? existing.projectRoot,
 			schedule,
 			scheduleText: input.scheduleText ?? existing.scheduleText,
-			provider: input.provider ?? existing.provider,
-			model: input.model ?? existing.model,
+			// `in` rather than `??`: choosing "Current default" sends an
+			// explicit undefined, which must clear the pinned model instead of
+			// silently keeping the old one.
+			provider: 'provider' in input ? input.provider : existing.provider,
+			model: 'model' in input ? input.model : existing.model,
 			permissionMode: input.permissionMode ?? existing.permissionMode,
 			paused: input.paused ?? existing.paused,
 			updatedAt: Date.now()
@@ -288,7 +297,9 @@ export class CleanSlateScheduledTaskService extends Disposable implements IClean
 		void dueAt;
 		const configuration = await this.resolveRunConfiguration(task);
 		const sessionTitle = task.title;
-		const sessionId = `scheduled-${task.id}-${randomUUID()}`;
+		// The task id is part of the session id so the host can recover the
+		// task's permission mode for a follow-up message after a restart.
+		const sessionId = cleanSlateScheduledSessionId(task.id, randomUUID());
 		const projectRoot = task.projectRoot ? URI.file(task.projectRoot).toString() : undefined;
 		return {
 			surface: 'agentManager',
@@ -308,8 +319,35 @@ export class CleanSlateScheduledTaskService extends Disposable implements IClean
 				reasoningLevel: (configuration['reasoningLevel'] as ICleanSlateHostedAgentRunRequest['session']['reasoningLevel']) ?? 'minimal'
 			},
 			text: task.prompt,
-			configuration: configuration as unknown as ICleanSlateHostedAgentRunRequest['configuration']
+			configuration: configuration as unknown as ICleanSlateHostedAgentRunRequest['configuration'],
+			// Carried on the request so the host arms the tool gate before the
+			// runtime exists, rather than after the run has already started.
+			scheduledRun: { permissionMode: task.permissionMode }
 		};
+	}
+
+	/**
+	 * A run still marked running was owned by a process that is gone, so it can
+	 * never settle. Recording it as interrupted stops the sidebar from showing
+	 * "Running…" forever after a restart.
+	 */
+	private markInterruptedRuns(): void {
+		let changed = false;
+		this.runs = this.runs.map(run => {
+			if (run.status !== 'running' && run.status !== 'awaiting-approval') {
+				return run;
+			}
+			changed = true;
+			return {
+				...run,
+				status: 'interrupted' as const,
+				finishedAt: run.finishedAt ?? Date.now(),
+				error: 'Interrupted: CleanSlate quit while this run was still going.'
+			};
+		});
+		if (changed) {
+			this.persist();
+		}
 	}
 
 	private appendRun(run: ICleanSlateScheduledRunRecord): void {

@@ -16,11 +16,16 @@ import {
 	CLEANSLATE_SCHEDULE_MIN_RUN_SPACING_MS,
 	ICleanSlateScheduledRunRecord,
 	ICleanSlateScheduledTask,
+	cleanSlateScheduledSessionId,
+	isCleanSlateScheduledSessionId,
 	isCleanSlateScheduledToolAllowed,
 	normalizeCleanSlateScheduledTask,
-	normalizeCleanSlateScheduledRun
+	normalizeCleanSlateScheduledRun,
+	scheduledTaskIdFromSessionId
 } from '../services/cleanSlateScheduledTaskService.js';
 import {
+	CLEANSLATE_SCHEDULE_LATE_TOLERANCE_MS,
+	CLEANSLATE_SCHEDULE_MAX_TIMER_DELAY_MS,
 	CleanSlateScheduledTaskRunner,
 	ICleanSlateScheduledRunOutcome
 } from '../services/cleanSlateScheduledTaskRunner.js';
@@ -54,6 +59,36 @@ test('parses weekly and monthly schedules', () => {
 	assert.equal(everyOtherDay.interval.unit, 'day');
 	assert.equal(everyOtherDay.interval.every, 2);
 	assert.equal(everyOtherDay.interval.at, '22:30');
+});
+
+test('parses a weekday set instead of silently keeping only the first day', () => {
+	const weekdays = parseCleanSlateSchedule('every weekday at 9am');
+	assert.equal(weekdays.interval.unit, 'week');
+	assert.deepEqual(weekdays.interval.weekdays, [1, 2, 3, 4, 5]);
+	const weekend = parseCleanSlateSchedule('every weekend at 10:00');
+	assert.deepEqual(weekend.interval.weekdays, [0, 6]);
+});
+
+test('parses several named weekdays instead of silently keeping only the first', () => {
+	const spec = parseCleanSlateSchedule('every monday and wednesday at 9am');
+	assert.equal(spec.interval.unit, 'week');
+	assert.deepEqual(spec.interval.weekdays, [1, 3]);
+	assert.equal(spec.interval.at, '09:00');
+	// A single named day keeps the single-day shape.
+	const single = parseCleanSlateSchedule('every monday at 9am');
+	assert.equal(single.interval.weekday, 1);
+	assert.equal(single.interval.weekdays, undefined);
+});
+
+test('rejects several times of day instead of silently keeping only the first', () => {
+	assert.throws(() => parseCleanSlateSchedule('every day at 9am and 5pm'), (error: unknown) => {
+		assert.ok(error instanceof CleanSlateScheduleError);
+		assert.match(error.message, /one time of day/i);
+		assert.match(error.message, /09:00/);
+		assert.match(error.message, /17:00/);
+		return true;
+	});
+	assert.throws(() => parseCleanSlateSchedule('every monday at 9:00 and 17:00'), CleanSlateScheduleError);
 });
 
 test('rejects schedules it cannot understand', () => {
@@ -95,6 +130,20 @@ test('computes weekly occurrences on the requested weekday', () => {
 	assert.equal(following.getHours(), 17);
 });
 
+test('computes the next occurrence across a weekday set', () => {
+	const spec = parseCleanSlateSchedule('every monday and wednesday at 9am');
+	// 2026-01-15 is a Thursday, so the next listed day is Monday the 19th.
+	const thursday = new Date(2026, 0, 15, 12, 0, 0, 0);
+	const monday = nextCleanSlateScheduleRun(spec, thursday);
+	assert.equal(monday.getDay(), 1);
+	assert.equal(monday.getDate(), 19);
+	assert.equal(monday.getHours(), 9);
+	// From Monday after 09:00 the next listed day is Wednesday.
+	const wednesday = nextCleanSlateScheduleRun(spec, new Date(2026, 0, 19, 10, 0, 0, 0));
+	assert.equal(wednesday.getDay(), 3);
+	assert.equal(wednesday.getDate(), 21);
+});
+
 test('computes monthly occurrences capped to the month length', () => {
 	const spec = parseCleanSlateSchedule('monthly on the 31st at 6:00');
 	// February 2026 has 28 days.
@@ -110,6 +159,10 @@ test('formats schedules for display', () => {
 	assert.equal(formatCleanSlateSchedule(parseCleanSlateSchedule('every 15 minutes')), 'Every 15 minutes');
 	assert.equal(formatCleanSlateSchedule(parseCleanSlateSchedule('every friday at 17:00')), 'Every Friday at 17:00');
 	assert.equal(formatCleanSlateSchedule(parseCleanSlateSchedule('monthly on the 1st at 8:00')), 'Monthly on the 1st at 08:00');
+	assert.equal(
+		formatCleanSlateSchedule(parseCleanSlateSchedule('every monday and wednesday at 9am')),
+		'Every Monday, Wednesday at 09:00'
+	);
 });
 
 // ---------------------------------------------------------------------------
@@ -178,6 +231,16 @@ test('run records round-trip through normalization', () => {
 	assert.equal(record!.status, 'completed');
 	assert.equal(record!.trigger, 'scheduled');
 	assert.equal(normalizeCleanSlateScheduledRun({ id: 'run-1', taskId: 'task-1', dueAt: 5, status: 'exploded' }), undefined);
+	// A run left running by a process that quit is recorded as interrupted.
+	assert.equal(normalizeCleanSlateScheduledRun({ id: 'run-2', taskId: 'task-1', dueAt: 5, status: 'interrupted' })!.status, 'interrupted');
+});
+
+test('scheduled session ids carry the task id so the mode survives a restart', () => {
+	const sessionId = cleanSlateScheduledSessionId('task-abc', '11111111-2222-3333-4444-555555555555');
+	assert.equal(isCleanSlateScheduledSessionId(sessionId), true);
+	assert.equal(scheduledTaskIdFromSessionId(sessionId), 'task-abc');
+	assert.equal(isCleanSlateScheduledSessionId('chat-1'), false);
+	assert.equal(scheduledTaskIdFromSessionId('chat-1'), undefined);
 });
 
 // ---------------------------------------------------------------------------
@@ -190,32 +253,34 @@ interface IFakeClock {
 }
 
 function fakeClock(startMs: number): IFakeClock {
-	const clock: IFakeClock = { nowMs: startMs, timers: new Map() };
-	return clock;
+	return { nowMs: startMs, timers: new Map() };
 }
 
 function runnerHarness(options: {
 	clock: IFakeClock;
 	task: ICleanSlateScheduledTask;
 	approvalTimeoutMs?: number;
+	approvalPollMs?: number;
 }) {
 	const { clock, task } = options;
 	const records: ICleanSlateScheduledRunRecord[] = [];
 	const startedRequests: ICleanSlateHostedAgentRunRequest[] = [];
+	const stoppedSessions: string[] = [];
 	const outcomes: Array<{ taskId: string; run: ICleanSlateScheduledRunRecord; outcome: ICleanSlateScheduledRunOutcome }> = [];
 	const snapshots = new Map<string, ICleanSlateThreadSessionUpdate>();
-	let settleRun: (() => void) | undefined;
-	let runCounter = 0;
+	const settleResolvers: Array<() => void> = [];
+	let timerCounter = 0;
 
 	const runner = new CleanSlateScheduledTaskRunner({
 		now: () => clock.nowMs,
 		setTimeoutFn: ((callback: () => void, ms?: number) => {
-			const id = `timer-${++runCounter}`;
+			const id = `timer-${++timerCounter}`;
 			clock.timers.set(id, { dueAt: clock.nowMs + (ms ?? 0), fire: () => callback() });
 			return id as unknown as ReturnType<typeof setTimeout>;
 		}) as typeof setTimeout,
 		clearTimeoutFn: ((id: unknown) => { clock.timers.delete(String(id)); }) as typeof clearTimeout,
 		approvalTimeoutMs: options.approvalTimeoutMs,
+		approvalPollMs: options.approvalPollMs,
 		runRequestFactory: (theTask, dueAt) => ({
 			session: { id: `session-${theTask.id}-${dueAt}`, title: theTask.title, savedAt: dueAt, history: [] },
 			text: theTask.prompt,
@@ -231,8 +296,9 @@ function runnerHarness(options: {
 			snapshots.set(request.session.id, update);
 			return update;
 		},
-		whenRunSettled: sessionId => new Promise<void>(resolve => { settleRun = () => resolve(); }),
+		whenRunSettled: () => new Promise<void>(resolve => { settleResolvers.push(resolve); }),
 		getRunSnapshot: sessionId => snapshots.get(sessionId),
+		stopHostedRun: sessionId => { stoppedSessions.push(sessionId); },
 		observer: {
 			onStarted: (theTask, run) => { void theTask; void run; },
 			onSettled: (theTask, run, outcome) => { outcomes.push({ taskId: theTask.id, run, outcome }); }
@@ -265,12 +331,19 @@ function runnerHarness(options: {
 		runner,
 		records,
 		startedRequests,
+		stoppedSessions,
 		outcomes,
-		completeActiveRun: () => { settleRun?.(); },
+		/** Resolves every pending settle promise, as the host does when a turn ends. */
+		completeActiveRun: () => { for (const resolve of settleResolvers.splice(0)) { resolve(); } },
 		advanceTo,
+		latest: () => records.at(-1)!,
 		setSnapshotApprovals: (sessionId: string, approvals: unknown[]) => {
 			const current = snapshots.get(sessionId);
 			if (current) { snapshots.set(sessionId, { ...current, live: { ...current.live!, approvals: approvals as any } }); }
+		},
+		setSnapshotError: (sessionId: string, error: string | undefined) => {
+			const current = snapshots.get(sessionId);
+			if (current) { snapshots.set(sessionId, { ...current, live: { ...current.live!, error } }); }
 		}
 	};
 }
@@ -285,11 +358,119 @@ test('a task fires at its scheduled time while the app is open', async () => {
 		assert.equal(harness.startedRequests.length, 0);
 		await harness.advanceTo(new Date(2026, 0, 16, 2, 0, 0, 0).getTime());
 		assert.equal(harness.startedRequests.length, 1, 'the scheduled occurrence started');
-		assert.equal(harness.records.at(-1)!.status, 'running');
-		assert.equal(harness.records.at(-1)!.trigger, 'scheduled');
+		assert.equal(harness.latest().status, 'running');
+		assert.equal(harness.latest().trigger, 'scheduled');
 		harness.completeActiveRun();
 		await new Promise(resolve => setImmediate(resolve));
-		assert.equal(harness.records.at(-1)!.status, 'completed');
+		assert.equal(harness.latest().status, 'completed');
+	} finally { harness.runner.dispose(); }
+});
+
+test('a repeating task arms the next occurrence after every run', async () => {
+	const clock = fakeClock(new Date(2026, 0, 15, 9, 0, 0, 0).getTime());
+	const task = sampleTask();
+	const harness = runnerHarness({ clock, task });
+	try {
+		harness.runner.scheduleTasks([task]);
+		await harness.advanceTo(new Date(2026, 0, 16, 2, 0, 0, 0).getTime());
+		assert.equal(harness.startedRequests.length, 1);
+		harness.completeActiveRun();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(harness.latest().status, 'completed');
+		// The next night's occurrence must still be armed.
+		await harness.advanceTo(new Date(2026, 0, 17, 2, 0, 0, 0).getTime());
+		assert.equal(harness.startedRequests.length, 2, 'the task ran again the next night');
+		harness.completeActiveRun();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(harness.latest().status, 'completed');
+		// And a third time, so the re-arm is not a one-off.
+		await harness.advanceTo(new Date(2026, 0, 18, 2, 0, 0, 0).getTime());
+		assert.equal(harness.startedRequests.length, 3);
+	} finally { harness.runner.dispose(); }
+});
+
+test('a repeating task arms the next occurrence after a failed run', async () => {
+	const clock = fakeClock(new Date(2026, 0, 15, 9, 0, 0, 0).getTime());
+	const task = sampleTask();
+	const harness = runnerHarness({ clock, task });
+	try {
+		harness.runner.scheduleTasks([task]);
+		await harness.advanceTo(new Date(2026, 0, 16, 2, 0, 0, 0).getTime());
+		const sessionId = harness.latest().sessionId!;
+		harness.setSnapshotError(sessionId, 'API key is missing.');
+		harness.completeActiveRun();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(harness.latest().status, 'failed');
+		await harness.advanceTo(new Date(2026, 0, 17, 2, 0, 0, 0).getTime());
+		assert.equal(harness.startedRequests.length, 2, 'a failed run does not stop the schedule');
+	} finally { harness.runner.dispose(); }
+});
+
+test('a monthly task does not fire immediately when the wait overflows a Node timer', async () => {
+	// 2026-01-02 09:00; the next monthly occurrence is 2026-02-01 08:00, about
+	// 30 days out, which is past the ~24.8 day Node timer limit.
+	const clock = fakeClock(new Date(2026, 0, 2, 9, 0, 0, 0).getTime());
+	const monthly = normalizeCleanSlateScheduledTask({
+		id: 'task-monthly',
+		title: 'Monthly report',
+		prompt: 'Write the monthly report.',
+		projectId: 'workspace-1',
+		schedule: { interval: { unit: 'month', every: 1, at: '08:00', dayOfMonth: 1 } },
+		createdAt: 1
+	})!;
+	const harness = runnerHarness({ clock, task: monthly });
+	try {
+		harness.runner.scheduleTasks([monthly]);
+		// The armed timer is capped, so it cannot overflow and fire at once.
+		const armed = [...clock.timers.values()];
+		assert.equal(armed.length, 1);
+		assert.ok(armed[0].dueAt - clock.nowMs <= CLEANSLATE_SCHEDULE_MAX_TIMER_DELAY_MS);
+		// Firing the capped timer early must not start the run.
+		await harness.advanceTo(armed[0].dueAt);
+		assert.equal(harness.startedRequests.length, 0, 'the capped timer re-checks instead of running');
+		// The real occurrence still fires on the 1st.
+		await harness.advanceTo(new Date(2026, 1, 1, 8, 0, 0, 0).getTime());
+		assert.equal(harness.startedRequests.length, 1);
+		assert.equal(new Date(harness.latest().dueAt).getDate(), 1);
+		assert.equal(new Date(harness.latest().dueAt).getMonth(), 1);
+	} finally { harness.runner.dispose(); }
+});
+
+test('a long run that never asks for approval is not failed by the approval budget', async () => {
+	const clock = fakeClock(new Date(2026, 0, 15, 9, 0, 0, 0).getTime());
+	const task = sampleTask();
+	const harness = runnerHarness({ clock, task, approvalTimeoutMs: 60_000, approvalPollMs: 1_000 });
+	try {
+		await harness.runner.runNow(task);
+		// Eleven minutes pass with no approval pending: the run is still going.
+		await harness.advanceTo(clock.nowMs + 11 * 60_000);
+		assert.equal(harness.latest().status, 'running');
+		assert.equal(harness.stoppedSessions.length, 0, 'a long run is never stopped by the budget');
+		harness.completeActiveRun();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(harness.latest().status, 'completed');
+	} finally { harness.runner.dispose(); }
+});
+
+test('a run due during sleep is recorded as missed instead of running late', async () => {
+	const clock = fakeClock(new Date(2026, 0, 15, 9, 0, 0, 0).getTime());
+	const task = sampleTask();
+	const harness = runnerHarness({ clock, task });
+	try {
+		harness.runner.scheduleTasks([task]);
+		const armed = [...clock.timers.values()];
+		assert.equal(armed.length, 1);
+		// The machine slept through the 02:00 occurrence and woke at 09:00.
+		clock.nowMs = new Date(2026, 0, 16, 9, 0, 0, 0).getTime();
+		assert.ok(clock.nowMs - armed[0].dueAt > CLEANSLATE_SCHEDULE_LATE_TOLERANCE_MS);
+		armed[0].fire();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(harness.startedRequests.length, 0, 'the slept-through occurrence is never started');
+		assert.equal(harness.latest().status, 'missed');
+		assert.match(harness.latest().error ?? '', /asleep/i);
+		// The next occurrence is still armed.
+		await harness.advanceTo(new Date(2026, 0, 17, 2, 0, 0, 0).getTime());
+		assert.equal(harness.startedRequests.length, 1);
 	} finally { harness.runner.dispose(); }
 });
 
@@ -300,10 +481,10 @@ test('run now starts immediately with a manual trigger', async () => {
 	try {
 		await harness.runner.runNow(task);
 		assert.equal(harness.startedRequests.length, 1);
-		assert.equal(harness.records.at(-1)!.trigger, 'manual');
+		assert.equal(harness.latest().trigger, 'manual');
 		harness.completeActiveRun();
 		await new Promise(resolve => setImmediate(resolve));
-		assert.equal(harness.records.at(-1)!.status, 'completed');
+		assert.equal(harness.latest().status, 'completed');
 	} finally { harness.runner.dispose(); }
 });
 
@@ -356,38 +537,38 @@ test('a second occurrence that lands while a run is live is missed, not queued',
 test('a run that needs approval waits and never approves itself, then fails clearly on timeout', async () => {
 	const clock = fakeClock(new Date(2026, 0, 15, 9, 0, 0, 0).getTime());
 	const task = sampleTask({ permissionMode: 'default' });
-	const harness = runnerHarness({ clock, task, approvalTimeoutMs: 60_000 });
+	const harness = runnerHarness({ clock, task, approvalTimeoutMs: 60_000, approvalPollMs: 1_000 });
 	try {
 		await harness.runner.runNow(task);
-		const sessionId = harness.records.at(-1)!.sessionId!;
+		const sessionId = harness.latest().sessionId!;
 		// The run's turn completes but a command still needs a person.
 		harness.setSnapshotApprovals(sessionId, [{ id: 'approval-1', sessionId, command: 'npm test', createdAt: clock.nowMs }]);
 		harness.completeActiveRun();
 		await new Promise(resolve => setImmediate(resolve));
-		let latest = harness.records.at(-1)!;
-		assert.equal(latest.status, 'awaiting-approval');
+		assert.equal(harness.latest().status, 'awaiting-approval');
 		assert.equal(harness.outcomes.at(-1)!.outcome.awaitingApproval, true);
-		// Nobody answers within the wait budget: the run fails clearly.
-		clock.nowMs += 61_000;
-		await harness.advanceTo(clock.nowMs);
-		latest = harness.records.at(-1)!;
-		assert.equal(latest.status, 'failed', `expected the timed-out run to be failed, got ${latest.status}`);
-		assert.match(latest.error ?? '', /approval/i);
+		// Nobody answers within the wait budget: the run fails clearly and the
+		// agent is actually stopped, not left running behind a failed record.
+		await harness.advanceTo(clock.nowMs + 61_000);
+		assert.equal(harness.latest().status, 'failed', `expected the timed-out run to be failed, got ${harness.latest().status}`);
+		assert.match(harness.latest().error ?? '', /approval/i);
+		assert.deepEqual(harness.stoppedSessions, [sessionId], 'the agent is stopped when the budget runs out');
+		assert.equal(harness.runner.isRunning(task.id), false);
 	} finally { harness.runner.dispose(); }
 });
 
 test('the scheduler never decides an approval: a person answering is not the scheduler acting', async () => {
 	const clock = fakeClock(new Date(2026, 0, 15, 9, 0, 0, 0).getTime());
 	const task = sampleTask();
-	const harness = runnerHarness({ clock, task, approvalTimeoutMs: 60_000 });
+	const harness = runnerHarness({ clock, task, approvalTimeoutMs: 60_000, approvalPollMs: 1_000 });
 	try {
 		await harness.runner.runNow(task);
-		const sessionId = harness.records.at(-1)!.sessionId!;
+		const sessionId = harness.latest().sessionId!;
 		// The run's turn ends with a command waiting for a person.
 		harness.setSnapshotApprovals(sessionId, [{ id: 'approval-1', sessionId, command: 'npm test', createdAt: clock.nowMs }]);
 		harness.completeActiveRun();
 		await new Promise(resolve => setImmediate(resolve));
-		assert.equal(harness.records.at(-1)!.status, 'awaiting-approval');
+		assert.equal(harness.latest().status, 'awaiting-approval');
 		// The scheduler takes no action on the pending approval; only a person
 		// can, through the normal approval surface, before the timeout.
 		const decisions = harness.outcomes.filter(entry => entry.outcome.awaitingApproval === false && entry.run.status === 'completed');
@@ -395,6 +576,70 @@ test('the scheduler never decides an approval: a person answering is not the sch
 		// The runner stays active while the wait budget is unspent.
 		assert.equal(harness.runner.isRunning(task.id), true);
 	} finally { harness.runner.dispose(); }
+});
+
+test('a run resumes and finishes once a person answers the approval', async () => {
+	const clock = fakeClock(new Date(2026, 0, 15, 9, 0, 0, 0).getTime());
+	const task = sampleTask({ permissionMode: 'default' });
+	const harness = runnerHarness({ clock, task, approvalTimeoutMs: 60_000, approvalPollMs: 1_000 });
+	try {
+		await harness.runner.runNow(task);
+		const sessionId = harness.latest().sessionId!;
+		harness.setSnapshotApprovals(sessionId, [{ id: 'approval-1', sessionId, command: 'npm test', createdAt: clock.nowMs }]);
+		harness.completeActiveRun();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(harness.latest().status, 'awaiting-approval');
+		// A person answers: the approval disappears and the agent resumes.
+		harness.setSnapshotApprovals(sessionId, []);
+		await harness.advanceTo(clock.nowMs + 2_000);
+		assert.equal(harness.latest().status, 'running', 'the answered run is watched again');
+		harness.completeActiveRun();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(harness.latest().status, 'completed');
+		assert.equal(harness.stoppedSessions.length, 0);
+	} finally { harness.runner.dispose(); }
+});
+
+test('a provider error is recorded as failed with its reason, not as completed', async () => {
+	const clock = fakeClock(new Date(2026, 0, 15, 9, 0, 0, 0).getTime());
+	const task = sampleTask();
+	const harness = runnerHarness({ clock, task });
+	try {
+		await harness.runner.runNow(task);
+		harness.setSnapshotError(harness.latest().sessionId!, 'Sign in to continue.');
+		harness.completeActiveRun();
+		await new Promise(resolve => setImmediate(resolve));
+		assert.equal(harness.latest().status, 'failed');
+		assert.equal(harness.latest().error, 'Sign in to continue.');
+		assert.equal(harness.outcomes.at(-1)!.outcome.failed, true);
+	} finally { harness.runner.dispose(); }
+});
+
+test('a run that cannot start is recorded as failed with the reason', async () => {
+	const clock = fakeClock(new Date(2026, 0, 15, 9, 0, 0, 0).getTime());
+	const task = sampleTask();
+	const records: ICleanSlateScheduledRunRecord[] = [];
+	const runner = new CleanSlateScheduledTaskRunner({
+		now: () => clock.nowMs,
+		setTimeoutFn: ((callback: () => void, ms?: number) => {
+			const id = `timer-${Math.random()}`;
+			clock.timers.set(id, { dueAt: clock.nowMs + (ms ?? 0), fire: () => callback() });
+			return id as unknown as ReturnType<typeof setTimeout>;
+		}) as typeof setTimeout,
+		clearTimeoutFn: ((id: unknown) => { clock.timers.delete(String(id)); }) as typeof clearTimeout,
+		runRequestFactory: () => { throw new Error('No configuration is available for scheduled runs.'); },
+		startHostedRun: () => { throw new Error('unreachable'); },
+		records: {
+			append: run => { records.push(run); },
+			update: run => { records.push(run); },
+			listForTask: () => records
+		}
+	});
+	try {
+		await runner.runNow(task);
+		assert.equal(records.at(-1)!.status, 'failed');
+		assert.match(records.at(-1)!.error ?? '', /No configuration is available/);
+	} finally { runner.dispose(); }
 });
 
 test('the minimum run spacing suppresses rapid-fire scheduled duplicates', async () => {

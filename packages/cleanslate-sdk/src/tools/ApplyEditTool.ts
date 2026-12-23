@@ -12,6 +12,7 @@ import { CleanSlateEditService, CleanSlatePlannedEdit, CleanSlateStructuredEdit 
 import { CleanSlateDiffService } from '../services/cleanSlateDiffService.js';
 import { canonicalizeStructuredEdits } from './structuredEditCanonicalizer.js';
 import { CleanSlateFileHistory } from '../services/cleanSlateFileHistory.js';
+import { requestCleanSlateMutationApproval } from './cleanSlateMutationApproval.js';
 
 export interface ApplyEditInput {
     file_path?: string;
@@ -184,6 +185,15 @@ export const applyEditTool: CleanSlateTool = {
             if (!commitReadGuard.ok) {
                 markerRefreshWaiter.dispose();
                 return commitReadGuard.result;
+            }
+            const editApproval = await requestCleanSlateMutationApproval(context, {
+                toolName: applyEditTool.name,
+                description: `Edit ${requestedPath}`,
+                paths: [uri.fsPath]
+            });
+            if (!editApproval.ok) {
+                markerRefreshWaiter.dispose();
+                return editApproval.result;
             }
             try {
                 model.pushStackElement(); // Create undo point

@@ -6,6 +6,7 @@
 import { createDecorator } from '../../../../../platform/instantiation/common/instantiation.js';
 import type {
 	ICleanSlateArtifactService as ICleanSlateArtifactServiceShape,
+	ICleanSlateConfiguration as ICleanSlateConfigurationShape,
 	ICleanSlateConfigurationService as ICleanSlateConfigurationServiceShape,
 	ICleanSlateContextService as ICleanSlateContextServiceShape,
 	ICleanSlateEditCodeService as ICleanSlateEditCodeServiceShape,
@@ -99,5 +100,12 @@ export interface ICleanSlateMainService extends ICleanSlateMainServiceShape {
 	deleteScheduledTask(taskId: string): Promise<boolean>;
 	runScheduledTaskNow(taskId: string): Promise<void>;
 	listScheduledTaskRuns(taskId: string): Promise<readonly import('@cleanslate/sdk/services/cleanSlateScheduledTaskService.js').ICleanSlateScheduledRunRecord[]>;
+	/**
+	 * Hands the main process the same resolved provider configuration an
+	 * interactive chat uses. Settings and secrets live in the renderer, so the
+	 * main process cannot read them itself; it keeps this in memory only and
+	 * never writes it to the scheduled tasks file, logs or run records.
+	 */
+	setScheduledRunConfiguration(configuration: ICleanSlateConfigurationShape): Promise<void>;
 }
 export const ICleanSlateMainService = createDecorator<ICleanSlateMainService>('cleanSlateMainService');

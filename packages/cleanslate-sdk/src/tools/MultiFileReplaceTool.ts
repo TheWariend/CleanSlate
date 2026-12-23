@@ -11,6 +11,7 @@ import { canonicalizeStructuredEdits } from './structuredEditCanonicalizer.js';
 import { CleanSlateFileHistory, CleanSlateFileHistoryEntry } from '../services/cleanSlateFileHistory.js';
 import { URI } from '../core/uri.js';
 import { ApplyEditInput, assessRewriteScope, CleanSlateRewriteAssessment, getFileMtime, normalizeApplyEditRequest, resolveSafeExpectedVersionId, validateReadBeforeEdit, validateSourceCodeRangeEditBudget } from './ApplyEditTool.js';
+import { requestCleanSlateMutationApproval } from './cleanSlateMutationApproval.js';
 
 interface MultiFileStructuredEditRequest extends ApplyEditInput { }
 
@@ -323,6 +324,17 @@ export const multiFileReplaceTool: CleanSlateTool = {
         }
 
         if (context.bulkEditService) {
+            const bulkApproval = await requestCleanSlateMutationApproval(context, {
+                toolName: multiFileReplaceTool.name,
+                description: `Edit ${plannedFiles.length} file(s)`,
+                paths: plannedFiles.map(file => file.uri.fsPath)
+            });
+            if (!bulkApproval.ok) {
+                for (const waiter of markerWaiters.values()) {
+                    waiter.dispose();
+                }
+                return bulkApproval.result;
+            }
             const applyResult = await context.bulkEditService.applyTextEdits(workspaceEdits, {
                 label: 'CleanSlate multi-file edit',
                 respectAutoSaveConfig: false

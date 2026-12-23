@@ -12,6 +12,23 @@ import {
 } from './cleanSlateScheduledTaskService.js';
 import { formatCleanSlateSchedule, missedCleanSlateScheduleRuns, nextCleanSlateScheduleRun } from './cleanSlateSchedule.js';
 
+/**
+ * Node timers overflow past 2^31-1 ms (about 24.8 days) and fire immediately,
+ * which would make a monthly task run the moment it is saved. Long waits are
+ * therefore capped and re-checked when the timer fires.
+ */
+export const CLEANSLATE_SCHEDULE_MAX_TIMER_DELAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How late a timer may fire and still count as on time. A timer that fires
+ * much later than it was armed for means the machine was asleep, so the
+ * occurrence is recorded as missed instead of being run late.
+ */
+export const CLEANSLATE_SCHEDULE_LATE_TOLERANCE_MS = 60_000;
+
+/** How often a waiting run re-checks whether an approval is pending. */
+export const CLEANSLATE_SCHEDULE_APPROVAL_POLL_MS = 1_000;
+
 /** How a run request is shaped before being handed to the hosted agent host. */
 export interface ICleanSlateScheduledRunRequestFactory {
 	/**
@@ -56,9 +73,13 @@ export interface ICleanSlateScheduledTaskRunnerOptions {
 	readonly clearTimeoutFn?: typeof clearTimeout;
 	/**
 	 * How long a scheduled run waits for a person to answer an approval before
-	 * it is recorded as failed. A scheduled run never approves itself.
+	 * it is recorded as failed. A scheduled run never approves itself. The
+	 * budget only runs while an approval is actually pending, so a long run
+	 * that never asks for anything is not failed by it.
 	 */
 	readonly approvalTimeoutMs?: number;
+	/** How often a waiting run re-checks for a pending approval. */
+	readonly approvalPollMs?: number;
 	/** Builds the hosted run request for an occurrence. */
 	readonly runRequestFactory: ICleanSlateScheduledRunRequestFactory;
 	/** Starts the hosted run; returns the host's accepted snapshot. */
@@ -67,6 +88,11 @@ export interface ICleanSlateScheduledTaskRunnerOptions {
 	readonly whenRunSettled?: (sessionId: string) => Promise<void>;
 	/** Latest known snapshot for a session, used to detect waiting approvals. */
 	readonly getRunSnapshot?: (sessionId: string) => ICleanSlateThreadSessionUpdate | undefined;
+	/**
+	 * Stops a run that spent its approval budget. Without this the agent would
+	 * keep running after the run was recorded as failed.
+	 */
+	readonly stopHostedRun?: (sessionId: string) => void;
 	readonly observer?: ICleanSlateScheduledRunObserver;
 	readonly logger?: { info(message: string): void; warn(message: string): void };
 	/** Run bookkeeping owned by the host process. */
@@ -92,6 +118,7 @@ export class CleanSlateScheduledTaskRunner {
 	private readonly setTimeoutFn: typeof setTimeout;
 	private readonly clearTimeoutFn: typeof clearTimeout;
 	private readonly approvalTimeoutMs: number;
+	private readonly approvalPollMs: number;
 	private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
 	private readonly activeRuns = new Map<string, IActiveRunState>();
 	private disposed = false;
@@ -102,6 +129,7 @@ export class CleanSlateScheduledTaskRunner {
 		this.setTimeoutFn = options.setTimeoutFn ?? setTimeout;
 		this.clearTimeoutFn = options.clearTimeoutFn ?? clearTimeout;
 		this.approvalTimeoutMs = options.approvalTimeoutMs ?? 10 * 60_000;
+		this.approvalPollMs = options.approvalPollMs ?? CLEANSLATE_SCHEDULE_APPROVAL_POLL_MS;
 	}
 
 	/**
@@ -121,13 +149,23 @@ export class CleanSlateScheduledTaskRunner {
 		}
 	}
 
+	/** The newest definition of a task this runner knows about. */
+	private currentTask(task: ICleanSlateScheduledTask): ICleanSlateScheduledTask {
+		return this.lastTasks.find(candidate => candidate.id === task.id && candidate.updatedAt > task.updatedAt) ?? task;
+	}
+
+	/** The newest definition of a task, looked up by id. */
+	private taskById(taskId: string): ICleanSlateScheduledTask | undefined {
+		return this.lastTasks.find(candidate => candidate.id === taskId);
+	}
+
 	private scheduleTask(task: ICleanSlateScheduledTask): void {
 		const previous = this.timers.get(task.id);
 		if (previous !== undefined) {
 			this.clearTimeoutFn(previous);
 			this.timers.delete(task.id);
 		}
-		if (task.paused) {
+		if (task.paused || this.disposed) {
 			return;
 		}
 		const nowMs = this.now();
@@ -137,10 +175,23 @@ export class CleanSlateScheduledTaskRunner {
 		if (dueAt <= nowMs) {
 			return;
 		}
+		const delay = Math.min(Math.max(0, dueAt - nowMs), CLEANSLATE_SCHEDULE_MAX_TIMER_DELAY_MS);
 		const timer = this.setTimeoutFn(() => {
 			this.timers.delete(task.id);
-			void this.fire(task, dueAt, 'scheduled');
-		}, Math.max(0, dueAt - nowMs));
+			const firedAt = this.now();
+			if (firedAt < dueAt) {
+				// The wait was capped; the occurrence is not due yet.
+				this.scheduleTask(this.currentTask(task));
+				return;
+			}
+			if (firedAt - dueAt > CLEANSLATE_SCHEDULE_LATE_TOLERANCE_MS) {
+				// The machine slept through the occurrence. Record it as missed
+				// rather than running it late, then arm the next one.
+				this.recordLateMiss(this.currentTask(task), dueAt, firedAt);
+				return;
+			}
+			void this.fire(this.currentTask(task), dueAt, 'scheduled');
+		}, delay);
 		this.timers.set(task.id, timer);
 	}
 
@@ -219,9 +270,23 @@ export class CleanSlateScheduledTaskRunner {
 		}
 		this.timers.clear();
 		for (const active of this.activeRuns.values()) {
-			this.clearTimeoutFn(active.approvalTimer);
+			this.clearApprovalWatch(active);
 		}
 		this.activeRuns.clear();
+	}
+
+	/**
+	 * A timer fired far later than it was armed for: the machine was asleep.
+	 * The occurrence is recorded as missed and the next one is armed.
+	 */
+	private recordLateMiss(task: ICleanSlateScheduledTask, dueAt: number, firedAt: number): void {
+		const record = this.appendRecord(task, dueAt, 'scheduled', {
+			status: 'missed',
+			finishedAt: firedAt,
+			error: `Missed run: the computer was asleep at ${new Date(dueAt).toLocaleString()}.`
+		});
+		this.options.observer?.onSettled?.(task, record, { failed: false, awaitingApproval: false, error: record.error });
+		this.scheduleTask(this.currentTask(task));
 	}
 
 	private async fire(task: ICleanSlateScheduledTask, dueAt: number, trigger: 'scheduled' | 'manual'): Promise<void> {
@@ -229,7 +294,7 @@ export class CleanSlateScheduledTaskRunner {
 			return;
 		}
 		// A newer definition may have replaced the one the caller held.
-		const currentTask = this.lastTasks.find(candidate => candidate.id === task.id && candidate.updatedAt > task.updatedAt) ?? task;
+		const currentTask = this.currentTask(task);
 		if (trigger === 'scheduled' && currentTask.paused) {
 			return;
 		}
@@ -240,12 +305,16 @@ export class CleanSlateScheduledTaskRunner {
 				error: 'Missed run: the previous run of this task was still in progress.'
 			});
 			this.options.observer?.onSettled?.(currentTask, record, { failed: false, awaitingApproval: false, error: record.error });
+			this.scheduleTask(this.currentTask(currentTask));
 			return;
 		}
 		if (trigger === 'scheduled') {
 			const lastRuns = this.options.records.listForTask(currentTask.id);
 			const mostRecentStart = Math.max(0, ...lastRuns.map(run => run.startedAt ?? 0));
 			if (mostRecentStart > 0 && this.now() - mostRecentStart < CLEANSLATE_SCHEDULE_MIN_RUN_SPACING_MS) {
+				// Too soon after the previous run; the next occurrence still has
+				// to be armed or the task would never fire again.
+				this.scheduleTask(this.currentTask(currentTask));
 				return;
 			}
 		}
@@ -276,17 +345,102 @@ export class CleanSlateScheduledTaskRunner {
 		const run = this.appendRecord(currentTask, dueAt, trigger, { status: 'running', sessionId });
 		const active: IActiveRunState = {
 			taskId: currentTask.id,
+			task: currentTask,
 			run,
 			sessionId,
-			onApprovalTimeout: () => this.settleRun(currentTask, active, { failed: true, awaitingApproval: false, status: 'failed', error: 'Failed run: the scheduled run needed approval and nobody answered in time.' })
+			onApprovalTimeout: () => this.expireApproval(currentTask, active)
 		};
-		active.approvalTimer = this.setTimeoutFn(() => active.onApprovalTimeout(), this.approvalTimeoutMs);
 		this.activeRuns.set(currentTask.id, active);
 		this.options.observer?.onStarted?.(currentTask, run, accepted);
 
-		// The approval timer stays armed across the run: a scheduled run never
-		// approves itself, so waiting is only bounded by this timeout.
+		// The approval budget is armed by the poll below, and only once an
+		// approval is actually pending: a long run that never asks for
+		// anything must not be failed by it.
+		this.watchApprovals(active);
 		void this.whenSettled(currentTask, active);
+	}
+
+	/**
+	 * Watches a live run for a pending approval. The wait budget starts when
+	 * the approval appears and is cleared as soon as it is answered.
+	 */
+	private watchApprovals(active: IActiveRunState): void {
+		const poll = () => {
+			if (this.activeRuns.get(active.taskId) !== active || this.disposed) {
+				return;
+			}
+			const pending = this.pendingApprovals(active);
+			if (pending.length) {
+				if (active.approvalTimer === undefined) {
+					active.approvalTimer = this.setTimeoutFn(() => active.onApprovalTimeout(), this.approvalTimeoutMs);
+				}
+				if (active.run.status !== 'awaiting-approval') {
+					active.run = { ...active.run, status: 'awaiting-approval' };
+					this.options.records.update(active.run);
+					this.options.observer?.onSettled?.(this.taskById(active.taskId) ?? active.task, active.run, {
+						failed: false,
+						awaitingApproval: true,
+						error: 'The scheduled run is waiting for approval.'
+					});
+				}
+			} else {
+				if (active.approvalTimer !== undefined) {
+					// Answered: the budget stops counting.
+					this.clearTimeoutFn(active.approvalTimer);
+					active.approvalTimer = undefined;
+				}
+				if (active.run.status === 'awaiting-approval') {
+					// A person answered and the agent resumed in a new turn, so
+					// the run has to be watched for its ending again.
+					active.run = { ...active.run, status: 'running' };
+					this.options.records.update(active.run);
+					void this.whenSettled(this.taskById(active.taskId) ?? active.task, active);
+				}
+			}
+			active.approvalWatch = this.setTimeoutFn(poll, this.approvalPollMs);
+		};
+		active.approvalWatch = this.setTimeoutFn(poll, this.approvalPollMs);
+	}
+
+	private pendingApprovals(active: IActiveRunState): readonly unknown[] {
+		if (!active.sessionId) {
+			return [];
+		}
+		return this.options.getRunSnapshot?.(active.sessionId)?.live?.approvals ?? [];
+	}
+
+	private clearApprovalWatch(active: IActiveRunState): void {
+		if (active.approvalTimer !== undefined) {
+			this.clearTimeoutFn(active.approvalTimer);
+			active.approvalTimer = undefined;
+		}
+		if (active.approvalWatch !== undefined) {
+			this.clearTimeoutFn(active.approvalWatch);
+			active.approvalWatch = undefined;
+		}
+	}
+
+	/**
+	 * The approval budget ran out. The run is recorded as failed and the agent
+	 * is stopped, so it cannot keep working after the record says it failed.
+	 */
+	private expireApproval(task: ICleanSlateScheduledTask, active: IActiveRunState): void {
+		if (this.activeRuns.get(task.id) !== active) {
+			return;
+		}
+		if (active.sessionId) {
+			try {
+				this.options.stopHostedRun?.(active.sessionId);
+			} catch (error) {
+				this.options.logger?.warn(`Unable to stop the scheduled run: ${errorMessage(error)}`);
+			}
+		}
+		this.settleRun(task, active, {
+			failed: true,
+			awaitingApproval: false,
+			status: 'failed',
+			error: 'Failed run: the scheduled run needed approval and nobody answered in time.'
+		});
 	}
 
 	private async whenSettled(task: ICleanSlateScheduledTask, active: IActiveRunState): Promise<void> {
@@ -302,8 +456,9 @@ export class CleanSlateScheduledTaskRunner {
 		const snapshot = this.options.getRunSnapshot?.(active.sessionId!);
 		const awaitingApproval = (snapshot?.live?.approvals?.length ?? 0) > 0;
 		if (awaitingApproval) {
-			// The run finished its turn but a command still needs a person. The
-			// record shows it is waiting; the approval timer decides the ending.
+			// The run finished its turn but an approval still needs a person.
+			// The record shows it is waiting; the approval budget decides the
+			// ending, so the run stays active.
 			this.settleRun(task, active, {
 				failed: false,
 				awaitingApproval: true,
@@ -311,6 +466,18 @@ export class CleanSlateScheduledTaskRunner {
 				summary: summarizeSnapshot(snapshot),
 				error: 'The scheduled run is waiting for approval.',
 				keepActive: true
+			});
+			return;
+		}
+		// A provider error or a missing credential surfaces on the live view.
+		// Without this the host's catch would settle the run as completed.
+		const failure = snapshot?.live?.error;
+		if (failure) {
+			this.settleRun(task, active, {
+				failed: true,
+				awaitingApproval: false,
+				status: 'failed',
+				error: failure
 			});
 			return;
 		}
@@ -332,7 +499,7 @@ export class CleanSlateScheduledTaskRunner {
 		keepActive?: boolean;
 	}): void {
 		if (!outcome.keepActive) {
-			this.clearTimeoutFn(active.approvalTimer);
+			this.clearApprovalWatch(active);
 			this.activeRuns.delete(task.id);
 		}
 		const finalRun: ICleanSlateScheduledRunRecord = {
@@ -342,8 +509,14 @@ export class CleanSlateScheduledTaskRunner {
 			summary: outcome.summary,
 			error: outcome.error
 		};
+		active.run = finalRun;
 		this.options.records.update(finalRun);
 		this.options.observer?.onSettled?.(task, finalRun, outcome);
+		if (!outcome.keepActive) {
+			// Every ending re-arms the next occurrence, including a failed or
+			// skipped one, or the task would only ever run once.
+			this.scheduleTask(this.currentTask(task));
+		}
 	}
 
 	private failBeforeStart(task: ICleanSlateScheduledTask, dueAt: number, trigger: 'scheduled' | 'manual', message: string): void {
@@ -354,6 +527,7 @@ export class CleanSlateScheduledTaskRunner {
 			error: message
 		});
 		this.options.observer?.onSettled?.(task, record, { failed: true, awaitingApproval: false, error: message });
+		this.scheduleTask(this.currentTask(task));
 	}
 
 	private appendRecord(
@@ -382,9 +556,14 @@ export class CleanSlateScheduledTaskRunner {
 
 interface IActiveRunState {
 	readonly taskId: string;
-	readonly run: ICleanSlateScheduledRunRecord;
+	/** The definition the run started from, used when the task is gone. */
+	readonly task: ICleanSlateScheduledTask;
+	run: ICleanSlateScheduledRunRecord;
 	readonly sessionId?: string;
+	/** Armed only while an approval is pending. */
 	approvalTimer?: ReturnType<typeof setTimeout>;
+	/** Re-checks whether an approval is pending. */
+	approvalWatch?: ReturnType<typeof setTimeout>;
 	onApprovalTimeout: () => void;
 }
 

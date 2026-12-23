@@ -66,6 +66,8 @@ export interface ICleanSlateNodeAgentRuntimeOptions {
 	/** Child runtimes share the parent's desktop browser without owning its lifetime. */
 	disposeBrowserAutomationService?: boolean;
 	approveCommand?: (request: { command: string; cwd?: string; reason?: string }) => Promise<boolean>;
+	/** Asks a person to approve a file mutation. Inherited by worker agents. */
+	approveToolEdit?: (request: { description: string; reason?: string; paths?: readonly string[] }) => Promise<boolean>;
 	onProgress?: (event: { type: string; [key: string]: any }) => void;
 	/** Desktop hosts present artifacts in their own views instead of an external viewer. */
 	onArtifact?: (artifact: { id: string; type: string; content: string; metadata?: any }) => void;
@@ -309,6 +311,7 @@ export class CleanSlateNodeAgentRuntime {
 			cleanSlateService,
 			contextService: this.contextService,
 			approveCommand: options.approveCommand,
+			approveToolEdit: options.approveToolEdit,
 			approveTool: options.approveTool,
 			onProgress: options.onProgress
 		});

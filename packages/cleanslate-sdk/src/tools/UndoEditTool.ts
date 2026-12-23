@@ -7,6 +7,7 @@ import { CleanSlateTool, CleanSlateToolContext } from './types.js';
 import { PathOutsideWorkspaceError, buildPathOutsideWorkspaceResult, isUriInIdeWorkspace, resolvePathToUriForMutationAsync } from './utils.js';
 import { CleanSlateFileHistory } from '../services/cleanSlateFileHistory.js';
 import { URI } from '../core/uri.js';
+import { requestCleanSlateMutationApproval } from './cleanSlateMutationApproval.js';
 
 export const undoEditTool: CleanSlateTool = {
     name: 'undo_edit',
@@ -30,6 +31,14 @@ export const undoEditTool: CleanSlateTool = {
         }
 
         try {
+            const undoApproval = await requestCleanSlateMutationApproval(context, {
+                toolName: undoEditTool.name,
+                description: `Undo the last edit to ${input.path}`,
+                paths: [uri.fsPath]
+            });
+            if (!undoApproval.ok) {
+                return undoApproval.result;
+            }
             // Only the visual, editor-based undo may reveal the file. For a
             // cross-project Agent Manager session the editor services are global
             // workbench singletons, so opening the file here would surface it as a

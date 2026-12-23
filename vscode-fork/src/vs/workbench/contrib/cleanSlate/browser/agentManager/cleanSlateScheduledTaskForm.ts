@@ -11,6 +11,11 @@ import { localize } from '../../../../../nls.js';
 import { CLEANSLATE_ACTION_BUTTON_STYLES, createCleanSlateActionButton } from '../cleanSlateActionButton.js';
 import { ICleanSlateScheduledTaskView, ICreateScheduledTaskInput } from '../../../../services/cleanSlate/common/core/cleanSlateScheduledTaskProtocol.js';
 import { CleanSlateScheduledPermissionMode } from '@cleanslate/sdk/services/cleanSlateScheduledTaskService.js';
+import {
+	formatCleanSlateSchedule,
+	nextCleanSlateScheduleRun,
+	parseCleanSlateSchedule
+} from '@cleanslate/sdk/services/cleanSlateSchedule.js';
 
 export interface IScheduledTaskFormProjectOption {
 	readonly id: string;
@@ -55,6 +60,7 @@ const SCHEDULE_EXAMPLES = [
 export class CleanSlateScheduledTaskFormDialog extends Disposable {
 
 	private readonly dialog: HTMLDialogElement;
+	private promptInput: HTMLTextAreaElement | undefined;
 	private disposed = false;
 
 	constructor(parent: HTMLElement, private readonly options: ICleanSlateScheduledTaskFormOptions) {
@@ -67,6 +73,9 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 		this.render();
 		this.registerDisposables(this.dialog);
 		this.dialog.showModal();
+		// showModal() focuses the first focusable element in the dialog. The
+		// prompt is what the person came here to write, so start there.
+		this.promptInput?.focus();
 	}
 
 	private render(): void {
@@ -76,13 +85,6 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 		heading.textContent = this.options.task
 			? localize('cleanSlate.scheduled.editTask', 'Edit scheduled task')
 			: localize('cleanSlate.scheduled.newTaskTitle', 'New scheduled task');
-		const close = createCleanSlateActionButton(header, {
-			label: localize('cleanSlate.scheduled.cancel', 'Cancel'),
-			action: () => this.close(),
-			variant: 'secondary'
-		});
-		close.classList.add('cs-scheduled-close');
-		close.setAttribute('aria-label', localize('cleanSlate.scheduled.close', 'Close'));
 
 		const content = dom.append(this.dialog, dom.$('.cs-scheduled-content'));
 
@@ -94,6 +96,7 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 		prompt.value = this.options.task?.prompt ?? '';
 		prompt.placeholder = localize('cleanSlate.scheduled.promptPlaceholder', 'Run the tests and summarize failures.');
 		prompt.required = true;
+		this.promptInput = prompt;
 
 		// Project ------------------------------------------------------------
 		const projectLabel = dom.append(content, dom.$('label.cs-scheduled-field'));
@@ -125,12 +128,47 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 		// Schedule -----------------------------------------------------------
 		const scheduleLabel = dom.append(content, dom.$('label.cs-scheduled-field'));
 		scheduleLabel.textContent = localize('cleanSlate.scheduled.scheduleLabel', 'Schedule');
-		const schedule = dom.append(scheduleLabel, dom.$('input[type=text]')) as HTMLInputElement;
+		const schedule = dom.append(scheduleLabel, dom.$('input')) as HTMLInputElement;
+		schedule.type = 'text';
+		// The label also holds the hint and the understood-schedule note, so name
+		// the field explicitly instead of letting them run together.
+		schedule.setAttribute('aria-label', localize('cleanSlate.scheduled.scheduleLabel', 'Schedule'));
 		schedule.value = this.options.task?.scheduleText ?? '';
 		schedule.placeholder = SCHEDULE_EXAMPLES.join(' · ');
 		schedule.required = true;
+		// Shows what CleanSlate understood and when it will next run, before
+		// anything is saved, so a misread schedule is visible immediately.
+		const understood = dom.append(scheduleLabel, dom.$('small.cs-scheduled-understood'));
+		understood.setAttribute('role', 'status');
 		const hint = dom.append(scheduleLabel, dom.$('small'));
 		hint.textContent = localize('cleanSlate.scheduled.scheduleHint', 'Runs fire while CleanSlate is open. A run missed while it was closed is shown as missed, never run late.');
+
+		const describeSchedule = (): boolean => {
+			const text = schedule.value.trim();
+			if (!text) {
+				understood.textContent = '';
+				understood.classList.remove('cs-scheduled-understood-error');
+				return false;
+			}
+			try {
+				const spec = parseCleanSlateSchedule(text);
+				const next = nextCleanSlateScheduleRun(spec, new Date());
+				understood.textContent = localize(
+					'cleanSlate.scheduled.understood',
+					'{0} · next run {1}',
+					formatCleanSlateSchedule(spec),
+					next.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+				);
+				understood.classList.remove('cs-scheduled-understood-error');
+				return true;
+			} catch (error) {
+				understood.textContent = error instanceof Error ? error.message : String(error);
+				understood.classList.add('cs-scheduled-understood-error');
+				return false;
+			}
+		};
+		schedule.oninput = () => { describeSchedule(); };
+		describeSchedule();
 
 		// Permissions --------------------------------------------------------
 		const permissionsLabel = dom.append(content, dom.$('.cs-scheduled-field'));
@@ -145,8 +183,7 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 			const copy = dom.append(row, dom.$('.cs-scheduled-permission-copy'));
 			dom.append(copy, dom.$('strong')).textContent = candidate.label;
 			dom.append(copy, dom.$('small')).textContent = candidate.description;
-			const radio = dom.append(row, dom.$('span.cs-scheduled-radio'));
-			void radio;
+			dom.append(row, dom.$('span.cs-scheduled-radio'));
 			row.onclick = () => {
 				permissionMode = candidate.mode;
 				for (const sibling of permissions.querySelectorAll('button.cs-scheduled-permission')) {
@@ -159,12 +196,12 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 		const footer = dom.append(this.dialog, dom.$('.cs-scheduled-footer'));
 		const status = dom.append(footer, dom.$('small.cs-scheduled-status'));
 		status.textContent = '';
-		const cancel = createCleanSlateActionButton(footer, {
+		// The only Cancel in the dialog: the header used to carry a second one.
+		createCleanSlateActionButton(footer, {
 			label: localize('cleanSlate.scheduled.cancel', 'Cancel'),
 			action: () => this.close(),
 			variant: 'secondary'
 		});
-		void cancel;
 		const submit = createCleanSlateActionButton(footer, {
 			label: this.options.task
 				? localize('cleanSlate.scheduled.save', 'Save task')
@@ -174,6 +211,10 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 				const scheduleValue = schedule.value.trim();
 				if (!promptValue || !scheduleValue) {
 					status.textContent = localize('cleanSlate.scheduled.needPromptAndSchedule', 'A prompt and a schedule are required.');
+					return;
+				}
+				if (!describeSchedule()) {
+					status.textContent = localize('cleanSlate.scheduled.fixSchedule', 'CleanSlate could not read that schedule. See the note under the field.');
 					return;
 				}
 				const selectedProject = projects.find(option => option.id === project.value);
@@ -187,8 +228,11 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 						projectName: selectedProject?.label,
 						projectRoot: selectedProject?.folderPath,
 						scheduleText: scheduleValue,
-						provider: selectedModel?.provider ?? this.options.currentProvider,
-						model: model.value || undefined,
+						// Both keys are always present: choosing "Current default"
+						// sends undefined so the saved model is cleared rather
+						// than silently kept.
+						provider: selectedModel?.provider,
+						model: selectedModel?.model,
 						permissionMode
 					});
 					this.close();
@@ -199,8 +243,6 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 			variant: 'primary'
 		});
 		submit.setAttribute('data-testid', 'scheduled-task-submit');
-		void submit;
-		prompt.focus();
 	}
 
 	private registerDisposables(dialog: HTMLDialogElement): void {
@@ -243,12 +285,13 @@ const formStyles = `
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-header { display:flex; align-items:center; gap:12px; padding:28px 28px 20px; }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-header h2 { margin:0; font-size:22px; line-height:1.25; letter-spacing:-.5px; font-weight:550; flex:1; }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-header > .codicon { font-size:22px; color:var(--muted); }
-	.cleanSlate-scheduled-task-dialog .cs-scheduled-close { margin-left:auto; }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-content { box-sizing:border-box; padding:0 28px 12px; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:grid; gap:16px; }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-field { display:grid; gap:6px; font-size:12px; color:var(--muted); }
 	.cleanSlate-scheduled-task-dialog textarea, .cleanSlate-scheduled-task-dialog input, .cleanSlate-scheduled-task-dialog select { box-sizing:border-box; width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--vscode-input-background); color:var(--vscode-input-foreground); font:inherit; }
 	.cleanSlate-scheduled-task-dialog textarea:focus-visible, .cleanSlate-scheduled-task-dialog input:focus-visible, .cleanSlate-scheduled-task-dialog select:focus-visible { outline:2px solid var(--vscode-focusBorder); outline-offset:1px; }
 	.cleanSlate-scheduled-task-dialog small { font-size:11px; line-height:1.5; color:var(--muted); }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-understood:not(:empty) { color:var(--vscode-foreground); }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-understood-error:not(:empty) { color:var(--vscode-errorForeground); }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-permissions { display:grid; gap:8px; }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-permission { display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:transparent; color:inherit; cursor:pointer; text-align:left; font:inherit; }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-permission:hover { background:var(--fill); }

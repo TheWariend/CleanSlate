@@ -358,6 +358,12 @@ export interface ICleanSlateThreadSessionUpdate {
         readonly browser?: { readonly viewId: string; readonly url: string; readonly title: string };
         readonly surface?: 'ide' | 'agentManager';
         readonly childAgentEvents?: readonly { sequence: number; event: ICleanSlateChildAgentEvent }[];
+        /**
+         * Why the last turn failed, when it did. An unattended caller has no
+         * transcript to read, so a provider error or a missing credential has
+         * to be visible here for the run to be recorded as failed.
+         */
+        readonly error?: string;
     };
     /** View requests are routed to the execution owner and are never persisted. */
     readonly request?: 'sync' | 'stop' | 'approve' | 'reject' | 'rejectPlan' | 'cancelChild';
@@ -375,6 +381,10 @@ export interface ICleanSlateHostedApproval {
     readonly cwd?: string;
     readonly reason?: string;
     readonly createdAt: number;
+    /** `edit` approvals cover file mutations; `command` covers execution. */
+    readonly kind?: 'command' | 'edit';
+    /** Files an edit approval would change, so the prompt can name them. */
+    readonly paths?: readonly string[];
 }
 
 export interface ICleanSlateHostedArtifact {
@@ -391,6 +401,14 @@ export interface ICleanSlateHostedAgentRunRequest {
     readonly configuration: ICleanSlateConfiguration;
     readonly action?: 'message' | 'approvePlan';
     readonly images?: readonly string[];
+    /**
+     * Set for a scheduled occurrence. The host reads the permission mode while
+     * it builds the runtime, so the tool gate is armed before the first tool
+     * call rather than after the run has already started.
+     */
+    readonly scheduledRun?: {
+        readonly permissionMode: import('../services/cleanSlateScheduledTaskService.js').CleanSlateScheduledPermissionMode;
+    };
 }
 
 export interface ICleanSlateConfiguration {

@@ -102,6 +102,10 @@ export class CleanSlateMainServiceProxy extends Disposable implements ICleanSlat
 		return this.channel.call('listScheduledTaskRuns', [taskId]);
 	}
 
+	setScheduledRunConfiguration(configuration: import('../../common/core/cleanSlateAI.js').ICleanSlateConfiguration): Promise<void> {
+		return this.channel.call('setScheduledRunConfiguration', [configuration]);
+	}
+
 	getExternalAgentUsage(agentId: string): Promise<import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentUsage> { return this.channel.call('getExternalAgentUsage', agentId); }
 	registerExternalAgent(value: import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentRegistration): Promise<void> { return this.channel.call('registerExternalAgent', value); }
 

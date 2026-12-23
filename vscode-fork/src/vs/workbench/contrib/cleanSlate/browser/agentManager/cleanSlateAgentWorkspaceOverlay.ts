@@ -905,13 +905,18 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.searchInput = shell.searchInput;
 		this.workspaceList = shell.workspaceList;
 		this.projectSidebarView = new CleanSlateAgentManagerSidebarView(this.workspaceList);
-		this.scheduledTasksView = new CleanSlateScheduledTasksView(this.workspaceList);
+		// The Scheduled section lives in its own container: the chat list
+		// reconciles the children it owns and would drop a section it does not
+		// know about on the next redraw.
+		this.scheduledTasksView = new CleanSlateScheduledTasksView(shell.scheduledList);
 		this.shellDisposables.add(this.scheduledTasksView);
 		this.shellDisposables.add(this.cleanSlateMainService.onDidChangeScheduledTasks(change => {
 			this.scheduledTasks = [...change.tasks];
 			this.renderScheduledTasks();
 		}));
 		this.shellDisposables.add(this.cleanSlateMainService.onDidFinishScheduledRun(event => this.notifyScheduledRunFinished(event)));
+		// Signing in or changing provider settings must reach the next run too.
+		this.shellDisposables.add(this.cleanSlateConfigService.onDidChangeConfiguration(() => void this.pushScheduledRunConfiguration()));
 		void this.loadScheduledTasks();
 		this.threadTabsElement = shell.threadTabs;
 		this.bindUpdateButton(shell.updateButton);
@@ -4925,6 +4930,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	// --- Scheduled agent runs ------------------------------------------------
 
 	private async loadScheduledTasks(): Promise<void> {
+		await this.pushScheduledRunConfiguration();
 		try {
 			this.scheduledTasks = [...await this.cleanSlateMainService.listScheduledTasks()];
 		} catch (error) {
@@ -4932,6 +4938,21 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			this.scheduledTasks = [];
 		}
 		this.renderScheduledTasks();
+	}
+
+	/**
+	 * Hands the main process the same resolved provider configuration an
+	 * interactive chat uses. Settings and secrets live in the renderer, so a
+	 * scheduled run would otherwise start with no credentials and fail with
+	 * "Sign in" or "API key is missing". The main process keeps it in memory.
+	 */
+	private async pushScheduledRunConfiguration(): Promise<void> {
+		try {
+			const configuration = await this.cleanSlateConfigService.getResolvedConfiguration();
+			await this.cleanSlateMainService.setScheduledRunConfiguration(configuration);
+		} catch (error) {
+			console.warn('[CleanSlate] Unable to share provider settings with scheduled runs.', error);
+		}
 	}
 
 	private renderScheduledTasks(): void {
@@ -4949,7 +4970,6 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 				onOpenRun: (task, run) => void this.openScheduledRun(task, run)
 			}
 		});
-		this.scheduledTasksView.setNewTaskHandler(() => this.showScheduledTaskForm());
 	}
 
 	private scheduledTaskFormProjects(): IScheduledTaskFormProjectOption[] {

@@ -7,6 +7,7 @@ import { CleanSlateFileHistory } from '../services/cleanSlateFileHistory.js';
 import { CleanSlateTool, CleanSlateToolContext } from './types.js';
 import { PathOutsideWorkspaceError, buildPathOutsideWorkspaceResult, resolvePathToUriForMutationAsync } from './utils.js';
 import { URI } from '../core/uri.js';
+import { requestCleanSlateMutationApproval } from './cleanSlateMutationApproval.js';
 
 export const fileHistoryRewindTool: CleanSlateTool = {
 	name: 'file_history_rewind',
@@ -35,6 +36,14 @@ export const fileHistoryRewindTool: CleanSlateTool = {
 		const workspaceRoot = resource
 			? context.workspaceContextService.getWorkspaceFolder(resource)?.uri
 			: context.workspaceContextService.getWorkspace().folders[0]?.uri;
+		const rewindApproval = await requestCleanSlateMutationApproval(context, {
+			toolName: fileHistoryRewindTool.name,
+			description: input.path ? `Restore ${input.path}` : `Restore history entry ${input.historyEntryId}`,
+			paths: resource ? [resource.fsPath] : undefined
+		});
+		if (!rewindApproval.ok) {
+			return rewindApproval.result;
+		}
 		const workspaceId = context.workspaceContextService.getWorkspace().id;
 		const storageRoot = context.environmentService ? URI.joinPath(context.environmentService.workspaceStorageHome, workspaceId) : undefined;
 		const result = await CleanSlateFileHistory.rewind({

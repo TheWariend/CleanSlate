@@ -55,7 +55,11 @@ export interface ICleanSlateScheduledTask {
 	readonly lastRunId?: string;
 }
 
-export const CLEANSLATE_SCHEDULED_RUN_STATUSES = ['running', 'completed', 'failed', 'missed', 'awaiting-approval', 'cancelled'] as const;
+/**
+ * `interrupted` is what a run becomes when the app quits while it is still
+ * running: the process that owned it is gone, so it can never settle.
+ */
+export const CLEANSLATE_SCHEDULED_RUN_STATUSES = ['running', 'completed', 'failed', 'missed', 'awaiting-approval', 'cancelled', 'interrupted'] as const;
 
 export type CleanSlateScheduledRunStatus = typeof CLEANSLATE_SCHEDULED_RUN_STATUSES[number];
 
@@ -138,6 +142,32 @@ export function normalizeCleanSlateScheduledRun(value: unknown): ICleanSlateSche
 
 /** Minimum delay between two runs of the same task, regardless of schedule. */
 export const CLEANSLATE_SCHEDULE_MIN_RUN_SPACING_MS = 30_000;
+
+/**
+ * Session ids of scheduled runs carry the task id, so the host can recover a
+ * task's permission mode for a follow-up message in that chat even after a
+ * restart, when the in-memory run bookkeeping is gone.
+ */
+export const CLEANSLATE_SCHEDULED_SESSION_PREFIX = 'scheduled-';
+
+export function cleanSlateScheduledSessionId(taskId: string, runId: string): string {
+	return `${CLEANSLATE_SCHEDULED_SESSION_PREFIX}${taskId}-${runId}`;
+}
+
+export function isCleanSlateScheduledSessionId(sessionId: string | undefined): boolean {
+	return typeof sessionId === 'string' && sessionId.startsWith(CLEANSLATE_SCHEDULED_SESSION_PREFIX);
+}
+
+export function scheduledTaskIdFromSessionId(sessionId: string | undefined): string | undefined {
+	if (!isCleanSlateScheduledSessionId(sessionId)) {
+		return undefined;
+	}
+	const rest = sessionId!.slice(CLEANSLATE_SCHEDULED_SESSION_PREFIX.length);
+	// The run id is a UUID, so the last hyphen-separated segment is not the
+	// boundary; the task id is everything before the final 36-character UUID.
+	const separator = rest.length - 37;
+	return separator > 0 && rest[separator] === '-' ? rest.slice(0, separator) : undefined;
+}
 
 /**
  * Tools a read-only scheduled run may use. Everything else — edits, file

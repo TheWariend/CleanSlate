@@ -72,6 +72,12 @@ export interface ICleanSlateNodeRuntimeOptions {
 	 * whatever the model asks for.
 	 */
 	approveCommand?: (request: { command: string; cwd?: string; reason?: string }) => Promise<boolean>;
+	/**
+	 * Decides whether a file mutation may run. Defaults to allowing it, which
+	 * matches a host with no approval surface; a host that gates commands
+	 * should gate edits too.
+	 */
+	approveToolEdit?: (request: { description: string; reason?: string; paths?: readonly string[] }) => Promise<boolean>;
 	onProgress?: (event: { type: string;[key: string]: any }) => void;
 }
 
@@ -240,6 +246,7 @@ export function createCleanSlateNodeToolContext(options: ICleanSlateNodeRuntimeO
 		commandService,
 		requestCommandApproval: options.approveCommand
 			?? (async () => false),
+		requestToolApproval: options.approveToolEdit,
 		onProgress: options.onProgress,
 		recentFocusLines: new Map(),
 		readFileState: new Map()

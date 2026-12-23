@@ -9,6 +9,7 @@ import { CleanSlateTool, CleanSlateToolContext } from './types.js';
 import { PathOutsideWorkspaceError, buildPathOutsideWorkspaceResult, isDocumentationFile, isUriInIdeWorkspace, resolvePathToUriForMutationAsync } from './utils.js';
 import { CleanSlateFileHistory } from '../services/cleanSlateFileHistory.js';
 import { applyEditTool } from './ApplyEditTool.js';
+import { requestCleanSlateMutationApproval } from './cleanSlateMutationApproval.js';
 
 /**
  * Tool: write_file
@@ -88,6 +89,14 @@ Input: { file_path: string, content: string, open?: boolean }`,
 
             // Production semantics: this tool must create the file with its actual content.
             // Preview-first behavior made the agent believe writes had landed when they had not.
+            const createApproval = await requestCleanSlateMutationApproval(context, {
+                toolName: writeFileTool.name,
+                description: `Create ${requestedPath}`,
+                paths: [uri.fsPath]
+            });
+            if (!createApproval.ok) {
+                return createApproval.result;
+            }
             const isDoc = isDocumentationFile(requestedPath);
             const workspaceId = context.workspaceContextService.getWorkspace().id;
             const storageRoot = context.environmentService ? URI.joinPath(context.environmentService.workspaceStorageHome, workspaceId) : undefined;

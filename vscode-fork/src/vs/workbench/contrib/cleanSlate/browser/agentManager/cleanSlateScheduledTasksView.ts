@@ -48,6 +48,7 @@ function lastResultLabel(run: ICleanSlateScheduledRunRecord | undefined): string
 		case 'failed': return localize('cleanSlate.scheduled.failed', 'Failed');
 		case 'missed': return localize('cleanSlate.scheduled.missed', 'Missed');
 		case 'awaiting-approval': return localize('cleanSlate.scheduled.awaitingApproval', 'Waiting for approval');
+		case 'interrupted': return localize('cleanSlate.scheduled.interrupted', 'Interrupted');
 		case 'cancelled': return localize('cleanSlate.scheduled.cancelled', 'Cancelled');
 	}
 }
@@ -62,6 +63,7 @@ function statusClass(run: ICleanSlateScheduledRunRecord | undefined): string {
 		case 'missed': return 'scheduled-warning';
 		case 'running': return 'scheduled-running';
 		case 'awaiting-approval': return 'scheduled-warning';
+		case 'interrupted': return 'scheduled-warning';
 		case 'cancelled': return 'scheduled-error';
 	}
 }
@@ -70,17 +72,21 @@ function statusClass(run: ICleanSlateScheduledRunRecord | undefined): string {
  * The "Scheduled" section of the Agent Manager sidebar: one row per saved
  * task with its name, next run and last result, plus run now, pause, edit
  * and delete actions.
+ *
+ * Every control is a real `<button>` and no button is nested inside another,
+ * so the whole section is reachable and operable from the keyboard.
  */
 export class CleanSlateScheduledTasksView extends Disposable {
 
 	private readonly taskElements = new Map<string, HTMLElement>();
+	private newTaskButton: HTMLButtonElement | undefined;
 
 	constructor(private readonly container: HTMLElement) {
 		super();
 	}
 
 	render(options: ICleanSlateScheduledSectionRenderOptions): void {
-		const section = this.ensureSection();
+		const section = this.ensureSection(options.actions);
 		const taskIds = new Set(options.tasks.map(task => task.id));
 		for (const id of this.taskElements.keys()) {
 			if (!taskIds.has(id)) {
@@ -99,20 +105,23 @@ export class CleanSlateScheduledTasksView extends Disposable {
 		this.reconcile(section.querySelector<HTMLElement>('.cleanSlate-scheduled-tasks') ?? this.appendTasksHost(section), rows);
 	}
 
-	private ensureSection(): HTMLElement {
+	private ensureSection(actions: ICleanSlateScheduledSectionActions): HTMLElement {
 		let section = this.container.querySelector<HTMLElement>('.cleanSlate-scheduled-section');
 		if (!section) {
 			section = dom.$('.cleanSlate-scheduled-section');
 			const label = dom.append(section, dom.$('.cleanSlate-agent-manager-section-label'));
 			const title = dom.append(label, dom.$('span.cleanSlate-agent-manager-section-title'));
 			title.textContent = localize('cleanSlate.agentManager.scheduled', 'Scheduled');
-			const newTask = dom.append(label, dom.$('span.cleanSlate-scheduled-new-task'));
+			const newTask = dom.append(label, dom.$<HTMLButtonElement>('button.cleanSlate-scheduled-new-task'));
+			newTask.type = 'button';
 			newTask.title = localize('cleanSlate.scheduled.newTask', 'New task');
-			newTask.setAttribute('role', 'button');
 			newTask.setAttribute('aria-label', newTask.title);
 			dom.append(newTask, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.plus)}`));
-			// The host wires the click when it renders with actions available.
+			this.newTaskButton = newTask;
 			this.container.appendChild(section);
+		}
+		if (this.newTaskButton) {
+			this.newTaskButton.onclick = () => actions.onCreateTask();
 		}
 		return section;
 	}
@@ -122,21 +131,27 @@ export class CleanSlateScheduledTasksView extends Disposable {
 		return host;
 	}
 
-	setNewTaskHandler(handler: () => void): void {
-		const button = this.container.querySelector<HTMLElement>('.cleanSlate-scheduled-new-task');
-		if (button) {
-			button.onclick = () => handler();
-		}
-	}
-
 	private renderTask(task: ICleanSlateScheduledTaskView, actions: ICleanSlateScheduledSectionActions): HTMLElement {
-		const row = this.taskElements.get(task.id) ?? dom.$('button.cleanSlate-agent-manager-session.cleanSlate-scheduled-task');
+		// A div, not a button: the row holds its own buttons, and nesting them
+		// would make the actions unreachable.
+		const row = this.taskElements.get(task.id) ?? dom.$('.cleanSlate-agent-manager-session.cleanSlate-scheduled-task');
 		this.taskElements.set(task.id, row);
-		(row as HTMLButtonElement).type = 'button';
 		row.dataset.taskId = task.id;
 		row.classList.toggle('running', task.isRunning);
 		row.classList.toggle('paused', task.paused);
-		const copy = row.querySelector<HTMLElement>('.session-copy') ?? dom.append(row, dom.$('.session-copy'));
+		const open = row.querySelector<HTMLButtonElement>('.cleanSlate-scheduled-open')
+			?? dom.append(row, dom.$<HTMLButtonElement>('button.cleanSlate-scheduled-open'));
+		open.type = 'button';
+		open.title = task.lastRun
+			? localize('cleanSlate.scheduled.openRun', 'Open the last run')
+			: localize('cleanSlate.scheduled.noRunToOpen', 'No run to open yet');
+		open.disabled = !task.lastRun;
+		open.onclick = () => {
+			if (task.lastRun) {
+				actions.onOpenRun(task, task.lastRun);
+			}
+		};
+		const copy = open.querySelector<HTMLElement>('.session-copy') ?? dom.append(open, dom.$('.session-copy'));
 		const title = copy.querySelector<HTMLElement>('.session-title') ?? dom.append(copy, dom.$('.session-title'));
 		title.textContent = task.title;
 		const meta = copy.querySelector<HTMLElement>('.cleanSlate-scheduled-meta') ?? dom.append(copy, dom.$('.cleanSlate-scheduled-meta'));
@@ -154,12 +169,12 @@ export class CleanSlateScheduledTasksView extends Disposable {
 		} else {
 			result.removeAttribute('title');
 		}
-		const controls = row.querySelector<HTMLElement>('.cleanSlate-scheduled-actions') ?? dom.append(row, dom.$('span.cleanSlate-scheduled-actions'));
+		const controls = row.querySelector<HTMLElement>('.cleanSlate-scheduled-actions') ?? dom.append(row, dom.$('.cleanSlate-scheduled-actions'));
 		dom.clearNode(controls);
 		const addAction = (icon: ThemeIcon, label: string, handler: () => void) => {
-			const action = dom.append(controls, dom.$('span.cleanSlate-scheduled-action'));
+			const action = dom.append(controls, dom.$<HTMLButtonElement>('button.cleanSlate-scheduled-action'));
+			action.type = 'button';
 			action.title = label;
-			action.setAttribute('role', 'button');
 			action.setAttribute('aria-label', label);
 			dom.append(action, dom.$(`span${ThemeIcon.asCSSSelector(icon)}`));
 			action.onclick = event => {
@@ -174,11 +189,6 @@ export class CleanSlateScheduledTasksView extends Disposable {
 			: localize('cleanSlate.scheduled.pause', 'Pause'), () => actions.onTogglePause(task));
 		addAction(Codicon.edit, localize('cleanSlate.scheduled.edit', 'Edit'), () => actions.onEdit(task));
 		addAction(Codicon.trash, localize('cleanSlate.scheduled.delete', 'Delete'), () => actions.onDelete(task));
-		row.onclick = () => {
-			if (task.lastRun) {
-				actions.onOpenRun(task, task.lastRun);
-			}
-		};
 		return row;
 	}
 

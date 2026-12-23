@@ -1500,16 +1500,16 @@ registerThemingParticipant((_theme, collector) => {
 				justify-content: center;
 				width: 20px;
 				height: 20px;
+				padding: 0;
+				border: 0;
 				border-radius: 4px;
+				background: transparent;
 				color: var(--cleanSlate-agent-manager-text-muted);
 				cursor: pointer;
-				opacity: 0;
-				transition: opacity 120ms ease, background-color 120ms ease;
-			}
-
-			.cleanSlate-scheduled-section:hover .cleanSlate-scheduled-new-task,
-			.cleanSlate-scheduled-new-task:focus-visible {
+				/* Always visible: a control that only appears on hover cannot be
+				   found, and is invisible to anyone not using a pointer. */
 				opacity: 1;
+				transition: background-color 120ms ease, color 120ms ease;
 			}
 
 			.cleanSlate-scheduled-new-task:hover {
@@ -1526,12 +1526,32 @@ registerThemingParticipant((_theme, collector) => {
 			}
 
 			.cleanSlate-scheduled-task {
+				display: flex;
 				align-items: flex-start;
-				padding-top: 5px;
-				padding-bottom: 5px;
+				gap: 4px;
+				padding: 5px 4px 5px 0;
+				cursor: default;
 			}
 
-			.cleanSlate-scheduled-task > .session-copy {
+			.cleanSlate-scheduled-open {
+				display: flex;
+				flex: 1 1 auto;
+				align-items: flex-start;
+				min-width: 0;
+				padding: 0;
+				border: 0;
+				background: transparent;
+				color: inherit;
+				font-family: var(--vscode-font-family);
+				text-align: left;
+				cursor: pointer;
+			}
+
+			.cleanSlate-scheduled-open:disabled {
+				cursor: default;
+			}
+
+			.cleanSlate-scheduled-task > .cleanSlate-scheduled-open > .session-copy {
 				display: flex;
 				flex-direction: column;
 				gap: 2px;
@@ -1553,11 +1573,19 @@ registerThemingParticipant((_theme, collector) => {
 				color: var(--cleanSlate-agent-manager-text-muted);
 			}
 
+			/* The sidebar is narrow by default, so both halves of the status
+			   line shrink instead of the last one being clipped away. */
 			.cleanSlate-scheduled-next,
 			.cleanSlate-scheduled-result {
+				flex: 0 1 auto;
+				min-width: 0;
 				overflow: hidden;
 				text-overflow: ellipsis;
 				white-space: nowrap;
+			}
+
+			.cleanSlate-scheduled-result {
+				flex-shrink: 0;
 			}
 
 			.cleanSlate-scheduled-result::before {
@@ -1595,7 +1623,10 @@ registerThemingParticipant((_theme, collector) => {
 				justify-content: center;
 				width: 20px;
 				height: 20px;
+				padding: 0;
+				border: 0;
 				border-radius: 4px;
+				background: transparent;
 				color: var(--cleanSlate-agent-manager-text-muted);
 				cursor: pointer;
 			}

@@ -189,6 +189,8 @@ export class CleanSlateMainChannel implements IServerChannel {
 				return this.service.runScheduledTaskNow(arg[0]);
 			case 'listScheduledTaskRuns':
 				return this.service.listScheduledTaskRuns(arg[0]);
+			case 'setScheduledRunConfiguration':
+				return this.service.setScheduledRunConfiguration(arg[0]);
         }
 
         throw new Error(`Call not found: ${command}`);
@@ -480,5 +482,9 @@ export class CleanSlateMainChannelClient implements ICleanSlateMainService {
 
 	listScheduledTaskRuns(taskId: string): Promise<import('@cleanslate/sdk/services/cleanSlateScheduledTaskService.js').ICleanSlateScheduledRunRecord[]> {
 		return this.channel.call('listScheduledTaskRuns', [taskId]);
+	}
+
+	setScheduledRunConfiguration(configuration: import('../../common/core/cleanSlateAI.js').ICleanSlateConfiguration): Promise<void> {
+		return this.channel.call('setScheduledRunConfiguration', [configuration]);
 	}
 }
