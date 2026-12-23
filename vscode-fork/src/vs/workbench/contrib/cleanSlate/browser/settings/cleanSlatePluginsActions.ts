@@ -98,6 +98,7 @@ export function createCleanSlatePluginsServices(accessor: ServicesAccessor, getQ
 		openPath: async path => { await opener.open(URI.file(path)); },
 		openDocs: async () => { await opener.open(URI.parse('https://github.com/TheWariend/MuscleMemory#quick-start')); },
 		memory: action => main.localMemory({ action }),
+		openWebMemory: async () => { await opener.open(URI.parse('https://thewariend.com/musclememory/dashboard')); },
 		openMemoryDashboard: async url => { if (openInBrowserTab) { await openInBrowserTab(url); } else { await opener.open(URI.parse(url)); } },
 		getConnectors: async (): Promise<ICleanSlateConnector[]> => {
 			await runtime.activateCollections();

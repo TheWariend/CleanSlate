@@ -390,18 +390,22 @@ test('the transcript shows named plugin activity from start to completion', asyn
 
 async function withMemory(page, status) {
 	await page.evaluate(status => {
-		qa.memory = { installed: false, bytes: 0, enabled: false, state: 'off', ...status };
+		qa.memory = { installed: false, bytes: 0, enabled: false, state: 'off', online: { state: 'off' }, ...status };
 		qa.memoryActions = [];
 		qa.pluginServices.memory = async action => {
 			if (action !== 'status') { qa.memoryActions.push(action); }
-			const { installed } = qa.memory;
+			const { installed, online } = qa.memory;
 			if (action === 'install') { qa.memory = { installed, enabled: false, state: 'installing', step: 'Downloading the memory engine', bytes: 1_000_000 }; }
 			if (action === 'uninstall') { qa.memory = { installed: false, enabled: false, state: 'off', bytes: 2_000_000 }; }
 			if (action === 'enable') { qa.memory = { installed, enabled: true, state: 'starting', step: 'Starting', bytes: 480_000_000 }; }
 			if (action === 'disable') { qa.memory = { installed, enabled: false, state: 'off', bytes: installed ? 480_000_000 : 0 }; }
 			if (action === 'deleteAll') { qa.memory = { installed, enabled: false, state: 'off', bytes: installed ? 470_000_000 : 0 }; }
+			if (action === 'onlineOn') { qa.memory = { ...qa.memory, online: { state: 'waiting' } }; }
+			if (action === 'onlineOff' || action === 'onlineDelete') { qa.memory = { ...qa.memory, online: { state: 'off' } }; }
+			qa.memory.online ??= online;
 			return { status: qa.memory, ...(action === 'dashboard' ? { dashboard: 'http://127.0.0.1:8123/dashboard/#/sign-in/once' } : {}) };
 		};
+		qa.pluginServices.openWebMemory = async () => { qa.webOpened = true; };
 		qa.pluginServices.openMemoryDashboard = async url => { qa.dashboardOpened = url; };
 	}, status);
 	await page.getByRole('button', { name: 'Open MuscleMemory', exact: true }).click();
@@ -421,14 +425,14 @@ test('MuscleMemory installs first, then turns on, opens its dashboard, turns off
 	await expect(status).toHaveText('Not installed');
 	await button('Install').click();
 	await expect(status).toHaveText('Downloading the memory engine…');
-	await page.evaluate(() => { qa.memory = { installed: true, enabled: false, state: 'off', bytes: 470_000_000 }; });
+	await page.evaluate(() => { qa.memory = { installed: true, enabled: false, state: 'off', bytes: 470_000_000, online: { state: 'off' } }; });
 	await expect(status).toHaveText('Off');
 	await expect(button('Delete all memory')).toBeVisible();
 	await expect(button('Open dashboard')).toHaveCount(0);
 	await expectUsable(button('Turn on'));
 	await button('Turn on').click();
 	await expect(status).toHaveText('Starting…');
-	await page.evaluate(() => { qa.memory = { installed: true, enabled: true, state: 'on', bytes: 480_000_000 }; });
+	await page.evaluate(() => { qa.memory = { installed: true, enabled: true, state: 'on', bytes: 480_000_000, online: { state: 'off' } }; });
 	await expect(status).toHaveText('On');
 	await expect(page.getByText('Uses 480 MB.')).toBeVisible();
 	await page.getByRole('button', { name: 'Open dashboard', exact: true }).click();
@@ -454,6 +458,31 @@ test('deleting all MuscleMemory data asks first', async ({ page }) => {
 	await expect(page.locator('.cleanSlate-plugin-detail-status')).toHaveText('Off');
 	expect(await page.evaluate(() => qa.memoryActions)).toEqual(['deleteAll']);
 	await expect(page.getByRole('button', { name: 'Turn on', exact: true })).toBeVisible();
+});
+
+test('the web dashboard is off until it is turned on, and says that code is uploaded', async ({ page }) => {
+	await withMemory(page, { installed: true, enabled: true, state: 'on', bytes: 480_000_000 });
+	const button = name => page.getByRole('button', { name, exact: true });
+	await expect(page.getByText('including the small pieces of code in them')).toBeVisible();
+	await expectUsable(button('Turn on web dashboard'));
+	await button('Turn on web dashboard').click();
+	await expect(page.getByText('Opening your browser…')).toBeVisible();
+	await button('Cancel sign-in').click();
+	await button('Turn on web dashboard').click();
+	await page.evaluate(() => { qa.memory = { ...qa.memory, online: { state: 'waiting', code: 'ABCD-1234' } }; });
+	await expect(page.getByText('It should show this code: ABCD-1234')).toBeVisible();
+	await page.evaluate(() => { qa.memory = { ...qa.memory, online: { state: 'on', account: 'sam@example.com' } }; });
+	await expect(page.getByText('saved to sam@example.com')).toBeVisible();
+	await button('Open web dashboard').click();
+	expect(await page.evaluate(() => qa.webOpened)).toBe(true);
+	await button('Delete all memory').click();
+	await expect(page.getByRole('dialog')).toContainText('Skills saved online stay there');
+	await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
+	await button('Turn off web dashboard').click();
+	await page.getByRole('checkbox', { name: 'Also delete the skills it saved online' }).check();
+	await page.getByRole('dialog').getByRole('button', { name: 'Turn off', exact: true }).click();
+	await expect(button('Turn on web dashboard')).toBeVisible();
+	expect(await page.evaluate(() => qa.memoryActions)).toEqual(['onlineOn', 'onlineOff', 'onlineOn', 'onlineDelete']);
 });
 
 test('a failed MuscleMemory setup says why and can be tried again', async ({ page }) => {

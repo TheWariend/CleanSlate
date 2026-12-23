@@ -9,11 +9,11 @@ import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { ILocalMemoryResponse, ILocalMemoryStatus, ILocalMemoryRequest } from '../agent/cleanSlateLocalMemoryTypes.js';
+import type { ILocalMemoryOnline, ILocalMemoryResponse, ILocalMemoryStatus, ILocalMemoryRequest } from '../agent/cleanSlateLocalMemoryTypes.js';
 
 /** The MuscleMemory release this build installs, and the newest dependency date it accepts. */
-const ENGINE_VERSION = '0.1.9';
-const ENGINE_DEPENDENCIES_BEFORE = '2026-12-23T19:20:00Z';
+const ENGINE_VERSION = '0.1.10';
+const ENGINE_DEPENDENCIES_BEFORE = '2026-12-23T20:35:00Z';
 
 /** `uv` brings its own Python, so nothing has to be installed on the computer first. */
 const UV_VERSION = '0.11.32';
@@ -48,6 +48,7 @@ export interface ILocalMemoryOptions {
 }
 
 interface IProject { readonly root: string; readonly key: string }
+interface ISignIn { readonly abort: AbortController; code?: string; link?: string }
 interface IServer { readonly pid: number; readonly port: number; readonly owner: number }
 
 /** `~/.cleanslate/memory`, shared by the desktop app and the CLI. */
@@ -69,6 +70,9 @@ export class CleanSlateLocalMemory {
 	private step: string | undefined;
 	private error: string | undefined;
 	private abort = new AbortController();
+	/** The browser sign-in for saving skills online, while the person is answering it. */
+	private signIn: ISignIn | undefined;
+	private signInError: string | undefined;
 	private readonly projectWork = new Map<string, Promise<string>>();
 	private readonly onExit = () => { this.child?.kill(); };
 
@@ -91,6 +95,9 @@ export class CleanSlateLocalMemory {
 			case 'enable': this.enable(); break;
 			case 'disable': await this.disable(); break;
 			case 'deleteAll': await this.deleteAll(); break;
+			case 'onlineOn': await this.onlineOn(); break;
+			case 'onlineOff': await this.onlineOff(false); break;
+			case 'onlineDelete': await this.onlineOff(true); break;
 			case 'dashboard': { const dashboard = await this.dashboard(); return { status: await this.status(), dashboard }; }
 		}
 		return { status: await this.status() };
@@ -98,7 +105,7 @@ export class CleanSlateLocalMemory {
 
 	async status(): Promise<ILocalMemoryStatus> {
 		const bytes = await folderSize(this.home);
-		const base = { installed: this.installed, enabled: this.enabled, bytes };
+		const base = { installed: this.installed, enabled: this.enabled, bytes, online: this.online() };
 		if (this.working) { return { ...base, state: this.ready() ? 'starting' : 'installing', step: this.step }; }
 		if (base.enabled && await this.running()) { return { ...base, state: 'on' }; }
 		if (!base.enabled && !this.error) { return { ...base, state: 'off' }; }
@@ -132,6 +139,7 @@ export class CleanSlateLocalMemory {
 
 	/** Turn memory off, or cancel an install. */
 	async disable(): Promise<void> {
+		this.cancelSignIn();
 		if (this.enabled) { this.write('settings.json', { enabled: false }); }
 		await this.stopWork();
 		this.error = undefined;
@@ -141,6 +149,8 @@ export class CleanSlateLocalMemory {
 	/** Forget everything memory learned, and turn it off. The engine stays installed. */
 	async deleteAll(): Promise<void> {
 		await this.disable();
+		// The online copy is the person's to delete, but this computer must not stay connected.
+		if (this.online().state === 'on' && this.ready()) { await this.onlineOff(false).catch(() => { /* Offline. */ }); }
 		for (const name of this.installed ? LEARNED : ['']) { await this.remove(name); }
 	}
 
@@ -148,8 +158,50 @@ export class CleanSlateLocalMemory {
 		return fs.promises.rm(path.join(this.home, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 	}
 
+	/**
+	 * Ask in the browser whether to save learned skills to the person's account. The engine
+	 * opens the page, and nothing is uploaded before they agree. Returns at once.
+	 */
+	async onlineOn(): Promise<void> {
+		if (!this.enabled) { throw new Error('Turn memory on first.'); }
+		if (this.signIn || this.online().state === 'on') { return; }
+		await this.ensureRunning();
+		const signIn: ISignIn = this.signIn = { abort: new AbortController() };
+		this.signInError = undefined;
+		void this.cli(['login'], signIn.abort.signal, output => {
+			signIn.code ??= /this code: (\S+)/.exec(output)?.[1];
+			signIn.link ??= /^https:\/\/\S+$/m.exec(output)?.[0];
+		}).catch(error => {
+			if (!signIn.abort.signal.aborted) { this.signInError = error instanceof Error ? error.message : String(error); }
+		}).finally(() => { if (this.signIn === signIn) { this.signIn = undefined; } });
+	}
+
+	/** Stop saving skills online, or cancel the question in the browser. Skills here always stay. */
+	async onlineOff(deleteCopy: boolean): Promise<void> {
+		this.cancelSignIn();
+		if (this.online().state === 'on') { await this.cli(['logout', ...(deleteCopy ? ['--delete'] : [])]); }
+	}
+
+	private cancelSignIn(): void {
+		this.signIn?.abort.abort();
+		this.signIn = undefined;
+		this.signInError = undefined;
+	}
+
+	/** The engine keeps its connection beside its data. The key in it never leaves this method. */
+	private online(): ILocalMemoryOnline {
+		const connection = this.read<{ key?: string; account?: string }>(path.join('data', 'online.json'));
+		if (connection?.key) {
+			const error = this.read<{ error?: string }>(path.join('data', 'online-state.json'))?.error;
+			return { state: 'on', account: connection.account, ...(error ? { error } : {}) };
+		}
+		if (this.signIn) { return { state: 'waiting', code: this.signIn.code, link: this.signIn.link }; }
+		return { state: 'off', ...(this.signInError ? { error: this.signInError } : {}) };
+	}
+
 	/** Stop the server this process started. */
 	dispose(): void {
+		this.cancelSignIn();
 		this.abort.abort();
 		process.off('exit', this.onExit);
 		this.child?.kill();
@@ -277,13 +329,13 @@ export class CleanSlateLocalMemory {
 		};
 	}
 
-	private cli(args: readonly string[], signal?: AbortSignal): Promise<string> {
-		return this.runPython(['-m', 'musclememory.cli', ...args], signal);
+	private cli(args: readonly string[], signal?: AbortSignal, onOutput?: (output: string) => void): Promise<string> {
+		return this.runPython(['-m', 'musclememory.cli', ...args], signal, onOutput);
 	}
 
-	private runPython(args: readonly string[], signal?: AbortSignal): Promise<string> {
+	private runPython(args: readonly string[], signal?: AbortSignal, onOutput?: (output: string) => void): Promise<string> {
 		const [command, ...rest] = this.python();
-		return run(command, [...rest, ...args], { env: this.environment, cwd: this.home, signal });
+		return run(command, [...rest, ...args], { env: this.environment, cwd: this.home, signal, onOutput });
 	}
 
 	private async start(signal: AbortSignal): Promise<void> {
@@ -375,14 +427,26 @@ function cleanEnvironment(remove: RegExp): NodeJS.ProcessEnv {
 	return Object.fromEntries(Object.entries(process.env).filter(([name]) => !remove.test(name)));
 }
 
-function run(command: string, args: readonly string[], options: { env?: NodeJS.ProcessEnv; cwd?: string; signal?: AbortSignal }): Promise<string> {
+interface IRunOptions {
+	readonly env?: NodeJS.ProcessEnv;
+	readonly cwd?: string;
+	readonly signal?: AbortSignal;
+	/** Hears everything printed so far, each time there is more. */
+	readonly onOutput?: (output: string) => void;
+}
+
+function run(command: string, args: readonly string[], { onOutput, ...options }: IRunOptions): Promise<string> {
 	return new Promise((resolve, reject) => {
-		execFile(command, args, { ...options, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+		const child = execFile(command, args, { ...options, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
 			if (!error) { resolve(stdout); return; }
 			if (options.signal?.aborted) { reject(new Error('Cancelled.')); return; }
 			const reason = stderr.trim().split('\n').pop() || error.message;
-			reject(new Error(`Memory could not be set up: ${reason}`));
+			reject(new Error(args.includes('login') || args.includes('logout') ? reason : `Memory could not be set up: ${reason}`));
 		});
+		if (onOutput) {
+			let output = '';
+			child.stdout?.on('data', chunk => onOutput(output += String(chunk)));
+		}
 	});
 }
 

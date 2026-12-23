@@ -125,6 +125,12 @@ a skill there before it is reused, or delete it. **Delete all memory** (or
 **Uninstall** (or `cleanslate --memory uninstall`) removes the downloads, and keeps what
 was learned for a later install.
 
+**Turn on web dashboard** (or `cleanslate --memory online`) saves a copy of your learned
+skills to your thewariend.com account, so you can see them from any browser. It is off
+until you agree in the browser. It uploads the skills from every project on this computer,
+including the small pieces of code in them, and never recorded sessions or your messages.
+`--memory online-off` stops it, and `--memory online-delete` also deletes the online copy.
+
 To share one memory with external agents, run MuscleMemory yourself and follow its
 [quick start](https://github.com/TheWariend/MuscleMemory#quick-start). Then point
 CleanSlate at that server with `CLEANSLATE_MUSCLEMEMORY_CONFIG`, as described in the

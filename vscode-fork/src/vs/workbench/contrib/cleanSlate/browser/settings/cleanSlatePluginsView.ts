@@ -30,6 +30,7 @@ export interface ICleanSlatePluginsServices {
 	/** MuscleMemory on this computer. */
 	readonly memory?: (action: ILocalMemoryRequest['action']) => Promise<ILocalMemoryResponse>;
 	readonly openMemoryDashboard?: (url: string) => Promise<void>;
+	readonly openWebMemory?: () => Promise<void>;
 	readonly getConnectors: () => Promise<readonly ICleanSlateConnector[]>;
 	readonly getCatalog: () => Promise<readonly ICleanSlateCatalogPlugin[]>;
 	readonly getPluginDetails: (plugin: ICleanSlateCatalogPlugin) => Promise<ICleanSlatePluginDetails | undefined>;
@@ -639,12 +640,19 @@ export class CleanSlatePluginsView {
 	private async renderMemory(host: HTMLElement, content: HTMLElement, isCurrent: () => boolean): Promise<void> {
 		const about = dom.append(content, dom.$('section.cleanSlate-plugin-detail-section'));
 		dom.append(about, dom.$('h2')).textContent = 'On this computer';
-		dom.append(about, dom.$('p')).textContent = 'CleanSlate learns from sessions whose tests pass, and reuses what worked. A new skill is used after two more passing sessions and your approval in the dashboard. Each project keeps its own skills, and nothing is uploaded.';
+		dom.append(about, dom.$('p')).textContent = 'CleanSlate learns from sessions whose tests pass, and reuses what worked. A new skill is used after two more passing sessions and your approval in the dashboard. Each project keeps its own skills. They stay on this computer unless you turn on the web dashboard.';
 		const space = dom.append(about, dom.$('p'));
 		const aboutActions = dom.append(about, dom.$('.cleanSlate-plugin-detail-actions'));
 		aboutActions.style.justifyContent = 'flex-start';
 		const docs = this.button(aboutActions, 'About MuscleMemory', 'cleanSlate-plugin-detail-link', () => this.services?.openDocs());
 		this.icon(docs, Codicon.linkExternal);
+
+		const web = dom.append(content, dom.$('section.cleanSlate-plugin-detail-section'));
+		dom.append(web, dom.$('h2')).textContent = 'Web dashboard';
+		const webText = dom.append(web, dom.$('p', { role: 'status' }));
+		const webActions = dom.append(web, dom.$('.cleanSlate-plugin-detail-actions'));
+		webActions.style.justifyContent = 'flex-start';
+		web.hidden = true;
 
 		const state = dom.append(host, dom.$('.cleanSlate-plugin-detail-state'));
 		const line = dom.append(state, dom.$('span.cleanSlate-plugin-detail-status', { role: 'status' }));
@@ -657,17 +665,42 @@ export class CleanSlatePluginsView {
 			return response;
 		};
 		let shown: string | undefined;
+		let shownOnline: string | undefined;
 		let remove: HTMLButtonElement | undefined;
+		const showOnline = ({ state, online }: ILocalMemoryStatus) => {
+			web.hidden = state !== 'on' && online.state !== 'on';
+			const label = online.state === 'waiting'
+				? online.code ? `Answer in your browser. It should show this code: ${online.code}` : 'Opening your browser…'
+				: online.state === 'on'
+					? `Learned skills from this computer are saved to ${online.account ?? 'your account'}.${online.error ? ` ${online.error}. CleanSlate will try again.` : ''}`
+					: online.error ?? 'See your skills from any browser. This uploads learned skills from every project on this computer, including the small pieces of code in them. Recorded sessions and your messages stay here. Your browser asks first.';
+			if (webText.textContent !== label) { webText.textContent = label; }
+			if (shownOnline === online.state) { return; }
+			const focused = webActions.contains(webActions.ownerDocument.activeElement);
+			shownOnline = online.state;
+			dom.clearNode(webActions);
+			if (online.state === 'on') {
+				const open = this.button(webActions, 'Open web dashboard', 'cleanSlate-plugin-detail-button', () => this.services?.openWebMemory?.());
+				this.icon(open, Codicon.linkExternal);
+				this.button(webActions, 'Turn off web dashboard', 'cleanSlate-plugin-detail-link', () => this.confirmOnlineOff(async deleteCopy => { await request(deleteCopy ? 'onlineDelete' : 'onlineOff'); }));
+			} else if (online.state === 'waiting') {
+				this.button(webActions, 'Cancel sign-in', 'cleanSlate-plugin-detail-button', async () => { await request('onlineOff'); });
+			} else {
+				this.button(webActions, 'Turn on web dashboard', 'cleanSlate-plugin-detail-button', async () => { await request('onlineOn'); });
+			}
+			if (focused) { webActions.querySelector<HTMLButtonElement>('button')?.focus(); }
+		};
 		const show = (status: ILocalMemoryStatus) => {
+			showOnline(status);
 			const busy = status.state === 'installing' || status.state === 'starting';
 			dot.classList.toggle('connected', status.state === 'on');
 			dot.classList.toggle('error', status.state === 'error');
 			const label = busy ? `${status.step ?? 'Starting'}…` : status.state === 'on' ? 'On' : status.state === 'error' ? status.error ?? 'Memory is not running.' : status.installed ? 'Off' : 'Not installed';
 			if (text.textContent !== label) { text.textContent = label; }
 			space.textContent = status.installed ? `Uses ${Math.max(1, Math.round(status.bytes / 1_000_000))} MB.` : 'Installing it downloads about 500 MB once.';
-			if (busy) { setTimeout(() => { if (isCurrent()) { request('status').catch(error => { if (isCurrent()) { this.showError(error); } }); } }, 1000); }
+			if (busy || status.online.state === 'waiting') { setTimeout(() => { if (isCurrent()) { request('status').catch(error => { if (isCurrent()) { this.showError(error); } }); } }, 1000); }
 			// Rebuilding the buttons only on a change keeps keyboard focus while progress updates.
-			const view = `${status.state} ${status.installed} ${status.enabled}`;
+			const view = `${status.state} ${status.installed} ${status.enabled} ${status.online.state === 'on'}`;
 			if (shown === view) { return; }
 			const focused = actions.contains(actions.ownerDocument.activeElement);
 			shown = view;
@@ -693,14 +726,26 @@ export class CleanSlatePluginsView {
 			if (focused) { actions.querySelector<HTMLButtonElement>('button')?.focus(); }
 			remove?.remove();
 			// Uninstalling keeps what was learned, so it can still be deleted afterwards.
-			remove = !busy && (status.installed || status.bytes) ? this.button(aboutActions, 'Delete all memory', 'cleanSlate-plugin-detail-link', () => this.confirmDeleteMemory(async () => { await request('deleteAll'); })) : undefined;
+			remove = !busy && (status.installed || status.bytes) ? this.button(aboutActions, 'Delete all memory', 'cleanSlate-plugin-detail-link', () => this.confirmDeleteMemory(status.online.state === 'on', async () => { await request('deleteAll'); })) : undefined;
 		};
 		await request('status');
 	}
 
-	private confirmDeleteMemory(remove: () => Promise<void>): void {
+	private confirmOnlineOff(turnOff: (deleteCopy: boolean) => Promise<void>): void {
+		const dialog = this.dialog('Turn off the web dashboard?', 'MuscleMemory');
+		dom.append(dialog, dom.$('p')).textContent = 'This computer stops uploading. The skills on it stay here.';
+		const label = dom.append(dialog, dom.$('label'));
+		const box = dom.append(label, dom.$('input', { type: 'checkbox' })) as HTMLInputElement;
+		label.append(' Also delete the skills it saved online');
+		this.alert(dialog);
+		const actions = dom.append(dialog, dom.$('.cleanSlate-plugin-dialog-actions'));
+		this.button(actions, 'Cancel', 'cleanSlate-plugin-secondary', () => this.closeModal());
+		this.button(actions, 'Turn off', 'cleanSlate-plugin-add', async () => { await turnOff(box.checked); this.closeModal(); });
+	}
+
+	private confirmDeleteMemory(online: boolean, remove: () => Promise<void>): void {
 		const dialog = this.dialog('Delete all memory?', 'MuscleMemory');
-		dom.append(dialog, dom.$('p')).textContent = 'This deletes every learned skill and recorded session on this computer, for all projects, and turns memory off. It can’t be undone.';
+		dom.append(dialog, dom.$('p')).textContent = 'This deletes every learned skill and recorded session on this computer, for all projects, and turns memory off. It can’t be undone.' + (online ? ' Skills saved online stay there until you delete them in the web dashboard.' : '');
 		this.alert(dialog);
 		const actions = dom.append(dialog, dom.$('.cleanSlate-plugin-dialog-actions'));
 		this.button(actions, 'Cancel', 'cleanSlate-plugin-secondary', () => this.closeModal());

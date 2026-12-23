@@ -36,7 +36,7 @@ export { CleanSlateNodeAgentRuntime, createNodeProviderConfiguration } from './c
 export { CleanSlateHostedAgentRuntime } from './cleanSlateHostedAgentRuntime.js';
 export { CleanSlateLocalMemory, getLocalMemoryHome } from './cleanSlateLocalMemory.js';
 export type { ILocalMemoryOptions } from './cleanSlateLocalMemory.js';
-export type { ILocalMemoryResponse, ILocalMemoryStatus, ILocalMemoryRequest, LocalMemoryState } from '../agent/cleanSlateLocalMemoryTypes.js';
+export type { ILocalMemoryOnline, ILocalMemoryResponse, ILocalMemoryStatus, ILocalMemoryRequest, LocalMemoryState } from '../agent/cleanSlateLocalMemoryTypes.js';
 export { authenticateCleanSlateInBrowser } from './cleanSlateManagedAuth.js';
 export type { ICleanSlateBrowserAuthOptions, ICleanSlateManagedAuthOptions, ICleanSlateManagedSignIn } from './cleanSlateManagedAuth.js';
 export type { ICleanSlateNodeAgentRuntimeOptions } from './cleanSlateNodeAgentRuntime.js';

@@ -30,6 +30,18 @@ if (args[0] === 'init') {
 	const data = load(), key = 'mm_' + Object.keys(data.keys).length;
 	data.keys[key] = { namespace: value('--namespace'), permissions: value('--permissions').split(',') };
 	save(data); console.log(JSON.stringify({ api_key: key }));
+} else if (args[0] === 'login') {
+	console.log('Sign in with your browser, and check that it shows this code: ABCD-1234\\nhttps://example.com/connect\\nWaiting…');
+	const timer = setInterval(() => {
+		const answer = path.join(home, '..', 'answer');
+		if (!fs.existsSync(answer)) { return; }
+		clearInterval(timer);
+		if (fs.readFileSync(answer, 'utf8') === 'no') { console.error('Nothing was turned on'); process.exitCode = 1; return; }
+		fs.writeFileSync(path.join(home, 'online.json'), JSON.stringify({ key: 'mmo_private', account: 'sam@example.com' }));
+	}, 10);
+} else if (args[0] === 'logout') {
+	fs.appendFileSync(path.join(home, '..', 'logouts'), args.join(' ') + ';');
+	fs.writeFileSync(path.join(home, 'online.json'), '{}');
 } else if (args[0] === 'serve') {
 	http.createServer((request, response) => {
 		const url = new URL(request.url, 'http://x'), data = load();
@@ -79,7 +91,7 @@ test('memory is not installed, and touches nothing, until it is asked for', asyn
 	const { home, create, project } = setup(t);
 	const memory = create();
 	memory.resume();
-	assert.deepEqual(await memory.status(), { installed: false, enabled: false, state: 'off', bytes: 0 });
+	assert.deepEqual(await memory.status(), { installed: false, enabled: false, state: 'off', bytes: 0, online: { state: 'off' } });
 	assert.equal(await memory.hostConfig(project('a')), undefined);
 	await assert.rejects(memory.handle({ action: 'enable' }), /Install MuscleMemory first/);
 	await memory.disable();
@@ -95,7 +107,7 @@ test('turning it on gives each project its own private key, and turning it off s
 	assert.equal((await memory.handle({ action: 'install' })).status.state, 'installing');
 	const { bytes, ...installed } = await settled(memory);
 	assert.ok(bytes > 0);
-	assert.deepEqual(installed, { installed: true, enabled: false, state: 'off' }, 'installing does not turn it on');
+	assert.deepEqual(installed, { installed: true, enabled: false, state: 'off', online: { state: 'off' } }, 'installing does not turn it on');
 	assert.equal(fs.existsSync(path.join(home, 'server.json')), false);
 	assert.equal((await memory.handle({ action: 'enable' })).status.enabled, true);
 	assert.equal((await settled(memory)).state, 'on');
@@ -161,7 +173,7 @@ test('an install can be cancelled', async t => {
 	const memory = create();
 	memory.install();
 	const { bytes: _, ...status } = (await memory.handle({ action: 'disable' })).status;
-	assert.deepEqual(status, { installed: false, enabled: false, state: 'off' });
+	assert.deepEqual(status, { installed: false, enabled: false, state: 'off', online: { state: 'off' } });
 });
 
 test('uninstalling removes the engine and keeps what was learned for a later install', async t => {
@@ -172,7 +184,7 @@ test('uninstalling removes the engine and keeps what was learned for a later ins
 	const before = read((await memory.hostConfig(folder, 20_000))!);
 	const { bytes, ...status } = (await memory.handle({ action: 'uninstall' })).status;
 	assert.ok(bytes > 0);
-	assert.deepEqual(status, { installed: false, enabled: false, state: 'off' });
+	assert.deepEqual(status, { installed: false, enabled: false, state: 'off', online: { state: 'off' } });
 	assert.deepEqual(fs.readdirSync(home).sort(), ['data', 'hosts', 'projects.json']);
 	await assert.rejects(fetch(`${before.url}/health`));
 	assert.equal((await turnOn(memory)).state, 'on');
@@ -189,11 +201,64 @@ test('deleting everything forgets what was learned, turns memory off and keeps i
 	await turnOn(memory);
 	await memory.hostConfig(project('a'), 20_000);
 	const { bytes: _, ...status } = (await memory.handle({ action: 'deleteAll' })).status;
-	assert.deepEqual(status, { installed: true, enabled: false, state: 'off' });
+	assert.deepEqual(status, { installed: true, enabled: false, state: 'off', online: { state: 'off' } });
 	for (const name of ['data', 'journals', 'projects.json', 'hosts']) { assert.equal(fs.existsSync(path.join(home, name)), false, name); }
 	memory.enable();
 	assert.equal((await settled(memory)).state, 'on');
 	assert.ok(await memory.hostConfig(project('b'), 20_000), 'it can learn again');
+});
+
+/** Waits until the browser sign-in has ended, one way or the other. */
+async function answered(memory: CleanSlateLocalMemory): Promise<ILocalMemoryStatus> {
+	for (; ;) {
+		const status = await memory.status();
+		if (status.online.state !== 'waiting') { return status; }
+		await new Promise(resolve => setTimeout(resolve, 20));
+	}
+}
+
+test('skills are saved online only after the person agrees in the browser', async t => {
+	const { home, create } = setup(t);
+	const memory = create();
+	await assert.rejects(memory.handle({ action: 'onlineOn' }), /Turn memory on first/);
+	await turnOn(memory);
+	assert.deepEqual((await memory.status()).online, { state: 'off' }, 'turning memory on does not turn this on');
+	assert.equal((await memory.handle({ action: 'onlineOn' })).status.online.state, 'waiting');
+	let { online } = await memory.status();
+	while (!online.code) { ({ online } = await memory.status()); }
+	assert.deepEqual(online, { state: 'waiting', code: 'ABCD-1234', link: 'https://example.com/connect' });
+	fs.writeFileSync(path.join(home, 'answer'), 'yes');
+	const status = await answered(memory);
+	assert.deepEqual(status.online, { state: 'on', account: 'sam@example.com' });
+	assert.equal(JSON.stringify(status).includes('mmo_private'), false, 'the key stays private');
+	fs.writeFileSync(path.join(home, 'data', 'online-state.json'), JSON.stringify({ error: 'No connection' }));
+	assert.equal((await create().status()).online.error, 'No connection', 'another CleanSlate sees it too');
+	assert.deepEqual((await memory.handle({ action: 'onlineDelete' })).status.online, { state: 'off' });
+	assert.equal(fs.readFileSync(path.join(home, 'logouts'), 'utf8'), 'logout --delete;');
+});
+
+test('saying no in the browser, or cancelling, leaves saving online off', async t => {
+	const { home, create } = setup(t);
+	const memory = create();
+	await turnOn(memory);
+	await memory.onlineOn();
+	assert.deepEqual((await memory.handle({ action: 'onlineOff' })).status.online, { state: 'off' });
+	fs.writeFileSync(path.join(home, 'answer'), 'no');
+	await memory.onlineOn();
+	assert.deepEqual((await answered(memory)).online, { state: 'off', error: 'Nothing was turned on' });
+	assert.equal(fs.existsSync(path.join(home, 'logouts')), false);
+});
+
+test('deleting everything on this computer also disconnects it', async t => {
+	const { home, create } = setup(t);
+	const memory = create();
+	await turnOn(memory);
+	fs.writeFileSync(path.join(home, 'answer'), 'yes');
+	await memory.onlineOn();
+	assert.equal((await answered(memory)).online.state, 'on');
+	await memory.deleteAll();
+	assert.equal(fs.readFileSync(path.join(home, 'logouts'), 'utf8'), 'logout;', 'the online copy is kept');
+	assert.equal((await memory.status()).online.state, 'off');
 });
 
 test('the memory folder follows CLEANSLATE_HOME', () => {
