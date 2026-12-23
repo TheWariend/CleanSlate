@@ -31,11 +31,11 @@ export function CleanSlateTerminalLogo() {
  */
 export function CleanSlateBanner({ width, subtitle, detail }: { width: number; subtitle?: string; detail?: string }) {
 	return (
-		<Box width={width} borderStyle="round" borderColor="#e4e4e7" paddingX={1} flexDirection="column">
+		<Box width={width} borderStyle="round" borderColor="#d4d4d8" paddingX={1} flexDirection="column">
 			<Box alignItems="center">
 				{/* Equal side columns keep the logo centered whatever the text on the left. */}
 				<Box flexGrow={1} flexBasis={0} flexDirection="column">
-					<Text color="#e4e4e7" bold wrap="truncate-end">CLEANSLATE</Text>
+					<Text color="#d4d4d8" bold wrap="truncate-end">CLEANSLATE</Text>
 					{subtitle && <Text color="#71717a" wrap="truncate-end">{subtitle}</Text>}
 				</Box>
 				<Box flexShrink={0}><CleanSlateTerminalLogo /></Box>
