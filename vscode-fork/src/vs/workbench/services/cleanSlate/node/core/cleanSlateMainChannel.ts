@@ -157,6 +157,8 @@ export class CleanSlateMainChannel implements IServerChannel {
 				return this.service.getExternalAgentUsage(arg);
 			case 'listExternalAgents':
 				return this.service.listExternalAgents();
+			case 'localMemory':
+				return this.service.localMemory(arg[0]);
 			case 'discoverExternalAgentPlugins':
 				return this.service.discoverExternalAgentPlugins(arg);
 			case 'discoverExternalAgentHistory':
@@ -250,6 +252,7 @@ export class CleanSlateMainChannel implements IServerChannel {
  */
 export class CleanSlateMainChannelClient implements ICleanSlateMainService {
     declare readonly _serviceBrand: undefined;
+	localMemory(request: import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryRequest): Promise<import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryResponse> { return this.channel.call('localMemory', [request]); }
 	discoverExternalAgentPlugins(query?: import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginQuery): Promise<import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginDiscovery> { return this.channel.call('discoverExternalAgentPlugins', query); }
     readonly onDidPublishThreadSession: Event<ICleanSlateThreadSessionUpdate>;
     readonly onDidRefreshManagedToken: Event<ICleanSlateManagedTokenRefreshEvent>;

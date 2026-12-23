@@ -13,7 +13,8 @@ import { render } from 'ink';
 import { CancellationTokenSource } from '@cleanslate/sdk';
 import {
 	CleanSlateNodeAgentRuntime,
-	createNodeProviderConfiguration
+	createNodeProviderConfiguration,
+	CleanSlateLocalMemory
 } from '@cleanslate/sdk/node';
 import { apiKeyFromEnvironment, HELP_TEXT, ICliArguments, parseArguments } from './argv.js';
 import { CliConfigStore, CliCredentialStore, getCleanSlateWorkspaceStorageHome, ICliConfig } from './config.js';
@@ -23,7 +24,7 @@ import { CleanSlateModelSetupTui, CleanSlateSetupTui, ICliSetupResult } from './
 import { clearInteractiveScreen, enterInteractiveScreen, suppressEngineLogs } from './terminalScreen.js';
 import { CleanSlateTui } from './tui.js';
 import { CliProjectContext } from './projectContext.js';
-import { CliProceduralMemory, withMemory } from './proceduralMemory.js';
+import { CliProceduralMemory, runMemoryCommand, withMemory } from './proceduralMemory.js';
 import { cliDoctorReport } from './doctor.js';
 import { CliPermissionPolicy } from './permissions.js';
 import { formatManagedUsage } from './usage.js';
@@ -353,6 +354,17 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 			: `No saved ${args.provider} credential was found.\n`);
 		return 0;
 	}
+	if (args.memory) {
+		const local = new CleanSlateLocalMemory();
+		const result = await runMemoryCommand(local, args.memory, text => process.stderr.write(`${text}\n`));
+		process.stdout.write(`${result}\n`);
+		if (args.memory === 'dashboard') {
+			process.stderr.write('Memory keeps running until you press Ctrl-C.\n');
+			await new Promise<void>(resolve => process.once('SIGINT', resolve));
+		}
+		local.dispose();
+		return 0;
+	}
 	if (args.doctor) {
 		process.stdout.write(`${cliDoctorReport(args, credentialStore)}\n`);
 		return 0;
@@ -582,7 +594,7 @@ async function runOneShot(
 	process.on('SIGINT', onSigint);
 
 	const memory = new CliProceduralMemory(path.resolve(args.cwd),
-		() => process.stderr.write('MuscleMemory is unavailable or queued an upload; the agent continues.\n'));
+		() => process.stderr.write('MuscleMemory is unavailable or queued an upload; the agent continues.\n'), undefined, 20_000);
 	const runtime = memory.attach(new CleanSlateNodeAgentRuntime({
 		rootPath: path.resolve(args.cwd),
 		workspaceStorageHome: getCleanSlateWorkspaceStorageHome(),

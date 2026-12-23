@@ -65,6 +65,7 @@ import { ILogService } from '../../../../../platform/log/common/log.js';
 import { getResolvedShellEnv } from '../../../../../platform/shell/node/shellEnv.js';
 import { CleanSlateThreadPersistenceStore } from './cleanSlateThreadPersistenceStore.js';
 import { CleanSlateProceduralMemory } from './cleanSlateProceduralMemory.js';
+import { CleanSlateLocalMemory } from '@cleanslate/sdk/node/cleanSlateLocalMemory.js';
 import { CleanSlateWebRetrievalService } from './cleanSlateWebRetrievalService.js';
 import { CleanSlateLocalEmbeddingService } from './cleanSlateLocalEmbeddingService.js';
 import { CleanSlateScheduledTaskService } from './cleanSlateScheduledTaskService.js';
@@ -188,6 +189,7 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
     private readonly localEmbeddingService: CleanSlateLocalEmbeddingService;
     private readonly agentHost: CleanSlateHostedAgentRuntime;
 	private readonly externalAgents: ExternalAgentService;
+	private readonly localMemoryHost: CleanSlateLocalMemory;
 	private externalAgentEnvironment?: Promise<NodeJS.ProcessEnv>;
 	readonly onDidEmitExternalAgentEvent: Event<IExternalAgentEvent>;
     private hostedBrowserViews?: { create(id: string, sessionId: string): Promise<void>; release(id: string): Promise<void>; pointer?(id: string, x: number, y: number, click: boolean): Promise<void> };
@@ -215,6 +217,8 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
         this.webRetrievalService = new CleanSlateWebRetrievalService(this.requestService, this.logService);
         this.threadPersistenceStore = this._register(new CleanSlateThreadPersistenceStore(this.environmentService, this.logService));
         this.localEmbeddingService = new CleanSlateLocalEmbeddingService(this.environmentService, this.logService);
+		this.localMemoryHost = this._register(new CleanSlateLocalMemory());
+		this.localMemoryHost.resume();
 		this.externalAgents = this._register(new ExternalAgentService());
 		const externalEvents = this._register(new Emitter<import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentEvent>());
 		this._register(this.externalAgents.onDidEmitEvent(event => externalEvents.fire(event)));
@@ -232,7 +236,8 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
             const memory = new CleanSlateProceduralMemory(
                 path.join(this.environmentService.userDataPath, 'musclememory-private'),
                 () => this.logService.warn('MuscleMemory unavailable or upload queued; native agent continues.'),
-                rootPath
+                rootPath,
+                this.localMemoryHost
             );
             const runtime = new CleanSlateNodeAgentRuntime({
                 additionalContext: task => memory.context(task),
@@ -375,6 +380,8 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
     getRuntimeConfig(): Promise<ICleanSlateRuntimeConfig> {
         return Promise.resolve(buildCleanSlateRuntimeConfig(this.envLookup));
     }
+
+	localMemory(request: import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryRequest): Promise<import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryResponse> { return this.localMemoryHost.handle(request); }
 
 	getExternalAgentUsage(agentId: string): Promise<import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentUsage> { return this.externalAgents.getUsage(agentId); }
 	async registerExternalAgent(value: import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentRegistration): Promise<void> { this.externalAgents.registerAgent(value); }

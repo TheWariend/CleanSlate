@@ -9,6 +9,7 @@ import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import type { ILocalMemoryResponse, ILocalMemoryStatus, ILocalMemoryRequest } from '../agent/cleanSlateLocalMemoryTypes.js';
 
 /** The MuscleMemory release this build installs, and the newest dependency date it accepts. */
 const ENGINE_VERSION = '0.1.8';
@@ -25,42 +26,16 @@ const UV_BUILDS: Readonly<Record<string, readonly [file: string, sha256: string]
 };
 
 const START_TIMEOUT = 60_000;
-const REQUEST_TIMEOUT = 5_000;
 
-export type LocalMemoryState = 'off' | 'installing' | 'starting' | 'on' | 'error';
-
-export interface ILocalMemoryStatus {
-	readonly enabled: boolean;
-	readonly state: LocalMemoryState;
-	/** What is happening while installing or starting. */
-	readonly step?: string;
-	readonly error?: string;
-	/** Everything memory keeps on this computer, including the downloaded engine. */
-	readonly bytes: number;
-}
-
-export interface ILocalMemorySkill {
-	readonly id: string;
-	readonly project: string;
-	readonly title: string;
-	readonly learnedFrom: string;
-	readonly check: string;
-	/** Later sessions whose tests passed with this skill. */
-	readonly passes: number;
-	/** `checking`: needs more passing sessions. `review`: waits for a person. `ready`: in use. */
-	readonly status: 'checking' | 'review' | 'ready' | 'off';
-	readonly approved: boolean;
-}
-
-/** One serializable request, so a host can forward it over IPC. */
-export type LocalMemoryRequest =
-	| { readonly action: 'status' | 'enable' | 'disable' | 'skills' | 'deleteAll' }
-	| { readonly action: 'approve' | 'delete'; readonly id: string };
-
-export interface ILocalMemoryResponse {
-	readonly status: ILocalMemoryStatus;
-	readonly skills?: readonly ILocalMemorySkill[];
-}
+/** The engine's own dashboard command only covers one project. Arguments are the projects' names. */
+const SIGN_IN = `
+import sys
+from musclememory.config import Settings
+from musclememory.local import config
+from musclememory.service import MemoryService
+print(MemoryService(Settings.from_env()).create_sign_in_code(
+    config()["tenant"], {name: ["read", "write", "delete", "admin"] for name in sys.argv[1:]}))
+`;
 
 export interface ILocalMemoryOptions {
 	/** Private folder for the engine, its data and its keys. */
@@ -69,7 +44,7 @@ export interface ILocalMemoryOptions {
 	readonly python?: readonly string[];
 }
 
-interface IProject { readonly root: string; readonly agentKey: string; readonly ownerKey: string }
+interface IProject { readonly root: string; readonly key: string }
 interface IServer { readonly pid: number; readonly port: number; readonly owner: number }
 
 /** `~/.cleanslate/memory`, shared by the desktop app and the CLI. */
@@ -81,8 +56,8 @@ export function getLocalMemoryHome(env: NodeJS.ProcessEnv = process.env): string
  * Runs MuscleMemory on this computer for the person: installs it on first use, starts and
  * stops it, and keeps each project's skills apart. Off until someone turns it on.
  *
- * The agent only ever gets a key that can record and recall. The key that approves or
- * deletes skills stays in this private folder and is used for the person's own clicks.
+ * The agent only ever gets a key that can record and recall. Approving and deleting skills
+ * needs the dashboard, which a person opens.
  */
 export class CleanSlateLocalMemory {
 	private readonly home: string;
@@ -103,16 +78,14 @@ export class CleanSlateLocalMemory {
 	/** Private capture journals, for the connector. */
 	get journals(): string { return path.join(this.home, 'journals'); }
 
-	async handle(request: LocalMemoryRequest): Promise<ILocalMemoryResponse> {
+	async handle(request: ILocalMemoryRequest): Promise<ILocalMemoryResponse> {
 		switch (request.action) {
 			case 'enable': this.enable(); break;
 			case 'disable': await this.disable(); break;
 			case 'deleteAll': await this.deleteAll(); break;
-			case 'approve': await this.changeSkill(request.id, 'approve'); break;
-			case 'delete': await this.changeSkill(request.id, 'delete'); break;
+			case 'dashboard': { const dashboard = await this.dashboard(); return { status: await this.status(), dashboard }; }
 		}
-		const status = await this.status();
-		return request.action === 'status' || status.state !== 'on' ? { status } : { status, skills: await this.skills() };
+		return { status: await this.status() };
 	}
 
 	async status(): Promise<ILocalMemoryStatus> {
@@ -169,30 +142,13 @@ export class CleanSlateLocalMemory {
 		try { return await Promise.race([ready, timeout]); } finally { clearTimeout(timer); }
 	}
 
-	async skills(): Promise<ILocalMemorySkill[]> {
-		const lists = await Promise.all(Object.entries(this.projects()).map(async ([namespace, project]) => {
-			const { items } = await this.request<{ items: Record<string, any>[] }>(project.ownerKey, 'GET',
-				`/v1/procedures?visibility_scope=${namespace}&limit=100`);
-			return items.map((item): ILocalMemorySkill => ({
-				id: `${namespace}/${item.procedure_token}`,
-				project: path.basename(project.root),
-				title: String(item.name || item.title || item.learned_from || 'Untitled skill'),
-				learnedFrom: String(item.learned_from ?? ''),
-				check: String(item.check?.[0] ?? ''),
-				passes: Number(item.successes) || 0,
-				approved: item.needs_review === false,
-				status: item.status === 'provisional' ? 'checking' : item.status !== 'active' ? 'off' : item.needs_review ? 'review' : 'ready',
-			}));
-		}));
-		return lists.flat();
-	}
-
-	private async changeSkill(id: string, action: 'approve' | 'delete'): Promise<void> {
-		const [namespace, token] = id.split('/');
-		const project = this.projects()[namespace];
-		if (!project || !token) { throw new Error('This skill no longer exists.'); }
-		const url = `/v1/procedures/${encodeURIComponent(token)}`;
-		await (action === 'approve' ? this.request(project.ownerKey, 'POST', `${url}/approve`) : this.request(project.ownerKey, 'DELETE', url));
+	/** A sign-in link to MuscleMemory's own dashboard, for every project. It works once, for five minutes. */
+	async dashboard(): Promise<string> {
+		if (!this.enabled) { throw new Error('Turn memory on first.'); }
+		await this.ensureRunning();
+		const namespaces = Object.keys(this.projects());
+		const code = (await this.runPython(['-c', SIGN_IN, ...(namespaces.length ? namespaces : ['default'])])).trim();
+		return `http://127.0.0.1:${this.read<IServer>('server.json')!.port}/dashboard/#/sign-in/${code}`;
 	}
 
 	// --- engine -------------------------------------------------------------
@@ -290,8 +246,12 @@ export class CleanSlateLocalMemory {
 	}
 
 	private cli(args: readonly string[], signal?: AbortSignal): Promise<string> {
+		return this.runPython(['-m', 'musclememory.cli', ...args], signal);
+	}
+
+	private runPython(args: readonly string[], signal?: AbortSignal): Promise<string> {
 		const [command, ...rest] = this.python();
-		return run(command, [...rest, '-m', 'musclememory.cli', ...args], { env: this.environment, cwd: this.home, signal });
+		return run(command, [...rest, ...args], { env: this.environment, cwd: this.home, signal });
 	}
 
 	private async start(signal: AbortSignal): Promise<void> {
@@ -307,6 +267,7 @@ export class CleanSlateLocalMemory {
 		child.once('error', () => { ended = true; });
 		child.once('exit', () => { ended = true; if (this.child === child) { this.child = undefined; } });
 		this.child = child;
+		child.unref();  // a finished CLI run must be able to exit
 		process.off('exit', this.onExit);
 		process.once('exit', this.onExit);
 		for (const deadline = Date.now() + START_TIMEOUT; Date.now() < deadline && !ended && !signal.aborted;) {
@@ -335,35 +296,26 @@ export class CleanSlateLocalMemory {
 		for (let i = 0; i < 50 && alive(server.pid); i++) { await new Promise(resolve => setTimeout(resolve, 100)); }
 	}
 
-	private async request<T>(key: string, method: string, url: string): Promise<T> {
-		const server = await this.running();
-		if (!server) { throw new Error('Memory is not running.'); }
-		const response = await fetch(`http://127.0.0.1:${server.port}${url}`,
-			{ method, headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(REQUEST_TIMEOUT) });
-		if (!response.ok) { throw new Error(response.status === 404 ? 'This skill no longer exists.' : `Memory did not accept this (HTTP ${response.status}).`); }
-		return await response.json() as T;
-	}
-
 	// --- projects -----------------------------------------------------------
 
 	private projects(): Record<string, IProject> { return this.read<Record<string, IProject>>('projects.json') ?? {}; }
 
 	private projectConfig(root: string): Promise<string> {
-		const namespace = `project-${createHash('sha256').update(root).digest('hex').slice(0, 24)}`;
+		// The dashboard shows this name; the digest keeps two folders called "app" apart.
+		const name = path.basename(root).replace(/[^a-zA-Z0-9_.-]+/g, '-').slice(0, 60);
+		const namespace = `${name}-${createHash('sha256').update(root).digest('hex').slice(0, 12)}`;
 		const pending = this.projectWork.get(namespace);
 		if (pending) { return pending; }
 		const work = (async () => {
 			let project = this.projects()[namespace];
 			if (!project) {
-				const issue = async (label: string, permissions: string) => (JSON.parse(await this.cli(
-					['key', '--namespace', namespace, '--label', label, '--permissions', permissions])) as { api_key: string }).api_key;
-				const agentKey = await issue('CleanSlate agent', 'read,write');
-				project = { root, agentKey, ownerKey: await issue('CleanSlate settings', 'read,write,delete,admin') };
+				const issued = await this.cli(['key', '--namespace', namespace, '--label', 'CleanSlate agent', '--permissions', 'read,write']);
+				project = { root, key: (JSON.parse(issued) as { api_key: string }).api_key };
 				this.write('projects.json', { ...this.projects(), [namespace]: project });
 			}
 			const port = this.read<IServer>('server.json')!.port;
 			return this.write(path.join('hosts', `${namespace}.json`),
-				{ url: `http://127.0.0.1:${port}`, api_key: project.agentKey, namespace });
+				{ url: `http://127.0.0.1:${port}`, api_key: project.key, namespace });
 		})().finally(() => this.projectWork.delete(namespace));
 		this.projectWork.set(namespace, work);
 		return work;

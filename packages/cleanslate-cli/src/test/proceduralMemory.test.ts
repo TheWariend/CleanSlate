@@ -9,7 +9,8 @@ import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { CliProceduralMemory, withMemory } from '../proceduralMemory.js';
+import { CleanSlateLocalMemory } from '@cleanslate/sdk/node';
+import { CliProceduralMemory, runMemoryCommand, withMemory } from '../proceduralMemory.js';
 
 const SDK = process.env.MUSCLEMEMORY_SDK_NODE_MODULE;
 
@@ -25,13 +26,35 @@ function withEnvironment(values: Record<string, string | undefined>, body: () =>
 	});
 }
 
-test('memory is off unless a MuscleMemory config is set', () => withEnvironment({ CLEANSLATE_MUSCLEMEMORY_CONFIG: undefined }, async () => {
-	const memory = new CliProceduralMemory(process.cwd());
-	const runtime = { run() { return 'native'; } };
+test('memory is off unless it was turned on or a MuscleMemory config is set', () => withEnvironment({ CLEANSLATE_MUSCLEMEMORY_CONFIG: undefined }, async () => {
+	const home = path.join(os.tmpdir(), `cs-no-memory-${process.pid}`);
+	const memory = new CliProceduralMemory(process.cwd(), () => assert.fail('nothing to report'), new CleanSlateLocalMemory({ home }));
+	const parts = [];
+	for await (const part of memory.attach({ async *run() { yield 'native'; } }).run()) { parts.push(part); }
 	assert.equal(memory.enabled, false);
-	assert.equal(memory.attach(runtime), runtime);
+	assert.deepEqual(parts, ['native']);
 	assert.equal(await withMemory('project notes', memory, 'task'), 'project notes');
+	assert.equal(fs.existsSync(home), false);
 }));
+
+test('the memory command reports progress, and explains unknown actions', async () => {
+	const states = [
+		{ enabled: true, state: 'installing', step: 'Downloading the memory engine', bytes: 0 },
+		{ enabled: true, state: 'installing', step: 'Downloading the memory engine', bytes: 5 },
+		{ enabled: true, state: 'on', bytes: 480_000_000 },
+	];
+	const calls: string[] = [], progress: string[] = [];
+	const local = {
+		enable() { calls.push('enable'); }, async disable() { calls.push('disable'); }, async deleteAll() { calls.push('delete'); },
+		async status() { return states.length > 1 ? states.shift() : states[0]; }, async dashboard() { return 'http://127.0.0.1:1/dashboard/'; },
+	} as unknown as CleanSlateLocalMemory;
+	assert.match(await runMemoryCommand(local, 'on', text => progress.push(text)), /^Memory is on · 480 MB/);
+	assert.ok(progress.length >= 1 && progress[0].includes('downloading the memory engine'));
+	assert.match(await runMemoryCommand(local, 'dashboard'), /http:\/\/127\.0\.0\.1:1\/dashboard/);
+	await runMemoryCommand(local, 'delete');
+	assert.deepEqual(calls, ['enable', 'delete']);
+	await assert.rejects(runMemoryCommand(local, 'enabled'), /Use on, off/);
+});
 
 test('a configured run gets the note and is recorded, with the stream unchanged', { skip: !SDK && 'set MUSCLEMEMORY_SDK_NODE_MODULE to the MuscleMemory SDK dist/node.js' }, async t => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-memory-'));

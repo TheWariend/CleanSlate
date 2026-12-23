@@ -9,7 +9,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test, TestContext } from 'node:test';
-import { CleanSlateLocalMemory, getLocalMemoryHome, ILocalMemoryStatus } from '../node/cleanSlateLocalMemory.js';
+import { CleanSlateLocalMemory, getLocalMemoryHome } from '../node/cleanSlateLocalMemory.js';
+import type { ILocalMemoryStatus } from '../agent/cleanSlateLocalMemoryTypes.js';
 
 /** Stands in for the engine's command line and server. */
 const ENGINE = `
@@ -18,16 +19,16 @@ const args = process.argv.slice(process.argv.indexOf('musclememory.cli') + 1);
 const home = process.env.MM_HOME, value = name => args[args.indexOf(name) + 1];
 const file = path.join(home, 'engine.json');
 fs.mkdirSync(home, { recursive: true });
-const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { keys: {}, skills: {} }; } };
+const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { keys: {} }; } };
 const save = data => fs.writeFileSync(file, JSON.stringify(data));
 if (process.env.MM_DATABASE_URL) { console.error('leaked settings'); process.exit(1); }
+if (process.argv[2] === '-c') { console.log('code-for-' + process.argv.slice(4).join('+')); process.exit(0); }
 if (args[0] === 'init') {
 	if (fs.existsSync(path.join(home, '..', 'fail'))) { console.error('Traceback\\nno network'); process.exit(1); }
 	save(load());
 } else if (args[0] === 'key') {
 	const data = load(), key = 'mm_' + Object.keys(data.keys).length;
 	data.keys[key] = { namespace: value('--namespace'), permissions: value('--permissions').split(',') };
-	data.skills[value('--namespace')] ??= [{ procedure_token: 's1', name: 'Fix rounding', learned_from: 'Fix it', check: ['npm test'], successes: 2, status: 'active', needs_review: true }];
 	save(data); console.log(JSON.stringify({ api_key: key }));
 } else if (args[0] === 'serve') {
 	http.createServer((request, response) => {
@@ -36,11 +37,7 @@ if (args[0] === 'init') {
 		if (url.pathname === '/health') { return send(200, { product: 'MuscleMemory' }); }
 		const key = data.keys[(request.headers.authorization ?? '').slice(7)];
 		if (!key) { return send(401, {}); }
-		const skills = data.skills[key.namespace];
-		if (request.method === 'GET') { return url.searchParams.get('visibility_scope') === key.namespace ? send(200, { items: skills }) : send(403, {}); }
-		if (!key.permissions.includes('admin')) { return send(403, {}); }
-		if (request.method === 'DELETE') { data.skills[key.namespace] = []; } else { skills[0].needs_review = false; }
-		save(data); send(200, {});
+		send(key.permissions.includes('admin') ? 200 : 403, {});
 	}).listen(Number(value('--port')), '127.0.0.1');
 }
 `;
@@ -104,21 +101,16 @@ test('turning it on gives each project its own private key, and turning it off s
 	assert.equal(await memory.hostConfig(a), undefined);
 });
 
-test('skills are listed per project, approved and deleted', async t => {
+test('the dashboard link signs the person in for every project', async t => {
 	const { create, project } = setup(t);
 	const memory = create();
+	await assert.rejects(memory.handle({ action: 'dashboard' }), /Turn memory on/);
 	memory.enable();
-	await memory.hostConfig(project('a'), 20_000);
-	await memory.hostConfig(project('b'), 20_000);
-	const skills = await memory.skills();
-	assert.deepEqual(skills.map(skill => [skill.project, skill.title, skill.status, skill.passes]).sort(),
-		[['a', 'Fix rounding', 'review', 2], ['b', 'Fix rounding', 'review', 2]]);
-	const id = skills.find(skill => skill.project === 'a')!.id;
-	const approved = (await memory.handle({ action: 'approve', id })).skills!;
-	assert.deepEqual(approved.map(skill => [skill.project, skill.status]).sort(), [['a', 'ready'], ['b', 'review']]);
-	const left = (await memory.handle({ action: 'delete', id })).skills!;
-	assert.deepEqual(left.map(skill => skill.project), ['b']);
-	await assert.rejects(memory.handle({ action: 'delete', id: 'missing/s1' }), /no longer exists/);
+	const configs = [await memory.hostConfig(project('a'), 20_000), await memory.hostConfig(project('b'), 20_000)].map(file => read(file!));
+	const { dashboard, status } = await memory.handle({ action: 'dashboard' });
+	assert.equal(status.state, 'on');
+	assert.match(configs[0].namespace, /^a-[0-9a-f]{12}$/);
+	assert.equal(dashboard, `${configs[0].url}/dashboard/#/sign-in/code-for-${configs.map(config => config.namespace).join('+')}`);
 });
 
 test('a second CleanSlate uses the running memory, and takes over once the first has gone', async t => {

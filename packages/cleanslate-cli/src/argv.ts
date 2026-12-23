@@ -42,6 +42,7 @@ export interface ICliArguments {
 	setup: boolean;
 	doctor: boolean;
 	listCredentials: boolean;
+	memory?: string;
 	logout: boolean;
 	help: boolean;
 	version: boolean;
@@ -151,6 +152,10 @@ export function parseArguments(argv: string[], env: NodeJS.ProcessEnv = process.
 				break;
 			case '--auth-list':
 				result.listCredentials = true;
+				break;
+			case '--memory':
+				result.memory = valueAfter(argv, index, arg);
+				index++;
 				break;
 			case '--logout':
 				result.logout = true;
@@ -307,6 +312,7 @@ Options:
       --setup               Re-run interactive provider setup
       --doctor              Check the local CLI configuration
       --auth-list           List providers with saved credentials
+      --memory <action>     Learn from sessions on this computer: on, off, status, dashboard, delete
       --logout              Remove the active provider credential
   -h, --help                Show help
   -v, --version             Show version

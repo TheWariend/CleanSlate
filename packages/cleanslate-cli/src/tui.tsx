@@ -19,7 +19,7 @@ import { CleanSlateStreamReveal, REVEAL_TICK_MS } from '@cleanslate/sdk/agent/cl
 import { sanitizeToolResultForRenderer } from '@cleanslate/sdk/agent/cleanSlateToolResultPromptSerializer.js';
 import { getCleanSlateContextDefaults, resolveCleanSlateReasoningLevelOptions } from '@cleanslate/sdk/protocol/cleanSlateModelCapabilities.js';
 import { CliProjectContext } from './projectContext.js';
-import { CliProceduralMemory, withMemory } from './proceduralMemory.js';
+import { CliProceduralMemory, runMemoryCommand, withMemory } from './proceduralMemory.js';
 import {
 	CliWorkspaceReview,
 	cliTurnDiffReviews,
@@ -209,6 +209,7 @@ const COMMAND_PALETTE_ITEMS: readonly ICommandPaletteItem[] = [
 	{ id: '/changes', label: 'Changes', description: 'Show the current Git working tree' },
 	{ id: '/diff', label: 'Diff', description: 'Review current and per-turn changes' },
 	{ id: '/details', label: 'Tool details', description: 'Expand or collapse the selected tool item' },
+	{ id: '/memory', label: 'Memory', description: 'Learn from sessions on this computer: on, off, status, dashboard, delete' },
 	{ id: '/doctor', label: 'Doctor', description: 'Check the CLI, provider, workspace, and integrations' },
 	{ id: '/logout', label: 'Log out', description: 'Remove the saved credential for the active provider' },
 	{ id: '/clear', label: 'Clear', description: 'Clear conversation and transcript' },
@@ -2071,7 +2072,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			return;
 		}
 		if (value === '/help') {
-			append(transcriptEntry('system', '/setup · /new · /sessions · /resume <id> · /models · /model <id> · /provider <name> <model> · /provider reset · /reasoning <level> · /plan · /auto · /manual · shift+tab mode · /permissions read-only|default|full · /context · /changes · /diff · /details · /usage · /doctor · /logout · /clear · /exit'));
+			append(transcriptEntry('system', '/setup · /new · /sessions · /resume <id> · /models · /model <id> · /provider <name> <model> · /provider reset · /reasoning <level> · /plan · /auto · /manual · shift+tab mode · /permissions read-only|default|full · /context · /changes · /diff · /details · /usage · /memory on|off|status|dashboard|delete · /doctor · /logout · /clear · /exit'));
 			return;
 		}
 		if (value === '/details') {
@@ -2218,6 +2219,18 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			setDiffReviewIndex(0);
 			setDiffFileIndex(0);
 			setDiffScrollOffset(0);
+			return;
+		}
+		if (value === '/memory' || value.startsWith('/memory ')) {
+			setStatus('memory');
+			try {
+				append(transcriptEntry('system', await runMemoryCommand(proceduralMemory.local, value.slice('/memory'.length).trim(),
+					text => append(transcriptEntry('system', text)))));
+				setStatus('ready');
+			} catch (error) {
+				append(transcriptEntry('error', error instanceof Error ? error.message : String(error)));
+				setStatus('error');
+			}
 			return;
 		}
 		if (value === '/doctor') {

@@ -73,6 +73,7 @@ export interface ICleanSlateArtifactService extends ICleanSlateArtifactServiceSh
 export const ICleanSlateArtifactService = createDecorator<ICleanSlateArtifactService>('cleanSlateArtifactService');
 
 export interface ICleanSlateMainService extends ICleanSlateMainServiceShape {
+	localMemory(request: import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryRequest): Promise<import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryResponse>;
 	discoverExternalAgentPlugins(query?: import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginQuery): Promise<import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginDiscovery>;
 	discoverExternalAgentHistory(query?: import('../externalAgents/externalAgentTypes.js').IExternalAgentHistoryQuery): Promise<import('../externalAgents/externalAgentTypes.js').IExternalAgentHistoryDiscovery>;
 	importExternalAgentHistory(entry: import('../externalAgents/externalAgentTypes.js').IExternalAgentHistoryEntry): Promise<import('../externalAgents/externalAgentTypes.js').IExternalAgentHistoryImportResult>;
