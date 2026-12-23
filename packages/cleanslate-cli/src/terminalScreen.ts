@@ -5,6 +5,8 @@
 
 const ENTER_ALTERNATE_SCREEN = '\u001b[?1006l\u001b[?1000l\u001b[?1049h\u001b[?1007h\u001b[2J\u001b[H';
 const LEAVE_ALTERNATE_SCREEN = '\u001b[?1006l\u001b[?1000l\u001b[?1007l\u001b[?25h\u001b[?1049l';
+// Some terminals report no size, or zero rows, until they are fully set up.
+const FALLBACK_ROWS = 30;
 const CLEAR_SCREEN = '\u001b[2J\u001b[H';
 // Every runtime log prefix, not just the agent loop: [CleanSlateEdit], [CleanSlateService] and
 // [CleanSlateSync] reach the same console and corrupt Ink's frame in exactly the same way.
@@ -50,6 +52,16 @@ export function terminalMouseWheelDirection(input: string): -1 | 0 | 1 {
 export function clearInteractiveScreen(output: NodeJS.WriteStream = process.stdout): void {
 	if (output.isTTY) {
 		output.write(CLEAR_SCREEN);
+	}
+}
+
+/**
+ * Blanks the visible rows one at a time and homes the cursor. Several terminals copy the screen
+ * into scrollback on CSI 2J, which would leave one stale copy behind for every resize step.
+ */
+export function eraseVisibleRows(output: NodeJS.WriteStream = process.stdout): void {
+	if (output.isTTY) {
+		output.write(`\u001b[H${'\u001b[2K\u001b[B'.repeat(output.rows || FALLBACK_ROWS)}\u001b[H`);
 	}
 }
 

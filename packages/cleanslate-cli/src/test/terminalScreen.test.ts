@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import {
 	clearInteractiveScreen,
 	enterInteractiveScreen,
+	eraseVisibleRows,
 	isTerminalMouseEvent,
 	suppressEngineLogs,
 	terminalMouseEvent,
@@ -103,4 +104,22 @@ test('terminal mouse clicks retain coordinates and press state', () => {
 	});
 	assert.equal(terminalMouseEvent('[<0;42;17m')?.action, 'release');
 	assert.equal(terminalMouseEvent('hello'), undefined);
+});
+
+test('visible rows are erased without a full-screen clear', () => {
+	const writes: string[] = [];
+	const output = { isTTY: true, rows: 3, write: (value: string) => { writes.push(value); return true; } };
+	eraseVisibleRows(output as unknown as NodeJS.WriteStream);
+	assert.equal(writes.join('').split('\u001b[2K').length - 1, 3);
+	assert.equal(writes.join('').includes('\u001b[2J'), false);
+
+	for (const rows of [0, undefined]) {
+		writes.length = 0;
+		eraseVisibleRows({ ...output, rows } as unknown as NodeJS.WriteStream);
+		assert.ok(writes.join('').includes('\u001b[2K'), 'an unknown height still erases');
+	}
+
+	writes.length = 0;
+	eraseVisibleRows({ ...output, isTTY: false } as unknown as NodeJS.WriteStream);
+	assert.deepEqual(writes, []);
 });

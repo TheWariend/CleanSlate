@@ -4,14 +4,14 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as path from 'node:path';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Static, Text, useApp, useInput, useStdout } from 'ink';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Box, type DOMElement, measureElement, Static, Text, useApp, useInput, useStdout } from 'ink';
 import {
 	CleanSlateNodeAgentRuntime,
 	createNodeProviderConfiguration
 } from '@cleanslate/sdk/node';
 import { apiKeyFromEnvironment, CliProvider, ICliArguments, SUPPORTED_PROVIDERS } from './argv.js';
-import { CleanSlateTerminalLogo } from './brand.js';
+import { CLEANSLATE_BANNER_ROWS, CleanSlateBanner, CleanSlateCenteredLogo } from './brand.js';
 import { LiveTurnBuffer } from './liveTurn.js';
 import { ApprovalQueue } from './approvalQueue.js';
 import { updateWorkers, type CliWorker } from './workers.js';
@@ -32,7 +32,8 @@ import {
 import { createEditPreview, ICliEditPreview } from './editPreview.js';
 import { CliPermissionMode, CliPermissionPolicy } from './permissions.js';
 import { getCleanSlateWorkspaceStorageHome } from './config.js';
-import { clearInteractiveScreen, isTerminalMouseEvent, terminalMouseEvent, terminalMouseWheelDirection } from './terminalScreen.js';
+import { nextPromptAnchor, promptAnchorFitsViewport, promptAnchorMinHeight, settlePromptAnchor, wrappedRowCount, type IPromptAnchor } from './promptAnchor.js';
+import { clearInteractiveScreen, eraseVisibleRows, isTerminalMouseEvent, terminalMouseEvent, terminalMouseWheelDirection } from './terminalScreen.js';
 import { displayPath } from './displayPath.js';
 import { useTerminalSize } from './useTerminalSize.js';
 import {
@@ -254,6 +255,8 @@ export function filterCommandPaletteItems(input: string, mode: CliInteractiveMod
 // remainder of the hint list. Scrolling is the terminal's own now, so it is not advertised here.
 const FOOTER_HELP = 'shift+tab mode · ctrl+o details · / commands';
 const TRANSCRIPT_FIRST_ROW = 6;
+const START_HINTS = ['What are we building?', 'Describe a task.', 'Type /help for commands.'];
+const PROMPT_PLACEHOLDER = 'Ask CleanSlate…';
 
 function PromptInput(props: {
 	value: string;
@@ -1467,6 +1470,10 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	// remounting, so <Static> restarts from an empty history instead of diffing against lines it
 	// has already flushed.
 	const [transcriptEpoch, setTranscriptEpoch] = useState(0);
+	const liveRegionRef = useRef<DOMElement>(null);
+	const liveRowsRef = useRef(0);
+	const anchorRef = useRef<IPromptAnchor | undefined>(undefined);
+	const drawnSizeRef = useRef(terminalSize);
 	const initialTaskStarted = useRef(false);
 	const projectContext = useMemo(() => new CliProjectContext(args.cwd), [args.cwd]);
 	const proceduralMemory = useMemo(() => new CliProceduralMemory(path.resolve(args.cwd)), [args.cwd]);
@@ -2429,6 +2436,26 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		],
 		[staticLines]
 	);
+	const historyKey = `${session.id}:${transcriptEpoch}`;
+	const anchor = nextPromptAnchor(anchorRef.current, {
+		historyKey,
+		itemCount: staticItems.length,
+		bannerRows: CLEANSLATE_BANNER_ROWS,
+		viewportRows
+	}, liveRowsRef.current);
+	useLayoutEffect(() => {
+		const drawn = anchorRef.current;
+		const resized = drawnSizeRef.current !== terminalSize;
+		drawnSizeRef.current = terminalSize;
+		liveRowsRef.current = liveRegionRef.current ? measureElement(liveRegionRef.current).height : 0;
+		anchorRef.current = settlePromptAnchor(anchor, liveRowsRef.current);
+		// Written rows keep the layout they were drawn with. If none had scrolled away before a
+		// resize, redraw them so the banner stays centered and in view.
+		if (resized && drawn && promptAnchorFitsViewport(drawn)) {
+			eraseVisibleRows(stdout);
+			setTranscriptEpoch(value => value + 1);
+		}
+	});
 	const activeDiffReview = diffReviews?.[Math.min(diffReviewIndex, diffReviews.length - 1)];
 	const contextDefaults = getCleanSlateContextDefaults({
 		provider: args.provider,
@@ -2449,6 +2476,18 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		allowCommandsForSession ? 'commands allowed' : ''
 	].filter(Boolean).join(' · ');
 	const headerModeLabel = formatHeaderModeLabel(mode);
+	// Rows left on the start screen between its hints and the model line. An open overlay needs
+	// that space, so the logo steps aside for it.
+	const overlayOpen = overlayRows > 0 || showProviders || showPermissions || !!reasoningOptions || !!modelTermination;
+	const promptTextWidth = viewportColumns - contextStatus.length - 8;
+	const startScreenFreeRows = overlayOpen
+		? 0
+		: promptAnchorMinHeight(anchor)
+			- START_HINTS.reduce((rows, hint) => rows + wrappedRowCount(hint, contentWidth), 0)
+			- 1 // model line
+			- 2 // prompt frame
+			- wrappedRowCount(input ? `${input}_` : PROMPT_PLACEHOLDER, promptTextWidth)
+			- wrappedRowCount(` ${headerModeLabel} · ${FOOTER_HELP}`, viewportColumns);
 
 	return (
 		<Box flexDirection="column">
@@ -2458,153 +2497,148 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 				the history above it and stays readable when scrolled back to. A flushed row is
 				never repainted, so live values (mode, context) sit beside the prompt instead.
 			*/}
-			<Static items={staticItems} key={`${session.id}:${transcriptEpoch}`}>
+			<Static items={staticItems} key={historyKey}>
 				{item => item.type === 'banner'
 					? (
-						// Explicit width: a <Static> item renders standalone, outside the root
-						// Box, so it has no parent to stretch against and would otherwise shrink
-						// to fit its text instead of spanning the terminal.
-						<Box key={item.key} width={viewportColumns} borderStyle="round" borderColor={COLORS.accent} paddingX={1} flexDirection="column">
-							<Box>
-								<Box alignItems="center">
-									<CleanSlateTerminalLogo />
-									<Text color={COLORS.accent} bold>CLEANSLATE</Text>
-								</Box>
-							</Box>
-							<Box>
-								<Text color={COLORS.muted} wrap="truncate-middle">{session.title} · {session.id.slice(0, 8)} · {displayPath(args.cwd)}</Text>
-							</Box>
-						</Box>
+						<CleanSlateBanner
+							key={item.key}
+							width={viewportColumns}
+							detail={`${session.title} · ${session.id.slice(0, 8)} · ${displayPath(args.cwd)}`}
+						/>
 					)
 					: <TranscriptViewportLine key={item.key} line={item.line} width={contentWidth} />}
 			</Static>
 
-			<Box flexDirection="column" paddingX={1}>
-				{workersOpen ? <>
-					<Text bold>Workers</Text>
-					{workers.length === 0 && <Text color={COLORS.muted}>No workers in this session.</Text>}
-					{workerDetail && workers[workerSelection]
-						? <>
-							<Text>{workers[workerSelection].agent.description} · {workers[workerSelection].agent.status}</Text>
-							{visibleTranscriptLines(workers[workerSelection].transcript, contentWidth, Math.max(3, contentRows - 4), workerScroll, workerToolsExpanded).map(line => <TranscriptViewportLine key={line.key} line={line} width={contentWidth} />)}
-							{!workers[workerSelection].transcript.some(entry => entry.kind === 'assistant') && <Text color={COLORS.muted}>{workers[workerSelection].agent.status === 'running' ? 'Worker is still running; no reply text received yet.' : 'No reply text returned.'}</Text>}
-						</>
-						: workers.slice(Math.max(0, workerSelection - 5), Math.max(0, workerSelection - 5) + Math.max(1, contentRows - 3)).map(worker => <Text key={worker.agent.id} inverse={workers[workerSelection]?.agent.id === worker.agent.id}>{workers.indexOf(worker) + 1}. {worker.agent.description} · {worker.agent.kind} · {worker.agent.status} · {Math.floor(((worker.agent.completedAt ?? Date.now()) - worker.agent.createdAt) / 1000)}s</Text>)}
-					<Text color={COLORS.muted}>↑/↓ {workerDetail ? 'scroll' : 'select'} · Enter open · Ctrl+O tool details · x cancel worker · Esc back</Text>
-				</> : activeDiffReview && diffReviews
-					? <DiffViewer
-						review={activeDiffReview}
-						reviewIndex={diffReviewIndex}
-						reviewCount={diffReviews.length}
-						fileIndex={Math.min(diffFileIndex, activeDiffReview.files.length - 1)}
-						scrollOffset={diffScrollOffset}
-						rows={contentRows}
-					/>
-					: <>
-						{staticEntries.length === 0 && liveEntries.length === 0 && (
-							<>
-								<Text bold>What are we building?</Text>
-								<Text color={COLORS.muted}>Describe a task.</Text>
-								<Text color={COLORS.muted}>Type /help for commands.</Text>
+			{/* The transcript area absorbs the spare rows, which keeps the prompt on the bottom rows. */}
+			<Box ref={liveRegionRef} flexDirection="column" minHeight={promptAnchorMinHeight(anchor)}>
+				<Box flexDirection="column" flexGrow={1} paddingX={1}>
+					{workersOpen ? <>
+						<Text bold>Workers</Text>
+						{workers.length === 0 && <Text color={COLORS.muted}>No workers in this session.</Text>}
+						{workerDetail && workers[workerSelection]
+							? <>
+								<Text>{workers[workerSelection].agent.description} · {workers[workerSelection].agent.status}</Text>
+								{visibleTranscriptLines(workers[workerSelection].transcript, contentWidth, Math.max(3, contentRows - 4), workerScroll, workerToolsExpanded).map(line => <TranscriptViewportLine key={line.key} line={line} width={contentWidth} />)}
+								{!workers[workerSelection].transcript.some(entry => entry.kind === 'assistant') && <Text color={COLORS.muted}>{workers[workerSelection].agent.status === 'running' ? 'Worker is still running; no reply text received yet.' : 'No reply text returned.'}</Text>}
 							</>
-						)}
-						{liveLines.map(line => <TranscriptViewportLine key={line.key} line={line} width={contentWidth} />)}
-					</>}
-			</Box>
-
-			{approval && <ApprovalBox approval={approval} decide={decideApproval} topRow={TRANSCRIPT_FIRST_ROW + contentRows + 1} />}
-			{editApproval && <EditApprovalBox approval={editApproval} decide={decideEditApproval} maxDiffRows={editPreviewRows} topRow={TRANSCRIPT_FIRST_ROW + contentRows} />}
-			{planApproval && <PlanApprovalNotice message={planApproval.message} />}
-			{showSessions && <SessionPicker sessions={store.list()} onSelect={switchSession} onDelete={deleteSessionFromPicker} onCancel={() => setShowSessions(false)} />}
-			{showProviders && <ProviderPicker current={args.provider} reset={resetProviderSelection} getModel={provider => getConfiguredModel?.(provider) ?? (provider === args.provider ? args.model : undefined)} onSelect={resetProviderSelection ? resetProvider : selectProvider} onCancel={() => { setShowProviders(false); setResetProviderSelection(false); }} />}
-			{showPermissions && <PermissionPicker current={permissionMode} onSelect={applyPermissionMode} onCancel={() => setShowPermissions(false)} />}
-			{models && <ModelPicker models={models} current={args.model} onSelect={switchModel} onCancel={() => setModels(undefined)} />}
-			{reasoningOptions && <ReasoningPicker options={reasoningOptions} current={args.reasoningLevel} onSelect={applyReasoningLevel} onCancel={() => setReasoningOptions(undefined)} />}
-			{!approval && !editApproval && !planApproval && !showSessions && !showProviders && !showPermissions && !models && !modelTermination && !diffReviews && commandItems.length > 0 && (
-				<CommandPalette items={commandItems} selected={visibleCommandSelection} />
-			)}
-
-			{!approval && !editApproval && !planApproval && !showSessions && !showProviders && !showPermissions && !models && modelTermination && (
-				<ModelTerminationNotice message={modelTermination.message} />
-			)}
-
-			{/* Active model remains visible above the prompt; it is intentionally omitted only from the banner. */}
-			{!approval && !editApproval && !planApproval && !showSessions && !showProviders && !showPermissions && !models && !modelTermination && !diffReviews && (
-				<Box paddingX={1} justifyContent="flex-end">
-					<Text color={COLORS.muted} wrap="truncate-middle">{formatModelStatus(args.provider, args.model, args.reasoningLevel)}</Text>
-				</Box>
-			)}
-
-			{/* The activity indicator gets its own row above the composer instead of replacing the
-			    input inside it, so the prompt keeps its shape while a turn streams. */}
-			{activityVisible && (
-				<Box paddingX={1}>
-					<Text color={COLORS.warning}><ShimmerLabel label={formatActivityStatus(status)} frame={shimmerFrame} /></Text>
-					<Text color={COLORS.muted}> · Esc to cancel · {workers.filter(worker => worker.agent.status === 'running').length} workers running · Ctrl+W workers</Text>
-				</Box>
-			)}
-
-			{!approval && !editApproval && !showSessions && !showProviders && !showPermissions && !models && !modelTermination && (
-				<Box borderStyle="round" borderColor={running ? COLORS.muted : COLORS.accent} paddingX={1} justifyContent="space-between">
-					<Box flexGrow={1} flexShrink={1}>
-					{diffReviews
-						? <Text color={COLORS.muted}>←/→ view · ↑/↓ file · j/k scroll · PgUp/PgDn page · Esc close</Text>
-						: commandItems.length > 0 && commandPaletteFilter.awaitingArguments
-						? <Text color={COLORS.muted}>{commandItems[0].label}: type a value · Enter run · Esc cancel</Text>
+							: workers.slice(Math.max(0, workerSelection - 5), Math.max(0, workerSelection - 5) + Math.max(1, contentRows - 3)).map(worker => <Text key={worker.agent.id} inverse={workers[workerSelection]?.agent.id === worker.agent.id}>{workers.indexOf(worker) + 1}. {worker.agent.description} · {worker.agent.kind} · {worker.agent.status} · {Math.floor(((worker.agent.completedAt ?? Date.now()) - worker.agent.createdAt) / 1000)}s</Text>)}
+						<Text color={COLORS.muted}>↑/↓ {workerDetail ? 'scroll' : 'select'} · Enter open · Ctrl+O tool details · x cancel worker · Esc back</Text>
+					</> : activeDiffReview && diffReviews
+						? <DiffViewer
+							review={activeDiffReview}
+							reviewIndex={diffReviewIndex}
+							reviewCount={diffReviews.length}
+							fileIndex={Math.min(diffFileIndex, activeDiffReview.files.length - 1)}
+							scrollOffset={diffScrollOffset}
+							rows={contentRows}
+						/>
 						: <>
-							<Text color={running ? COLORS.muted : COLORS.accent}>❯ </Text>
-							<PromptInput
-								value={input}
-								focus={!diffReviews && !running && !workersOpen && !showProviders && !showPermissions}
-								onChange={value => {
-									setInput(value);
-									if (!value) {
-										// Backspacing the pick away reopens the dropup where it was.
-										setPaletteUndo(undefined);
-									}
-									setCommandSelection(0);
-								}}
-								onSubmit={value => {
-									const selected = commandItems[visibleCommandSelection];
-									if (selected) {
-										const selection = commandPaletteSelection(selected);
-										setCommandSelection(0);
-										if (selection.execute) {
-											void submit(selection.value);
-										} else {
-											setPaletteUndo({ value, selection: visibleCommandSelection });
-											setInput(selection.value);
-										}
-										return;
-									}
-									void submit(value);
-								}}
-								placeholder="Ask CleanSlate…"
-							/>
+							{staticEntries.length === 0 && liveEntries.length === 0 && (
+								<>
+									<Text bold>{START_HINTS[0]}</Text>
+									<Text color={COLORS.muted}>{START_HINTS[1]}</Text>
+									<Text color={COLORS.muted}>{START_HINTS[2]}</Text>
+									<CleanSlateCenteredLogo availableRows={startScreenFreeRows} columns={contentWidth} />
+								</>
+							)}
+							{liveLines.map(line => <TranscriptViewportLine key={line.key} line={line} width={contentWidth} />)}
 						</>}
-					</Box>
-					{/*
-						Context usage rides inside the prompt frame, right-aligned. flexShrink={0}
-						is required: the input wrapper beside it uses flexGrow, which would
-						otherwise claim the whole row and collapse this to zero width.
-					*/}
-					{contextStatus && (
-						<Box flexShrink={0}>
-							<Text color={COLORS.muted}>  {contextStatus}</Text>
-						</Box>
-					)}
 				</Box>
-			)}
-			{/*
-				One <Text> with nested spans, deliberately NOT a flex <Box>: as Box children each
-				span becomes its own flex item and wraps independently, which on a narrow terminal
-				splits words and clips the mode label. Nested inside a single Text they share one
-				wrapping pass and break only at spaces.
-			*/}
-			<Text color={COLORS.muted}>
-				{headerModeLabel ? <Text color={COLORS.warning} bold>{` ${headerModeLabel} · `}</Text> : ' '}
-				{FOOTER_HELP}
-			</Text>
+
+				{approval && <ApprovalBox approval={approval} decide={decideApproval} topRow={TRANSCRIPT_FIRST_ROW + contentRows + 1} />}
+				{editApproval && <EditApprovalBox approval={editApproval} decide={decideEditApproval} maxDiffRows={editPreviewRows} topRow={TRANSCRIPT_FIRST_ROW + contentRows} />}
+				{planApproval && <PlanApprovalNotice message={planApproval.message} />}
+				{showSessions && <SessionPicker sessions={store.list()} onSelect={switchSession} onDelete={deleteSessionFromPicker} onCancel={() => setShowSessions(false)} />}
+				{showProviders && <ProviderPicker current={args.provider} reset={resetProviderSelection} getModel={provider => getConfiguredModel?.(provider) ?? (provider === args.provider ? args.model : undefined)} onSelect={resetProviderSelection ? resetProvider : selectProvider} onCancel={() => { setShowProviders(false); setResetProviderSelection(false); }} />}
+				{showPermissions && <PermissionPicker current={permissionMode} onSelect={applyPermissionMode} onCancel={() => setShowPermissions(false)} />}
+				{models && <ModelPicker models={models} current={args.model} onSelect={switchModel} onCancel={() => setModels(undefined)} />}
+				{reasoningOptions && <ReasoningPicker options={reasoningOptions} current={args.reasoningLevel} onSelect={applyReasoningLevel} onCancel={() => setReasoningOptions(undefined)} />}
+				{!approval && !editApproval && !planApproval && !showSessions && !showProviders && !showPermissions && !models && !modelTermination && !diffReviews && commandItems.length > 0 && (
+					<CommandPalette items={commandItems} selected={visibleCommandSelection} />
+				)}
+
+				{!approval && !editApproval && !planApproval && !showSessions && !showProviders && !showPermissions && !models && modelTermination && (
+					<ModelTerminationNotice message={modelTermination.message} />
+				)}
+
+				{/* Active model remains visible above the prompt; it is intentionally omitted only from the banner. */}
+				{!approval && !editApproval && !planApproval && !showSessions && !showProviders && !showPermissions && !models && !modelTermination && !diffReviews && (
+					<Box paddingX={1} justifyContent="flex-end">
+						<Text color={COLORS.muted} wrap="truncate-middle">{formatModelStatus(args.provider, args.model, args.reasoningLevel)}</Text>
+					</Box>
+				)}
+
+				{/* The activity indicator gets its own row above the composer instead of replacing the
+				    input inside it, so the prompt keeps its shape while a turn streams. */}
+				{activityVisible && (
+					<Box paddingX={1}>
+						<Text color={COLORS.warning}><ShimmerLabel label={formatActivityStatus(status)} frame={shimmerFrame} /></Text>
+						<Text color={COLORS.muted}> · Esc to cancel · {workers.filter(worker => worker.agent.status === 'running').length} workers running · Ctrl+W workers</Text>
+					</Box>
+				)}
+
+				{!approval && !editApproval && !showSessions && !showProviders && !showPermissions && !models && !modelTermination && (
+					<Box borderStyle="round" borderColor={running ? COLORS.muted : COLORS.accent} paddingX={1} justifyContent="space-between">
+						<Box flexGrow={1} flexShrink={1}>
+						{diffReviews
+							? <Text color={COLORS.muted}>←/→ view · ↑/↓ file · j/k scroll · PgUp/PgDn page · Esc close</Text>
+							: commandItems.length > 0 && commandPaletteFilter.awaitingArguments
+							? <Text color={COLORS.muted}>{commandItems[0].label}: type a value · Enter run · Esc cancel</Text>
+							: <>
+								<Text color={running ? COLORS.muted : COLORS.accent}>❯ </Text>
+								<PromptInput
+									value={input}
+									focus={!running && !workersOpen}
+									onChange={value => {
+										setInput(value);
+										if (!value) {
+											// Backspacing the pick away reopens the dropup where it was.
+											setPaletteUndo(undefined);
+										}
+										setCommandSelection(0);
+									}}
+									onSubmit={value => {
+										const selected = commandItems[visibleCommandSelection];
+										if (selected) {
+											const selection = commandPaletteSelection(selected);
+											setCommandSelection(0);
+											if (selection.execute) {
+												void submit(selection.value);
+											} else {
+												setPaletteUndo({ value, selection: visibleCommandSelection });
+												setInput(selection.value);
+											}
+											return;
+										}
+										void submit(value);
+									}}
+									placeholder={PROMPT_PLACEHOLDER}
+								/>
+							</>}
+						</Box>
+						{/*
+							Context usage rides inside the prompt frame, right-aligned. flexShrink={0}
+							is required: the input wrapper beside it uses flexGrow, which would
+							otherwise claim the whole row and collapse this to zero width.
+						*/}
+						{contextStatus && (
+							<Box flexShrink={0}>
+								<Text color={COLORS.muted}>  {contextStatus}</Text>
+							</Box>
+						)}
+					</Box>
+				)}
+				{/*
+					One <Text> with nested spans, deliberately NOT a flex <Box>: as Box children each
+					span becomes its own flex item and wraps independently, which on a narrow terminal
+					splits words and clips the mode label. Nested inside a single Text they share one
+					wrapping pass and break only at spaces.
+				*/}
+				<Text color={COLORS.muted}>
+					{headerModeLabel ? <Text color={COLORS.warning} bold>{` ${headerModeLabel} · `}</Text> : ' '}
+					{FOOTER_HELP}
+				</Text>
+			</Box>
 		</Box>
 	);
 }
