@@ -26,7 +26,7 @@ export const SLASH_COMMANDS = COMMAND_REGISTRY;
 /**
  * Build system prompt with optional command-specific instruction and mode
  */
-export function buildSystemPrompt(userMessage?: string, mode: string = 'Plan', agentDef?: AgentDefinition, languageId?: string, command?: string, discoveredContext?: any, domainProfileId?: string): IChatMessagePart[] {
+export function buildSystemPrompt(userMessage?: string, mode: string = 'Plan', agentDef?: AgentDefinition, languageId?: string, command?: string, discoveredContext?: any, domainProfileId?: string, progressUpdates?: boolean): IChatMessagePart[] {
   // Map old mode strings to composer valid modes if necessary
   const composerMode = (mode === 'Chat' || mode === 'Plan' || mode === 'Planning' || mode === 'Execution' || mode === 'Verification')
     ? mode as any
@@ -39,18 +39,19 @@ export function buildSystemPrompt(userMessage?: string, mode: string = 'Plan', a
     languageId,
     userMessage,
     discoveredContext,
-	domainProfileId
+	domainProfileId,
+	progressUpdates
   });
 }
 
 /**
  * Parse user message for slash commands
  */
-export function parseSlashCommand(text: string, mode: string = 'Plan', agentDef?: AgentDefinition, languageId?: string, discoveredContext?: any, domainProfileId?: string): { command: string | null; systemInstruction: IChatMessagePart[]; userMessage: string } {
+export function parseSlashCommand(text: string, mode: string = 'Plan', agentDef?: AgentDefinition, languageId?: string, discoveredContext?: any, domainProfileId?: string, progressUpdates?: boolean): { command: string | null; systemInstruction: IChatMessagePart[]; userMessage: string } {
   if (mode === 'Chat' || !text.startsWith('/')) {
     return {
       command: null,
-      systemInstruction: buildSystemPrompt(text, mode, agentDef, languageId, undefined, discoveredContext, domainProfileId),
+      systemInstruction: buildSystemPrompt(text, mode, agentDef, languageId, undefined, discoveredContext, domainProfileId, progressUpdates),
       userMessage: text
     };
   }
@@ -63,14 +64,14 @@ export function parseSlashCommand(text: string, mode: string = 'Plan', agentDef?
     const finalUserMessage = rest || defaultUserMessage;
     return {
       command: commandText,
-      systemInstruction: buildSystemPrompt(finalUserMessage, mode, agentDef, languageId, commandText, discoveredContext, domainProfileId),
+      systemInstruction: buildSystemPrompt(finalUserMessage, mode, agentDef, languageId, commandText, discoveredContext, domainProfileId, progressUpdates),
       userMessage: finalUserMessage
     };
   }
 
   return {
     command: null,
-    systemInstruction: buildSystemPrompt(text, mode, agentDef, languageId, undefined, discoveredContext, domainProfileId),
+    systemInstruction: buildSystemPrompt(text, mode, agentDef, languageId, undefined, discoveredContext, domainProfileId, progressUpdates),
     userMessage: text
   };
 }

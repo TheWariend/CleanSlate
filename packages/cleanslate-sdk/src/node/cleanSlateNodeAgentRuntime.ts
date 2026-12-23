@@ -42,7 +42,6 @@ import type { ICleanSlateDomainProfile } from '../agent/cleanSlateDomainProfile.
 import type { AgentDefinition } from '../composer/registry/agentSchema.js';
 import type { CleanSlateInteractionMode } from '../agent/cleanSlateChatMode.js';
 import { CleanSlatePluginToolClient, createCleanSlatePluginApiRequest } from '../protocol/cleanSlatePluginTools.js';
-import { PROGRESS_UPDATES_OFF_INSTRUCTION } from '../composer/instructions/progressUpdates.js';
 import { CleanSlateVisibleText } from '../agent/cleanSlateVisibleText.js';
 import { CleanSlateHeadlessRuntime } from './cleanSlateHeadlessRunner.js';
 import { NodeCleanSlateMainService } from './cleanSlateNodeMainService.js';
@@ -381,7 +380,7 @@ export class CleanSlateNodeAgentRuntime {
 			throw new Error('Task must not be empty.');
 		}
 		const mode = interactionMode === 'chat' ? 'Chat' : phase === AgentPhase.PLANNING ? 'Planning' : 'Execution';
-		const parsed = parseSlashCommand(objective, mode, this.options.agentDefinition, undefined, undefined, this.options.domainProfile?.id);
+		const parsed = parseSlashCommand(objective, mode, this.options.agentDefinition, undefined, undefined, this.options.domainProfile?.id, this.options.progressUpdates);
 		const promptText = `[CONTEXT]\n${await this.buildPromptContext(objective)}\n\nUser Request: ${parsed.userMessage}`;
 		const attachments = await this.options.resolveAttachments?.(objective) ?? [];
 		const userContent = attachments.length > 0
@@ -701,7 +700,6 @@ export class CleanSlateNodeAgentRuntime {
 		return [
 			`Workspace root: ${this.rootPath}`,
 			instructions?.trim() ? `Agent instructions:\n${instructions.trim()}` : '',
-			this.options.progressUpdates === false ? PROGRESS_UPDATES_OFF_INSTRUCTION : '',
 			additional?.trim(),
 			extensionContext?.trim()
 		].filter(Boolean).join('\n\n');

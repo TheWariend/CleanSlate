@@ -15,8 +15,8 @@ export const PROGRESS_UPDATE_INSTRUCTIONS = `<progress_updates>
 - Updates are for the user, not a place to think out loud. Skip them when a single quick step answers the request.
 </progress_updates>`;
 
-/** Overrides the instructions above for runs nobody watches, such as child agents. */
-export const PROGRESS_UPDATES_OFF_INSTRUCTION = 'Nobody is watching this run live. Skip the progress updates and write text only for the final answer or a real blocker.';
+/** Takes the place of the instructions above in runs nobody watches, such as child agents. */
+export const PROGRESS_UPDATES_OFF_INSTRUCTION = 'Nobody is watching this run live. Write text only for the final answer or a real blocker.';
 
 /** Tool-calling turns in a row without any visible text before the model is reminded. */
 export const SILENT_TOOL_TURN_LIMIT = 5;

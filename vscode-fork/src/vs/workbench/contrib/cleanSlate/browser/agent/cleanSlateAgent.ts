@@ -37,7 +37,6 @@ import { CleanSlateReadFileState, CleanSlateTool, CleanSlateToolContext, CleanSl
 import { AgentDefinition } from '@cleanslate/sdk/composer/registry/agentSchema.js';
 import { AsyncQueue, CleanSlateStreamPart, IExecutionLoopSettings } from '@cleanslate/sdk/agent/cleanSlateAgentTypes.js';
 import { CleanSlateVisibleText } from '@cleanslate/sdk/agent/cleanSlateVisibleText.js';
-import { PROGRESS_UPDATES_OFF_INSTRUCTION } from '@cleanslate/sdk/composer/instructions/progressUpdates.js';
 import { CleanSlateAgentContextHelper } from './cleanSlateAgentContext.js';
 import { CleanSlateAgentParsingSupport } from '@cleanslate/sdk/agent/cleanSlateAgentParsing.js';
 import { CleanSlateAgentExecutionSupport } from '@cleanslate/sdk/agent/cleanSlateAgentExecutionSupport.js';
@@ -786,7 +785,7 @@ export class CleanSlateAgent {
 				activeThreadService,
 				activeTaskSessionService,
 				signal,
-				{ interactionMode: uiMode === 'Chat' ? 'chat' : 'agent', executionFlow: executionSettings.executionFlow, executionBudget, deferredSemanticContext, progressUpdates: this.progressUpdates }
+				{ interactionMode: uiMode === 'Chat' ? 'chat' : 'agent', executionFlow: executionSettings.executionFlow, executionBudget, deferredSemanticContext, progressUpdates: this.progressUpdates && !this.browserChatMode }
 			);
 		} finally {
 			this.activeExecutionBudget = previousExecutionBudget;
@@ -863,7 +862,7 @@ export class CleanSlateAgent {
             hasCloud: openFilePaths.some((path: string) => /(docker|kubernetes|k8s|github\/workflows)/i.test(path))
         };
 
-        const parsedCommand = parseSlashCommand(userMessage, effectiveMode, this.currentAgentDef, languageId, discoveredContext);
+        const parsedCommand = parseSlashCommand(userMessage, effectiveMode, this.currentAgentDef, languageId, discoveredContext, undefined, this.progressUpdates);
         const config = this.configService.getConfiguration();
         const useLeanExecutionContext = phase === AgentPhase.EXECUTION;
         const systemInstruction = parsedCommand.systemInstruction;
@@ -1394,13 +1393,13 @@ export class CleanSlateAgent {
 
         const context = await this.cleanSlateContextService.getContext();
         const languageId = context.activeFile?.languageId;
-        const { systemInstruction } = parseSlashCommand(spec, 'Execution', this.currentAgentDef, languageId);
+        const { systemInstruction } = parseSlashCommand(spec, 'Execution', this.currentAgentDef, languageId, undefined, undefined, this.progressUpdates);
         const promptContext = await this.buildPromptContext(context, false, signal);
         const jitSemanticContext = await this.buildJitSemanticContext(spec);
 
         const messages: IChatMessage[] = [
             { role: 'system', content: systemInstruction },
-            { role: 'user', content: `[CONTEXT]\n${promptContext}${jitSemanticContext}\n\n${PROGRESS_UPDATES_OFF_INSTRUCTION}\n\nTechnical Spec (Objective):\n${spec}` }
+            { role: 'user', content: `[CONTEXT]\n${promptContext}${jitSemanticContext}\n\nTechnical Spec (Objective):\n${spec}` }
         ];
 
         const workerThreadService = new CleanSlateThreadService();

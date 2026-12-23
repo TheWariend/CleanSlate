@@ -3,8 +3,6 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { PROGRESS_UPDATE_INSTRUCTIONS } from './progressUpdates.js';
-
 /** Stable rules shared by planning and execution. Mode-specific policy is appended separately. */
 export const baseInstructions = `
 <native_agent_contract>
@@ -14,8 +12,6 @@ export const baseInstructions = `
 - A failed tool result means the call did not run. Read the error, correct the call, and retry only when useful.
 - Use normal assistant text for information the user should see. Use reasoning only when the provider supplies a reasoning channel; never relabel assistant text as reasoning.
 </native_agent_contract>
-
-${PROGRESS_UPDATE_INSTRUCTIONS}
 
 <working_contract>
 - Read only the context needed for the next safe decision. Batch independent read-only calls when their inputs are already known.

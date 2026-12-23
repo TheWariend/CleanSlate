@@ -68,6 +68,11 @@ describe('progress updates', () => {
 		assert.match(text({ mode: 'Execution' }), /<progress_updates>/);
 		assert.match(text({ mode: 'Execution', domainProfileId: 'general' }), /<progress_updates>/);
 		assert.doesNotMatch(text({ mode: 'Chat' }), /<progress_updates>/);
+		for (const domainProfileId of ['coding', 'general']) {
+			const off = text({ mode: 'Execution', domainProfileId, progressUpdates: false });
+			assert.doesNotMatch(off, /<progress_updates>/);
+			assert.ok(off.includes(PROGRESS_UPDATES_OFF_INSTRUCTION));
+		}
 	});
 
 	test('streams an update before the tool call it introduces and does not end the run', async () => {
@@ -99,6 +104,7 @@ describe('progress updates', () => {
 		const off = await runAgent({}, { progressUpdates: false });
 		assert.equal(reminders(off.requests.at(-1)!), 0);
 		assert.ok(off.requests[0].includes(PROGRESS_UPDATES_OFF_INSTRUCTION));
+		assert.ok(!off.requests[0].includes('<progress_updates>'));
 	});
 
 	test('visible text keeps a break between turns but not between deltas', () => {
