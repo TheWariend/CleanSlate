@@ -2574,7 +2574,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 								<Text color={running ? COLORS.muted : COLORS.accent}>❯ </Text>
 								<PromptInput
 									value={input}
-									focus={!diffReviews && !running && !workersOpen && !showProviders && !showPermissions}
+									focus={!running && !workersOpen}
 									onChange={value => {
 										setInput(value);
 										if (!value) {
