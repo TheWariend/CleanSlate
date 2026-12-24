@@ -339,7 +339,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
 /** Moves the session into a new worktree of the project it was started in. */
 async function openWorktree(args: ICliArguments): Promise<ICleanSlateWorktree> {
-	const created = await new CleanSlateNodeWorktrees().create({ cwd: args.cwd, description: args.task?.split('\n')[0].slice(0, 80) || 'Terminal session' });
+	const created = await new CleanSlateNodeWorktrees().create({ cwd: args.cwd, description: args.task?.split('\n')[0].slice(0, 80) || 'Terminal session', busy: true });
 	if (!created) { throw new Error('--worktree needs a project in a Git repository.'); }
 	args.cwd = created.worktree.workspacePath;
 	process.stderr.write(`Working on branch ${created.worktree.branch} in ${created.worktree.path}\n`);

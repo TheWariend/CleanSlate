@@ -1429,6 +1429,8 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		if (current) {
 			cwd = joinPath(URI.file(current.basePath), relativePath(URI.file(current.path), URI.file(cwd)) ?? '').fsPath;
 		}
+		// Declining to trust the project must not leave an unused worktree behind.
+		if (!await this.instantiationService.invokeFunction(prepareCleanSlateProject, URI.file(cwd))) { return; }
 		const created = await this.worktreeHost!.create({ cwd, description: localize('cleanSlate.agentManager.worktreeChat', 'Chat') });
 		if (!created) { throw new Error(localize('cleanSlate.agentManager.worktreeNoGit', 'This project is not a Git repository.')); }
 		await this.openWorktree(cwd, created.worktree);

@@ -18,6 +18,8 @@ import type {
 
 /** Kept in the worktree's private Git directory, so Git deletes it together with the worktree. */
 const RECORD_FILE = 'cleanslate.json';
+/** Holds the id of the process whose agent works in the worktree, so other CleanSlate processes leave it alone. */
+const OWNER_FILE = 'cleanslate-agent.pid';
 
 interface IWorktreeRecord {
 	version: 1;
@@ -55,7 +57,6 @@ export function getCleanSlateWorktreesHome(env: NodeJS.ProcessEnv = process.env)
  * tried inside the worktree first, so conflicts never reach the user's checkout.
  */
 export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
-	private readonly busy = new Set<string>();
 	private readonly operations = new Map<string, Promise<unknown>>();
 
 	constructor(private readonly home: string = getCleanSlateWorktreesHome()) { }
@@ -92,15 +93,15 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 		let worktreePath: string;
 		try {
 			worktreePath = await this.line(target, ['rev-parse', '--show-toplevel']);
-			const recordPath = path.join(await this.line(target, ['rev-parse', '--absolute-git-dir']), RECORD_FILE);
-			await fs.promises.writeFile(recordPath, JSON.stringify(record));
+			const gitDir = await this.line(target, ['rev-parse', '--absolute-git-dir']);
+			if (options.busy) { await fs.promises.writeFile(path.join(gitDir, OWNER_FILE), String(process.pid)); }
+			await fs.promises.writeFile(path.join(gitDir, RECORD_FILE), JSON.stringify(record));
 		} catch (error) {
 			// Without its record nothing could list or remove this new, still unused worktree.
 			await this.git(basePath, ['worktree', 'remove', '--force', target], true);
 			await this.git(basePath, ['update-ref', '-d', `refs/heads/${branch}`, baseCommit], true);
 			throw error;
 		}
-		if (options.busy) { this.busy.add(this.key(worktreePath)); }
 		return {
 			worktree: await this.describe(worktreePath, record),
 			uncommittedBaseFiles: (await this.status(basePath)).changedFiles.length
@@ -130,7 +131,7 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 
 	async finish(worktreePath: string): Promise<ICleanSlateWorktree | undefined> {
 		const { root, record } = await this.open(worktreePath);
-		this.busy.delete(this.key(root));
+		await fs.promises.rm(await this.ownerFile(root), { force: true });
 		return this.exclusive(record.basePath, async () => {
 			const [status, head] = await Promise.all([this.status(root), this.line(root, ['rev-parse', 'HEAD'])]);
 			const untouched = head === record.baseCommit && !status.changedFiles.length && !status.ignored && !status.merging
@@ -142,7 +143,7 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 
 	async merge(worktreePath: string, options: { keepConflicts?: boolean; message?: string } = {}): Promise<CleanSlateWorktreeMergeResult> {
 		const { root, record } = await this.open(worktreePath);
-		this.assertIdle(root);
+		await this.assertIdle(root);
 		return this.exclusive(record.basePath, async () => {
 			const base = record.basePath;
 			const into = await this.currentBranch(base).catch(() => { throw new Error(`The original folder is no longer available: ${base}`); });
@@ -198,7 +199,7 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 
 	async remove(worktreePath: string, options: { discardUnsaved?: boolean } = {}): Promise<CleanSlateWorktreeRemoveResult> {
 		const { root, record } = await this.open(worktreePath);
-		this.assertIdle(root);
+		await this.assertIdle(root);
 		return this.exclusive(record.basePath, () => this.removeWorktree(root, record, !!options.discardUnsaved));
 	}
 
@@ -224,7 +225,6 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 		// Without --force Git checks for new changes once more before deleting.
 		await this.git(cwd, ['worktree', 'remove', ...(discardUnsaved ? ['--force'] : []), root]);
 		if (branchCommit) { await this.git(cwd, ['update-ref', '-d', ref, branchCommit]); }
-		this.busy.delete(this.key(root));
 		return { removed: true };
 	}
 
@@ -255,7 +255,7 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 			unmergedCommits: Number(await this.line(root, ['rev-list', '--count', 'HEAD', '--not', baseHead])),
 			mergeBase: await this.line(root, ['merge-base', 'HEAD', baseHead]).catch(() => record.baseCommit),
 			conflicts: status.conflicts,
-			busy: this.busy.has(this.key(root))
+			busy: await this.isBusy(root)
 		};
 	}
 
@@ -311,8 +311,24 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 		return fs.promises.realpath(path.resolve(cwd, await this.line(cwd, ['rev-parse', '--git-common-dir'])));
 	}
 
-	private assertIdle(root: string): void {
-		if (this.busy.has(this.key(root))) { throw new Error('An agent is still working in this worktree. Stop it or wait for it to finish.'); }
+	private async ownerFile(root: string): Promise<string> {
+		return path.join(await this.line(root, ['rev-parse', '--absolute-git-dir']), OWNER_FILE);
+	}
+
+	/** A process that ended without finishing its worktree no longer holds it. */
+	private async isBusy(root: string): Promise<boolean> {
+		const owner = Number(await fs.promises.readFile(await this.ownerFile(root), 'utf8').catch(() => ''));
+		if (!Number.isInteger(owner) || owner <= 0) { return false; }
+		try {
+			process.kill(owner, 0);
+			return true;
+		} catch (error) {
+			return (error as NodeJS.ErrnoException).code === 'EPERM';
+		}
+	}
+
+	private async assertIdle(root: string): Promise<void> {
+		if (await this.isBusy(root)) { throw new Error('An agent is still working in this worktree. Stop it or wait for it to finish.'); }
 	}
 
 	private key(value: string): string {

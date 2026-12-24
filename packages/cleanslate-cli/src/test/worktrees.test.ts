@@ -54,6 +54,7 @@ describe('CLI worktrees', () => {
 		assert.deepEqual((await commands.run('review 1')).review?.files.map(file => file.path), ['shared.txt', 'new.txt']);
 		assert.match((await commands.run('merge 1')).text!, /Merged .* into main\. Its worktree was removed\./);
 		assert.equal(readFileSync(join(repo, 'new.txt'), 'utf8').trim(), 'new');
+		assert.equal(readFileSync(join(repo, 'shared.txt'), 'utf8').trim(), 'agent');
 		assert.equal(existsSync(worktree.path), false);
 	});
 

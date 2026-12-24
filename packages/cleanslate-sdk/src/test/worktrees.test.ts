@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -213,6 +213,19 @@ describe('CleanSlate worktrees', () => {
 		assert.deepEqual(await worktrees.remove(ignored.path), { removed: false, changedFiles: [], unsavedCommits: 0, ignoredFiles: true });
 		assert.ok(existsSync(join(ignored.path, 'result.log')));
 		assert.deepEqual(await worktrees.remove(ignored.path, { discardUnsaved: true }), { removed: true });
+	});
+
+	test('another process leaves a worktree alone while its agent runs', async () => {
+		const { worktree } = (await worktrees.create({ cwd: repo, description: 'Busy', busy: true }))!;
+		const other = new CleanSlateNodeWorktrees(join(root, 'home'));
+		assert.equal((await other.list(repo))[0].busy, true);
+		await assert.rejects(other.merge(worktree.path), /still working/);
+		await assert.rejects(other.remove(worktree.path, { discardUnsaved: true }), /still working/);
+		// A process that crashed does not hold its worktree forever.
+		const ended = spawnSync(process.execPath, ['-e', '']).pid;
+		writeFileSync(join(git(worktree.path, 'rev-parse', '--absolute-git-dir'), 'cleanslate-agent.pid'), String(ended));
+		assert.equal((await other.list(repo))[0].busy, false);
+		assert.deepEqual(await other.remove(worktree.path), { removed: true });
 	});
 
 	test('a worktree stays while another one still merges into it', async () => {
