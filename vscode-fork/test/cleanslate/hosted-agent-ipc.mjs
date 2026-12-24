@@ -33,8 +33,11 @@ const newClient = () => new CleanSlateMainChannelClient({
 let releaseProvider;
 const released = new Promise(resolve => { releaseProvider = resolve; });
 let providerCalls = 0;
+let markProviderCalled;
+const providerCalled = new Promise(resolve => { markProviderCalled = resolve; });
 service.openAICompatibleChatStream = () => {
 	const call = ++providerCalls;
+	markProviderCalled();
 	const emitter = new Emitter();
 	void released.then(() => setTimeout(() => {
 		if (call === 1) {
@@ -83,6 +86,9 @@ try {
 	assert.equal(accepted.live.isRunning, true);
 	oldSubscription.dispose();
 	const oldCount = oldViewEvents;
+	await providerCalled;
+	const steeringMessage = { id: 'steered', text: 'Also keep it short' };
+	await before.publishThreadSession({ originId: 'view', session, request: 'steer', steeringMessage });
 	releaseProvider();
 	await service.agentHost.whenSettled(session.id);
 	assert.equal(await readFile(join(directory, 'result.txt'), 'utf8'), 'The main-process agent survived the workspace view.');
@@ -94,6 +100,8 @@ try {
 	assert.equal(events.at(-1).live.runId, accepted.live.runId);
 	assert.equal(events.at(-1).live.isRunning, false);
 	assert.match(JSON.stringify(events.at(-1).session.transcript), /Finished the requested file/);
+	assert.equal(events.at(-1).live.outcome, 'completed');
+	assert.deepEqual(events.at(-1).session.transcript.filter(message => message.role === 'user').map(message => message.id), ['user', 'steered']);
 	await after.saveActiveThreadSession('project-a', session); // A stale renderer's pre-run state.
 	await after.archiveThreadSession('project-a', session);
 	await after.publishThreadSession({ originId: 'agentManager:handoff', session, makeActive: true });
@@ -105,7 +113,7 @@ try {
 	}
 	assert.equal(providerCalls, 2);
 	subscription.dispose();
-	console.log('Passed: desktop host factory, SDK file write after view detachment, IPC reconnect, canonical saves and handoff, no tool replay or credential persistence.');
+	console.log('Passed: desktop host factory, SDK file write after view detachment, IPC reconnect, a message read mid-run, canonical saves and handoff, no tool replay or credential persistence.');
 
     const chatConfiguration = { ...createNodeProviderConfiguration({ provider: 'openai', model: 'test', apiKey: 'test' }), interactionMode: 'chat', ragEnabled: false };
     const chatRequest = { session: { id: 'desktop-chat', title: 'Chat', savedAt: Date.now(), workDir: directory, history: [] }, text: 'Create hello.py', configuration: chatConfiguration };

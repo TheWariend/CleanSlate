@@ -139,7 +139,8 @@ export type {
 	AIProvider,
 	ICleanSlateManagedAccount,
 	ICleanSlateManagedEntitlements,
-	ICleanSlateManagedModel
+	ICleanSlateManagedModel,
+	ICleanSlateSteeringMessage
 } from './protocol/cleanSlateAI.js';
 export { CleanSlateCodeParser } from './protocol/cleanSlateCodeParser.js';
 export { CleanSlateTranscriptIntegrityError } from './protocol/cleanSlateTranscriptIntegrity.js';

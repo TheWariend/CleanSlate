@@ -13,10 +13,12 @@ import type { ICleanSlateCommandApprovalInput } from '../tools/types.js';
 import {
 	CLEANSLATE_HOSTED_AGENT_OWNER,
 	getCleanSlateCommandMode,
+	type CleanSlateRunOutcome,
 	type ICleanSlateHostedAgentRunRequest,
 	type ICleanSlateHostedApproval,
 	type ICleanSlateHostedArtifact,
 	type ICleanSlatePersistedSession,
+	type ICleanSlateSteeringMessage,
 	type ICleanSlateThreadSessionUpdate
 } from '../protocol/cleanSlateAI.js';
 import type { CleanSlateNodeAgentRuntime } from './cleanSlateNodeAgentRuntime.js';
@@ -25,7 +27,7 @@ import type { ICleanSlateChildAgentEvent } from '../services/cleanSlateAgentCoor
 
 export type HostedAgentRuntime = Pick<CleanSlateNodeAgentRuntime,
 	'run' | 'chat' | 'plan' | 'approvePlan' | 'rejectPlan' | 'resumePendingQuestion' | 'getPendingQuestion' |
-	'getSessionSnapshot' | 'restoreSessionSnapshot' | 'configureRun' | 'dispose'> & Partial<Pick<CleanSlateNodeAgentRuntime, 'cancelChildAgent'>>;
+	'getSessionSnapshot' | 'restoreSessionSnapshot' | 'configureRun' | 'dispose'> & Partial<Pick<CleanSlateNodeAgentRuntime, 'cancelChildAgent' | 'steer' | 'cancelSteer'>>;
 
 type IApprovalInput = ICleanSlateCommandApprovalInput & Pick<ICleanSlateHostedApproval, 'kind' | 'paths'>;
 
@@ -69,6 +71,9 @@ interface IHostedEntry {
 	 * longer tell a failure from a success.
 	 */
 	lastError?: string;
+	outcome?: CleanSlateRunOutcome;
+	/** Messages read during the current run. Each one starts a new assistant entry. */
+	steeredCount: number;
 }
 
 /** Owns execution, cancellation and checkpoints. Subscribing or detaching a view
@@ -140,7 +145,7 @@ export class CleanSlateHostedAgentRuntime {
 			});
 			entry = {
 				runtime, request, session: request.session, controller: new AbortController(),
-				runId: randomUUID(), running: false, approvals: new Map(), transcript: new HostedTranscript(request.session.workDir), artifacts: new Map(), childAgentEvents: []
+				runId: randomUUID(), running: false, approvals: new Map(), transcript: new HostedTranscript(request.session.workDir), artifacts: new Map(), childAgentEvents: [], steeredCount: 0
 			};
 			this.entries.set(id, entry);
 		}
@@ -163,6 +168,8 @@ export class CleanSlateHostedAgentRuntime {
 		entry.controller = new AbortController();
 		entry.transcript = new HostedTranscript(entry.session.workDir);
 		entry.lastError = undefined;
+		entry.outcome = undefined;
+		entry.steeredCount = 0;
 		entry.running = true;
 		const accepted = this.snapshot(entry);
 		this.onUpdate(accepted);
@@ -207,6 +214,14 @@ export class CleanSlateHostedAgentRuntime {
 		if (update.request === 'sync' && update.surface) { entry.surface = update.surface; }
 		if (update.request === 'cancelChild' && update.childAgentId) {
 			entry.runtime.cancelChildAgent?.(update.childAgentId);
+		} else if (update.request === 'steer' && update.steeringMessage) {
+			// A message that arrives after the run ended stays with its sender,
+			// which sends it as the next turn.
+			if (entry.running && !entry.controller.signal.aborted) {
+				entry.runtime.steer?.(update.steeringMessage);
+			}
+		} else if (update.request === 'cancelSteer' && update.steeringMessageId) {
+			entry.runtime.cancelSteer?.(update.steeringMessageId);
 		} else if (update.request === 'stop') {
 			entry.controller.abort();
 			this.resolveApprovals(entry, false);
@@ -262,8 +277,11 @@ export class CleanSlateHostedAgentRuntime {
 					: entry.session.planMode ? entry.runtime.plan(entry.request.text, signal)
 						: entry.runtime.run(entry.request.text, signal);
 			let previousPartType: CleanSlateStreamPart['type'] | undefined;
+			let paused = false;
 			for await (const part of stream) {
 				if (part.type === 'transport_status') { entry.transportStatus = part.status; }
+				if (part.type === 'user_message') { this.recordSteeringMessage(entry, part.message); }
+				if (part.type === 'chat_text' && part.kind === 'model_terminated_pause') { paused = true; }
 				entry.transcript.accept(part);
 				// Publish activity boundaries immediately, as the editor stream did.
 				// Coalescing a tool start with its result loses the active animation;
@@ -281,6 +299,9 @@ export class CleanSlateHostedAgentRuntime {
 				}
 				previousPartType = part.type;
 			}
+			if (paused || entry.runtime.getPendingQuestion() || entry.runtime.getSessionSnapshot().task?.awaitingApproval) {
+				entry.outcome = 'needs_input';
+			}
 		} catch (error) {
 			if (!entry.controller.signal.aborted) {
 				const message = error instanceof Error ? error.message : String(error);
@@ -291,6 +312,7 @@ export class CleanSlateHostedAgentRuntime {
 			}
 		} finally {
 			entry.running = false;
+			entry.outcome = entry.controller.signal.aborted ? 'cancelled' : entry.lastError !== undefined ? 'failed' : entry.outcome ?? 'completed';
 			entry.transportStatus = undefined;
 			entry.transcript.settle(entry.controller.signal.aborted);
 			this.resolveApprovals(entry, false);
@@ -303,6 +325,24 @@ export class CleanSlateHostedAgentRuntime {
 				this.onUpdate(final);
 			}
 		}
+	}
+
+	/** Closes the reply so far and shows the message after it, where the agent read it. */
+	private recordSteeringMessage(entry: IHostedEntry, message: ICleanSlateSteeringMessage): void {
+		entry.transcript.settle(false);
+		const response = entry.transcript.getResponse();
+		entry.session = { ...entry.session, transcript: [
+			...(entry.session.transcript ?? entry.session.history),
+			...(response ? [{ id: this.replyId(entry), role: 'assistant', content: '', renderPayload: JSON.stringify(response) }] : []),
+			{ id: message.id, role: 'user', content: message.displayText ?? message.text,
+				images: message.images ? [...message.images] : undefined, renderPayload: message.renderPayload }
+		] };
+		entry.steeredCount++;
+		entry.transcript = new HostedTranscript(entry.session.workDir);
+	}
+
+	private replyId(entry: IHostedEntry): string {
+		return entry.steeredCount > 0 ? `hosted-${entry.runId}-${entry.steeredCount}` : `hosted-${entry.runId}`;
 	}
 
 	private scheduleUpdate(entry: IHostedEntry): void {
@@ -378,7 +418,7 @@ export class CleanSlateHostedAgentRuntime {
 		const transcript = [...(entry.session.transcript ?? entry.session.history)];
 		const response = entry.transcript.getResponse([...entry.approvals.values()].map(approval => approval.request));
 		if (response) {
-			transcript.push({ id: `hosted-${entry.runId}`, role: 'assistant', content: '', renderPayload: JSON.stringify(response) });
+			transcript.push({ id: this.replyId(entry), role: 'assistant', content: '', renderPayload: JSON.stringify(response) });
 		}
 		if (entry.transcript.error) {
 			transcript.push({ id: `hosted-error-${entry.runId}`, role: 'assistant', content: entry.transcript.error });
@@ -390,7 +430,7 @@ export class CleanSlateHostedAgentRuntime {
 			live: { ownerId: CLEANSLATE_HOSTED_AGENT_OWNER, isRunning: entry.running, runId: entry.runId, transportStatus: entry.transportStatus,
 				childAgentEvents: includeChildren ? entry.childAgentEvents : undefined,
 				approvals: [...entry.approvals.values()].map(approval => approval.request), artifacts: [...entry.artifacts.values()], browser: entry.browser, surface: entry.surface,
-				error: entry.lastError },
+				error: entry.lastError, outcome: entry.outcome },
 			session: { ...entry.session, updatedAt: Date.now(), status: entry.running ? 'running' : 'detached',
 				isGenerating: entry.running, history: runtime.threadHistory, transcript, transcriptVersion: 1,
 				agentRuntimeState: runtime.agent, taskState: runtime.task }

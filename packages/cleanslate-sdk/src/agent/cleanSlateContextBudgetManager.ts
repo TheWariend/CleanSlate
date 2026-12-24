@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { IChatMessage } from '../protocol/cleanSlateAI.js';
+import { isSteeringChatText } from './cleanSlateSteering.js';
 
 export interface ICleanSlateContextBudgetResult {
 	compacted: boolean;
@@ -521,13 +522,15 @@ export class CleanSlateContextBudgetManager {
 		return `${value.slice(0, Math.max(0, maxChars - marker.length - 80))}\n${marker}: ${omitted} chars omitted.`;
 	}
 
+	/** The current request, and the messages the user sent while the agent worked on it. */
 	private isCurrentContextUserMessage(message: IChatMessage, messages: IChatMessage[]): boolean {
 		if (message.role !== 'user') {
 			return false;
 		}
-		const index = messages.indexOf(message);
-		const lastUserIndex = messages.map((candidate, candidateIndex) => candidate.role === 'user' ? candidateIndex : -1).filter(index => index >= 0).pop();
-		return index === lastUserIndex && this.messageContentToText(message).includes('[CONTEXT]');
+		const text = this.messageContentToText(message);
+		const laterUserMessages = messages.slice(messages.indexOf(message) + 1).filter(candidate => candidate.role === 'user');
+		return (isSteeringChatText(text) || text.includes('[CONTEXT]'))
+			&& laterUserMessages.every(candidate => isSteeringChatText(this.messageContentToText(candidate)));
 	}
 
 	public getMessagesCharCount(messages: readonly IChatMessage[]): number {

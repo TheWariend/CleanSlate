@@ -40,7 +40,9 @@ export function mountComposer(compact = false) {
 			});
 			qa.question = new CleanSlatePlanningQuestionView(parent, () => composer?.getInputElement(), () => {}, record('dismissQuestion'));
 		},
-		onSubmit: record('submit'), onStop: record('stop'), onImageAdded: record('image'), onImageRemoved: record('removeImage'),
+		onSubmit: record('submit'), onStop: record('stop'),
+		queue: { onSendNow: record('sendNow'), onEdit: record('editQueued'), onFinishEdit: record('finishEdit'), onRemove: record('removeQueued') },
+		onImageAdded: record('image'), onImageRemoved: record('removeImage'),
 		onInteractionModeChange: async mode => record('interactionMode')(mode),
 		onReasoningSelector: record('reasoning'), onPlanModeCommand: record('plan'), onPlanModeDisabled: record('disablePlan'),
 		onModelSelector: record('model'), onAgentSelector: record('agent'), onEditModeSelector: record('editMode'),

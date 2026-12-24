@@ -167,7 +167,10 @@ test('a block rule wins in every mode and over an allow rule', () => {
 test('long chains of wrapped commands are checked quickly', () => {
 	const started = Date.now();
 	assert.equal(decide(`${'env '.repeat(300)}rm a`).risk, 'risky');
-	assert.equal(decide(`${'env sh -c '.repeat(60)}true`, 'full', { block: ['git push'] }).action, 'allow');
+	let nested = 'git push';
+	for (let depth = 0; depth < 8; depth++) { nested = `env sh -c '${nested.replaceAll("'", "'\\''")}'`; }
+	assert.equal(decide(nested, 'full', { block: ['git push'] }).action, 'block');
+	assert.equal(decide(nested, 'full', { block: ['npm publish'] }).action, 'ask');
 	assert.ok(Date.now() - started < 2000);
 });
 

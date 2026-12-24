@@ -63,6 +63,7 @@ import { CleanSlatePlanApprovalView } from './sections/cleanSlatePlanApprovalVie
 import { CleanSlateCommandApprovalView } from './sections/cleanSlateCommandApprovalView.js';
 import { CleanSlatePendingEditsBarView } from './sections/cleanSlatePendingEditsBarView.js';
 import { CleanSlateComposerView } from './sections/cleanSlateComposerView.js';
+import { createCleanSlateMessageQueueHandlers } from './sections/cleanSlateMessageQueueView.js';
 import { CleanSlateTranscriptView } from './sections/cleanSlateTranscriptView.js';
 import { CleanSlateChatTitleController } from './sections/cleanSlateChatTitleController.js';
 import { openCleanSlateSettingsWindow } from '../../settings/cleanSlateSettingsLauncher.js';
@@ -485,6 +486,7 @@ export class CleanSlateChatViewPane extends ViewPane implements IResponseRendere
             },
             onSubmit: () => this.handleComposerSubmit(),
             onStop: () => this.sidebarViewModel.abortGeneration(this),
+            queue: createCleanSlateMessageQueueHandlers(this.sessionProvider),
             onImageAdded: (imageDataUrl) => this.sidebarViewModel.addPendingImage(imageDataUrl),
             onImageRemoved: (index) => this.sidebarViewModel.removePendingImage(index),
             onReasoningSelector: (anchor) => {
@@ -706,6 +708,8 @@ export class CleanSlateChatViewPane extends ViewPane implements IResponseRendere
             ? 'Ask about the selected code'
             : hasAnnotations
             ? 'Ask for follow-up changes'
+            : this.sidebarViewModel.getIsGenerating()
+            ? 'Queue a message for after this run'
             : 'Ask anything (⌘L)';
         this.composerView?.setPlaceholder(placeholder);
     }
@@ -819,6 +823,7 @@ export class CleanSlateChatViewPane extends ViewPane implements IResponseRendere
     private syncComposerWithCurrentSession(): void {
         this.switchComposerDraftToActiveSession();
         this.composerView?.setGenerating(this.sidebarViewModel.getIsGenerating());
+        this.composerView?.updateQueuedMessages(this.sessionProvider.getMessageQueue());
         this.updateReasoningDropdownState();
         this.updatePlanModeState();
         this.updateEditModeState();

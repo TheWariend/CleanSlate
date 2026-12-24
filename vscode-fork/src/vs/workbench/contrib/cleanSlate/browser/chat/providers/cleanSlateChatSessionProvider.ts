@@ -51,13 +51,15 @@ import {
     normalizeCleanSlateSessionExecutionState
 } from '../types/cleanSlateChatSessionTypes.js';
 import { CleanSlateThreadService } from '@cleanslate/sdk/services/cleanSlateThreadService.js';
+import { CleanSlateTaskLifecycleStatus } from '@cleanslate/sdk/services/cleanSlateTaskState.js';
 import { CleanSlateTaskSessionService, ICleanSlateRunSummary } from '@cleanslate/sdk/services/cleanSlateTaskSessionService.js';
 import type { CleanSlateToolSurface } from '@cleanslate/sdk/services/cleanSlateTools.js';
 import type { ICleanSlateChildAgentEvent, ICleanSlateChildAgentSnapshot } from '@cleanslate/sdk/services/cleanSlateAgentCoordinator.js';
 import { AsyncQueue, type CleanSlateStreamPart } from '@cleanslate/sdk/agent/cleanSlateAgentTypes.js';
+import { CleanSlateMessageQueue, composeCleanSlateQueuedText, type ICleanSlateMessageQueueState, type ICleanSlateQueuedMessage, type ICleanSlateQueuedMessageContent } from './cleanSlateMessageQueue.js';
 import { CleanSlateChatSessionRunState, CleanSlateSessionAlreadyRunningError, type CleanSlateSessionRunStatus } from './cleanSlateChatSessionRunState.js';
 import { CleanSlateChatSessionSnapshotCodec } from './cleanSlateChatSessionSnapshotCodec.js';
-import { CLEANSLATE_HOSTED_AGENT_OWNER } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
+import { CLEANSLATE_HOSTED_AGENT_OWNER, type CleanSlateRunOutcome } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
 import { ICleanSlateBrowserAutomationService } from '../../core/cleanSlateBrowserAutomationService.js';
 import { CLEANSLATE_BROWSER_CHAT_INSTRUCTION } from '../../core/cleanSlateBrowserPageContext.js';
 import { IExternalAgentConfig, IExternalAgentEvent, IExternalAgentStartRequest } from '../../../../../services/cleanSlate/common/externalAgents/externalAgentTypes.js';
@@ -194,6 +196,10 @@ export class CleanSlateChatSessionProvider extends Disposable {
     private readonly publishedRunningSessions = new Map<string, boolean>();
     private readonly hostedApprovals = new Map<string, string>();
     private readonly hostedUpdateVersions = new Map<string, number>();
+    private readonly messageQueue = new CleanSlateMessageQueue();
+    private readonly queueRenderers = new Map<string, IResponseRenderer>();
+    /** The last hosted run whose end was handled, so a repeated snapshot never sends twice. */
+    private readonly settledHostedRuns = new Map<string, string>();
     private readonly runState = this._register(new CleanSlateChatSessionRunState());
     private readonly readyPromise: Promise<void>;
 	private readonly _onDidChangeState = new Emitter<void>();
@@ -222,7 +228,13 @@ export class CleanSlateChatSessionProvider extends Disposable {
         this._register(this.commandApprovalService.onDidChangeApprovalRequests(() => {
             this._onDidChangeState.fire();
         }));
-        this._register(this.runState.onDidChangeStatus(() => this._onDidChangeState.fire()));
+        this._register(this.runState.onDidChangeStatus(state => {
+            this._onDidChangeState.fire();
+            if (state.status !== 'running') {
+                // Let the run's own promise chain finish before starting the next one.
+                setTimeout(() => this.settleOwnedRun(state.sessionId), 0);
+            }
+        }));
         this._register(this.cleanSlateMainService.onDidPublishThreadSession(update => this.applyPublishedThreadSession(update)));
 		this._register(this.cleanSlateMainService.onDidEmitExternalAgentEvent(event => this.handleExternalAgentEvent(event)));
         for (const sessionId of loadCleanSlateDeletedSessionIds(this.storageService)) {
@@ -471,6 +483,239 @@ export class CleanSlateChatSessionProvider extends Disposable {
             : this.publishedRunningSessions.get(sessionId) === true;
     }
 
+    getMessageQueue(sessionId: string = this.activeSessionId): ICleanSlateMessageQueueState {
+        const session = this.findSession(sessionId);
+        return {
+            sessionId,
+            messages: this.messageQueue.getMessages(sessionId),
+            paused: this.messageQueue.isPaused(sessionId),
+            editingId: this.messageQueue.getEditingId(sessionId),
+            canSendNow: !!session && (!this.isLiveSessionRunning(session) || this.canSteer(session))
+        };
+    }
+
+    /** Keeps a message until the current run finishes. */
+    queueMessage(content: ICleanSlateQueuedMessageContent, renderer: IResponseRenderer, sessionId: string = this.activeSessionId): void {
+        const session = this.findSession(sessionId);
+        if (!session) {
+            return;
+        }
+        this.queueRenderers.set(sessionId, renderer);
+        this.messageQueue.add(sessionId, content);
+        this._onDidChangeState.fire();
+        // The run can end between the caller's check and this call.
+        this.flushMessageQueue(session);
+    }
+
+    /** Hands a queued message to the running agent, or starts a run with it when idle. */
+    async sendQueuedMessageNow(sessionId: string, id: string): Promise<void> {
+        const session = this.findSession(sessionId);
+        const message = this.messageQueue.find(sessionId, id);
+        if (!session || !message || message.sending) {
+            return;
+        }
+        if (!this.isLiveSessionRunning(session)) {
+            this.deliverQueuedMessage(session, message);
+            return;
+        }
+        if (!this.canSteer(session)) {
+            return;
+        }
+        this.messageQueue.markSending(sessionId, id);
+        this._onDidChangeState.fire();
+        try {
+            await this.pendingHostedSubmissions.get(sessionId);
+            const current = this.messageQueue.find(sessionId, id);
+            if (!current?.sending || !this.isLiveSessionRunning(session)) {
+                return;
+            }
+            const presentation = current.present?.(current.text);
+            await this.cleanSlateMainService.publishThreadSession({
+                originId: this.providerId, session: this.toPersistedSession(this.buildSessionSnapshot(session)), request: 'steer',
+                steeringMessage: {
+                    id, text: composeCleanSlateQueuedText(current), displayText: presentation?.content ?? current.text,
+                    renderPayload: presentation?.renderPayload, images: current.images
+                }
+            });
+        } catch (error) {
+            console.warn('[CleanSlate] Failed to send a message to the running agent:', error);
+            this.messageQueue.markWaiting(sessionId, id);
+            this._onDidChangeState.fire();
+        }
+    }
+
+    removeQueuedMessage(sessionId: string, id: string): void {
+        this.takeBackSteering(sessionId, id);
+        this.messageQueue.remove(sessionId, id);
+        this.continueMessageQueue(sessionId);
+    }
+
+    /** The message is not sent while it is being edited. `openText` saves the edit that was open before. */
+    editQueuedMessage(sessionId: string, id: string, openText?: string): void {
+        this.takeBackSteering(sessionId, id);
+        this.saveQueuedMessageEdit(sessionId, openText);
+        this.messageQueue.setEditing(sessionId, id);
+        this.continueMessageQueue(sessionId);
+    }
+
+    finishQueuedMessageEdit(sessionId: string, text?: string): void {
+        this.saveQueuedMessageEdit(sessionId, text);
+        this.messageQueue.setEditing(sessionId, undefined);
+        this.continueMessageQueue(sessionId);
+    }
+
+    private saveQueuedMessageEdit(sessionId: string, text: string | undefined): void {
+        const id = this.messageQueue.getEditingId(sessionId);
+        const message = id ? this.messageQueue.find(sessionId, id) : undefined;
+        if (message && text !== undefined) {
+            if (text.trim() || message.context || message.images?.length) {
+                this.messageQueue.setText(sessionId, message.id, text.trim());
+            } else {
+                this.messageQueue.remove(sessionId, message.id);
+            }
+        }
+    }
+
+    private findSession(sessionId: string): ICleanSlateLiveSession | undefined {
+        return this.sessions.get(sessionId) ?? this.getAuxiliaryChat(sessionId);
+    }
+
+    private canSteer(session: ICleanSlateLiveSession): boolean {
+        return session.runtime === 'native' && session.liveOwnerId === CLEANSLATE_HOSTED_AGENT_OWNER;
+    }
+
+    private takeBackSteering(sessionId: string, id: string): void {
+        const session = this.findSession(sessionId);
+        if (!session || !this.messageQueue.find(sessionId, id)?.sending) {
+            return;
+        }
+        this.messageQueue.markWaiting(sessionId, id);
+        void this.cleanSlateMainService.publishThreadSession({
+            originId: this.providerId, session: this.toPersistedSession(this.buildSessionSnapshot(session)),
+            request: 'cancelSteer', steeringMessageId: id
+        }).catch(error => console.warn('[CleanSlate] Failed to take back a queued message:', error));
+    }
+
+    private continueMessageQueue(sessionId: string): void {
+        this._onDidChangeState.fire();
+        const session = this.findSession(sessionId);
+        if (session) {
+            this.flushMessageQueue(session);
+        }
+    }
+
+    private forgetMessageQueue(sessionId: string): void {
+        this.messageQueue.clear(sessionId);
+        this.queueRenderers.delete(sessionId);
+        this.settledHostedRuns.delete(sessionId);
+    }
+
+    private getOwnedRunOutcome(session: ICleanSlateLiveSession): CleanSlateRunOutcome | undefined {
+        const status = this.runState.get(session.id)?.status;
+        if (status === undefined || status === 'idle' || status === 'running') {
+            return undefined;
+        }
+        if (status !== 'completed') {
+            return status === 'failed' ? 'failed' : 'cancelled';
+        }
+        if (session.runtime === 'native') {
+            // The controller shows errors in the chat instead of rejecting.
+            const taskStatus = session.taskSessionService.getStatus();
+            if (taskStatus === CleanSlateTaskLifecycleStatus.FAILED || taskStatus === CleanSlateTaskLifecycleStatus.INTERRUPTED) {
+                return 'failed';
+            }
+            if (session.taskSessionService.isAwaitingApproval() || session.agent.getRuntimeSnapshot()?.pendingInteraction) {
+                return 'needs_input';
+            }
+        }
+        return 'completed';
+    }
+
+    private settleOwnedRun(sessionId: string): void {
+        const session = this.findSession(sessionId);
+        if (session) {
+            this.settleMessageQueue(session, this.getOwnedRunOutcome(session));
+        }
+    }
+
+    /** Follows a run that another process or window executes. */
+    private syncMessageQueue(session: ICleanSlateLiveSession, live: ICleanSlateThreadSessionUpdate['live'], wasRunning: boolean): void {
+        const waiting = this.messageQueue.getMessages(session.id);
+        if (waiting.length > 0) {
+            // The agent read these: the run's transcript has them now.
+            const recorded = new Set(session.transcriptHistory.map(message => message.id));
+            waiting.filter(message => recorded.has(message.id)).forEach(message => this.messageQueue.remove(session.id, message.id));
+        }
+        if (!live || live.isRunning) {
+            return;
+        }
+        if (live.runId ? this.settledHostedRuns.get(session.id) === live.runId : !wasRunning) {
+            return;
+        }
+        if (live.runId) {
+            this.settledHostedRuns.set(session.id, live.runId);
+        }
+        setTimeout(() => this.settleMessageQueue(session, live.outcome), 0);
+    }
+
+    private settleMessageQueue(session: ICleanSlateLiveSession, outcome: CleanSlateRunOutcome | undefined): void {
+        if (this._store.isDisposed || this.isLiveSessionRunning(session) || this.messageQueue.getMessages(session.id).length === 0) {
+            return;
+        }
+        for (const message of this.messageQueue.getMessages(session.id)) {
+            this.messageQueue.markWaiting(session.id, message.id);
+        }
+        if (outcome !== 'completed') {
+            this.messageQueue.setPaused(session.id, true);
+        }
+        this.continueMessageQueue(session.id);
+    }
+
+    private flushMessageQueue(session: ICleanSlateLiveSession): void {
+        const pending = this.pendingHostedSubmissions.get(session.id);
+        if (pending) {
+            const retry = () => this.flushMessageQueue(session);
+            pending.then(retry, retry);
+            return;
+        }
+        if (this._store.isDisposed || this.findSession(session.id) !== session || this.isLiveSessionRunning(session) || this.messageQueue.isPaused(session.id)) {
+            return;
+        }
+        const next = this.messageQueue.peek(session.id);
+        if (next) {
+            this.deliverQueuedMessage(session, next);
+        }
+    }
+
+    private deliverQueuedMessage(session: ICleanSlateLiveSession, message: ICleanSlateQueuedMessage): void {
+        this.messageQueue.remove(session.id, message.id);
+        const text = composeCleanSlateQueuedText(message);
+        const images = [...message.images ?? []];
+        const isSideChat = this.getAuxiliaryChat(session.id) === session;
+        const turnsBefore = session.threadService.getRawHistoryReference().length;
+        if (!isSideChat) {
+            const presentation = message.present?.(message.text);
+            // The view redraws from the transcript, which now ends with this message.
+            this.externalActiveSessionRefreshPending ||= this.isActiveSession(session);
+            this.recordTranscriptMessageForSession(session, {
+                id: message.id, role: 'user', content: presentation?.content ?? message.text, renderPayload: presentation?.renderPayload, images
+            });
+        }
+        const renderer = isSideChat ? this.createLiveSideChatRenderer(session.id) : this.queueRenderers.get(session.id) ?? this.createLiveSideChatRenderer(session.id);
+        this.sendSessionMessage(session, text, renderer, undefined, images, isSideChat, isSideChat).catch(error => {
+            console.warn('[CleanSlate] Failed to send a queued message:', error);
+            if (session.threadService.getRawHistoryReference().length !== turnsBefore) {
+                return;
+            }
+            // The run never started, so the message goes back to the queue.
+            session.transcriptHistory = session.transcriptHistory.filter(entry => entry.id !== message.id);
+            this.messageQueue.restore(session.id, message);
+            this.externalActiveSessionRefreshPending ||= this.isActiveSession(session);
+            this.notifySessionChanged(session);
+            this.notificationService.error(`Could not send the queued message: ${error instanceof Error ? error.message : String(error)}`);
+        });
+    }
+
     canApprovePlan(): boolean {
         return this.activeSession.controller.canApprovePlan();
     }
@@ -582,6 +827,7 @@ export class CleanSlateChatSessionProvider extends Disposable {
 			this.disposeBrowserChatSession(session);
 		}
 		this.browserChats.delete(id);
+		this.forgetMessageQueue(id);
 		this.browserConversations.delete(id);
 		this.sideChatRenderers.delete(id);
 		void this.cleanSlateMainService.closeExternalAgentSession(id).catch(() => undefined);
@@ -750,6 +996,7 @@ export class CleanSlateChatSessionProvider extends Disposable {
 		if (!session) {
 			return;
 		}
+		this.messageQueue.setPaused(sessionId, true);
 		if (session.runtime === 'external') {
 			void this.cleanSlateMainService.cancelExternalAgentSession(session.id);
 			return;
@@ -995,6 +1242,7 @@ export class CleanSlateChatSessionProvider extends Disposable {
 		this.storageService.remove(`cleanSlate.acp.context.${sessionId}`, StorageScope.PROFILE);
         rememberCleanSlateDeletedSessionId(this.storageService, this.deletedSessionIds, sessionId);
         this.pendingLiveSyncSessions.delete(sessionId);
+        this.forgetMessageQueue(sessionId);
         if (this.pendingActiveSessionSave?.id === sessionId) {
             this.pendingActiveSessionSave = undefined;
         }
@@ -1077,6 +1325,8 @@ export class CleanSlateChatSessionProvider extends Disposable {
 
     abortGeneration(renderer: IResponseRenderer): void {
         const session = this.activeSession;
+        // Stopping keeps queued messages. They wait until the user sends one.
+        this.messageQueue.setPaused(session.id, true);
 		if (session.runtime === 'external') {
 			void this.cleanSlateMainService.cancelExternalAgentSession(session.id);
 			return;
@@ -1106,6 +1356,7 @@ export class CleanSlateChatSessionProvider extends Disposable {
     }
 
     private abortSessionGeneration(session: ICleanSlateLiveSession, renderer: IResponseRenderer): void {
+        this.messageQueue.setPaused(session.id, true);
         const abortedLiveRun = session.controller.abortGeneration(renderer);
         if (abortedLiveRun) {
             this.runState.cancel(session.id, 'User cancelled the run.');
@@ -1275,6 +1526,7 @@ export class CleanSlateChatSessionProvider extends Disposable {
         if (this.isLiveSessionRunning(session) || this.pendingHostedSubmissions.has(session.id)) {
             return Promise.reject(new Error('This chat already has a running agent.'));
         }
+        this.messageQueue.setPaused(session.id, false);
         const previousOwnerId = session.liveOwnerId;
         session.liveOwnerId = CLEANSLATE_HOSTED_AGENT_OWNER;
         session.status = 'running';
@@ -1531,7 +1783,7 @@ export class CleanSlateChatSessionProvider extends Disposable {
                     await this.cleanSlateMainService.publishThreadSession({
                         originId: this.providerId,
                         session: this.toPersistedSession(snapshot),
-                        live: { ownerId: this.providerId, isRunning: this.isLiveSessionRunning(session) }
+                        live: { ownerId: this.providerId, isRunning: this.isLiveSessionRunning(session), outcome: this.getOwnedRunOutcome(session) }
                     });
                 }
             }
@@ -1561,6 +1813,7 @@ export class CleanSlateChatSessionProvider extends Disposable {
         }
 
         const ownedSession = this.sessions.get(update.session.id);
+        const wasRunning = !!ownedSession && this.isLiveSessionRunning(ownedSession);
         if (!update.request && update.live?.ownerId === CLEANSLATE_HOSTED_AGENT_OWNER && ownedSession) {
             this.applyHostedChildEvents(ownedSession, update.live);
         }
@@ -1624,6 +1877,7 @@ export class CleanSlateChatSessionProvider extends Disposable {
                 this.applyingPublishedSession = false;
             }
             this.persistAppliedPublishedSession(this.activeSession);
+            this.syncMessageQueue(this.activeSession, update.live, wasRunning);
             return;
         }
         if (!snapshot) {
@@ -1659,6 +1913,7 @@ export class CleanSlateChatSessionProvider extends Disposable {
         }
 
         this.persistAppliedPublishedSession(session);
+        this.syncMessageQueue(session, update.live, wasRunning);
         this.externalActiveSessionRefreshPending ||= this.isActiveSession(session);
         this._onDidChangeState.fire();
     }
@@ -1749,6 +2004,7 @@ export class CleanSlateChatSessionProvider extends Disposable {
         try {
             session.liveOwnerId = undefined;
             const run = this.runState.start(session.id, session.workspaceId);
+            this.messageQueue.setPaused(session.id, false);
             session.controller.setExternalGeneratingState(true);
             this.notifySessionChanged(session);
             return run;

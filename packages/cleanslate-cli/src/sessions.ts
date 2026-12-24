@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { ICleanSlateNodeAgentSessionSnapshot } from '@cleanslate/sdk/node';
 import { getCleanSlateHome } from './config.js';
+import type { ICliQueuedMessage } from './messageQueue.js';
 
 export type CliTranscriptKind = 'user' | 'assistant' | 'reasoning' | 'tool' | 'system' | 'error';
 
@@ -33,6 +34,8 @@ export interface ICliSession {
 	model: string;
 	transcript: ICliTranscriptEntry[];
 	runtimeSnapshot?: ICleanSlateNodeAgentSessionSnapshot;
+	/** Messages that were still waiting to be sent. */
+	queuedMessages?: ICliQueuedMessage[];
 }
 
 function sessionId(): string {
