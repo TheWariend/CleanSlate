@@ -10,8 +10,11 @@ import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize } from '../../../../../nls.js';
 import type { ICleanSlateScheduledTaskView } from '../../../../services/cleanSlate/common/core/cleanSlateScheduledTaskProtocol.js';
 import type { ICleanSlateScheduledRunRecord } from '@cleanslate/sdk/services/cleanSlateScheduledTaskService.js';
+import { CLEANSLATE_PLUGINS_STYLES } from '../settings/cleanSlatePluginsStyles.js';
 
-export interface ICleanSlateScheduledSectionActions {
+type ScheduledTaskFilter = 'all' | 'active' | 'paused';
+
+export interface ICleanSlateScheduledPageActions {
 	readonly onCreateTask: () => void;
 	readonly onRunNow: (task: ICleanSlateScheduledTaskView) => void;
 	readonly onTogglePause: (task: ICleanSlateScheduledTaskView) => void;
@@ -20,22 +23,20 @@ export interface ICleanSlateScheduledSectionActions {
 	readonly onOpenRun: (task: ICleanSlateScheduledTaskView, run: ICleanSlateScheduledRunRecord) => void;
 }
 
-export interface ICleanSlateScheduledSectionRenderOptions {
-	readonly tasks: readonly ICleanSlateScheduledTaskView[];
-	readonly actions: ICleanSlateScheduledSectionActions;
-}
 
-function formatNextRun(at: number | undefined): string {
-	if (!at) {
-		return localize('cleanSlate.scheduled.noNextRun', 'Paused');
-	}
+function formatNextRun(at: number): string {
 	const date = new Date(at);
-	const sameDay = new Date().toDateString() === date.toDateString();
-	const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-	if (sameDay) {
+	const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+	const today = new Date();
+	if (date.toDateString() === today.toDateString()) {
 		return localize('cleanSlate.scheduled.todayAt', 'Today at {0}', time);
 	}
-	return date.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + time;
+	const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+	if (date.toDateString() === tomorrow.toDateString()) {
+		return localize('cleanSlate.scheduled.tomorrowAt', 'Tomorrow at {0}', time);
+	}
+	const day = date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+	return localize('cleanSlate.scheduled.dayAt', '{0} at {1}', day, time);
 }
 
 function lastResultLabel(run: ICleanSlateScheduledRunRecord | undefined): string {
@@ -69,127 +70,181 @@ function statusClass(run: ICleanSlateScheduledRunRecord | undefined): string {
 }
 
 /**
- * The "Scheduled" section of the Agent Manager sidebar: one row per saved
- * task with its name, next run and last result, plus run now, pause, edit
- * and delete actions.
+ * The "Scheduled" page of the Agent Manager: one row per saved task with its
+ * name, last result, schedule and next run, plus run now, pause, edit and
+ * delete actions. It shares the Plugins page's header, search and tabs.
  *
  * Every control is a real `<button>` and no button is nested inside another,
- * so the whole section is reachable and operable from the keyboard.
+ * so the whole page is reachable and operable from the keyboard.
  */
 export class CleanSlateScheduledTasksView extends Disposable {
 
 	private readonly taskElements = new Map<string, HTMLElement>();
-	private newTaskButton: HTMLButtonElement | undefined;
+	private readonly tabButtons = new Map<ScheduledTaskFilter, HTMLButtonElement>();
+	private readonly page: HTMLElement;
+	private readonly searchInput: HTMLInputElement;
+	private readonly list: HTMLElement;
+	private readonly empty: HTMLElement;
+	private readonly emptyTitle: HTMLElement;
+	private readonly emptyDetail: HTMLElement;
+	private tasks: readonly ICleanSlateScheduledTaskView[] | undefined;
+	private filter: ScheduledTaskFilter = 'all';
 
-	constructor(private readonly container: HTMLElement) {
+	constructor(container: HTMLElement, private readonly actions: ICleanSlateScheduledPageActions) {
 		super();
+		container.classList.add('cleanSlate-plugins', 'cleanSlate-scheduled-page');
+		dom.append(container, dom.$('style')).textContent = CLEANSLATE_PLUGINS_STYLES;
+		this.page = dom.append(container, dom.$('.cleanSlate-customize'));
+		const main = dom.append(this.page, dom.$('section.cleanSlate-customize-main'));
+		const title = localize('cleanSlate.agentManager.scheduled', 'Scheduled');
+		main.setAttribute('aria-label', title);
+
+		const header = dom.append(main, dom.$('header.cleanSlate-plugins-header'));
+		dom.append(header, dom.$('h1')).textContent = title;
+		const toolbar = dom.append(header, dom.$('.cleanSlate-plugins-toolbar'));
+		const search = dom.append(toolbar, dom.$('label.cleanSlate-plugin-search'));
+		dom.append(search, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.search)}`, { 'aria-hidden': 'true' }));
+		this.searchInput = dom.append(search, dom.$('input')) as HTMLInputElement;
+		this.searchInput.type = 'search';
+		this.searchInput.placeholder = localize('cleanSlate.scheduled.search', 'Search tasks');
+		this.searchInput.setAttribute('aria-label', this.searchInput.placeholder);
+		this.searchInput.oninput = () => this.renderList();
+		const newTask = dom.append(toolbar, dom.$<HTMLButtonElement>('button.cleanSlate-plugin-add.cleanSlate-scheduled-new-task'));
+		newTask.type = 'button';
+		newTask.textContent = localize('cleanSlate.scheduled.newTask', 'New task');
+		newTask.onclick = () => this.actions.onCreateTask();
+
+		dom.append(main, dom.$('p.cleanSlate-plugins-subtitle')).textContent = localize('cleanSlate.scheduled.subtitle', 'Tasks CleanSlate runs for you while it is open');
+
+		const tabs = dom.append(main, dom.$('.cleanSlate-plugins-tabs', {
+			role: 'group', 'aria-label': localize('cleanSlate.scheduled.filter', 'Filter tasks')
+		}));
+		for (const [filter, label] of [
+			['all', localize('cleanSlate.scheduled.filterAll', 'All')],
+			['active', localize('cleanSlate.scheduled.filterActive', 'Active')],
+			['paused', localize('cleanSlate.scheduled.paused', 'Paused')]
+		] as const) {
+			const tab = dom.append(tabs, dom.$<HTMLButtonElement>('button.cleanSlate-plugins-tab'));
+			tab.type = 'button';
+			tab.textContent = label;
+			tab.onclick = () => { this.filter = filter; this.renderList(); };
+			this.tabButtons.set(filter, tab);
+		}
+
+		this.list = dom.append(main, dom.$('.cleanSlate-scheduled-tasks'));
+		this.empty = dom.append(main, dom.$('.cleanSlate-plugins-empty.cleanSlate-scheduled-empty'));
+		this.emptyTitle = dom.append(this.empty, dom.$('strong'));
+		this.emptyDetail = dom.append(this.empty, dom.$('span'));
+		this.renderList();
 	}
 
-	render(options: ICleanSlateScheduledSectionRenderOptions): void {
-		const section = this.ensureSection(options.actions);
-		const taskIds = new Set(options.tasks.map(task => task.id));
+	/** Pass `undefined` while the saved tasks are still loading. */
+	render(tasks: readonly ICleanSlateScheduledTaskView[] | undefined): void {
+		this.tasks = tasks;
+		this.renderList();
+	}
+
+	private renderList(): void {
+		for (const [filter, tab] of this.tabButtons) {
+			tab.setAttribute('aria-pressed', String(filter === this.filter));
+		}
+		const tasks = this.tasks ?? [];
+		const taskIds = new Set(tasks.map(task => task.id));
 		for (const id of this.taskElements.keys()) {
 			if (!taskIds.has(id)) {
 				this.taskElements.delete(id);
 			}
 		}
-		const rows: HTMLElement[] = [];
-		for (const task of options.tasks) {
-			rows.push(this.renderTask(task, options.actions));
-		}
-		if (!rows.length) {
-			const empty = dom.$('.cleanSlate-agent-manager-empty');
-			empty.textContent = localize('cleanSlate.scheduled.empty', 'No scheduled tasks');
-			rows.push(empty);
-		}
-		this.reconcile(section.querySelector<HTMLElement>('.cleanSlate-scheduled-tasks') ?? this.appendTasksHost(section), rows);
+		const query = this.searchInput.value.trim().toLowerCase();
+		const visible = tasks.filter(task => (this.filter === 'all' || task.paused === (this.filter === 'paused'))
+			&& `${task.title} ${task.prompt} ${task.projectName ?? ''}`.toLowerCase().includes(query));
+		this.reconcile(this.list, visible.map(task => this.renderTask(task)));
+
+		this.page.setAttribute('aria-busy', String(!this.tasks));
+		this.empty.classList.toggle('hidden', !this.tasks || visible.length > 0);
+		this.emptyTitle.textContent = tasks.length
+			? localize('cleanSlate.scheduled.noMatches', 'No matching tasks')
+			: localize('cleanSlate.scheduled.empty', 'No scheduled tasks');
+		this.emptyDetail.textContent = tasks.length
+			? localize('cleanSlate.scheduled.noMatchesDetail', 'Try another search or filter.')
+			: localize('cleanSlate.scheduled.emptyDetail', 'Create a task to run a prompt every night, every Monday or every 15 minutes.');
 	}
 
-	private ensureSection(actions: ICleanSlateScheduledSectionActions): HTMLElement {
-		let section = this.container.querySelector<HTMLElement>('.cleanSlate-scheduled-section');
-		if (!section) {
-			section = dom.$('.cleanSlate-scheduled-section');
-			const label = dom.append(section, dom.$('.cleanSlate-agent-manager-section-label'));
-			const title = dom.append(label, dom.$('span.cleanSlate-agent-manager-section-title'));
-			title.textContent = localize('cleanSlate.agentManager.scheduled', 'Scheduled');
-			const newTask = dom.append(label, dom.$<HTMLButtonElement>('button.cleanSlate-scheduled-new-task'));
-			newTask.type = 'button';
-			newTask.title = localize('cleanSlate.scheduled.newTask', 'New task');
-			newTask.setAttribute('aria-label', newTask.title);
-			dom.append(newTask, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.plus)}`));
-			this.newTaskButton = newTask;
-			this.container.appendChild(section);
-		}
-		if (this.newTaskButton) {
-			this.newTaskButton.onclick = () => actions.onCreateTask();
-		}
-		return section;
-	}
-
-	private appendTasksHost(section: HTMLElement): HTMLElement {
-		const host = dom.append(section, dom.$('.cleanSlate-scheduled-tasks'));
-		return host;
-	}
-
-	private renderTask(task: ICleanSlateScheduledTaskView, actions: ICleanSlateScheduledSectionActions): HTMLElement {
+	private renderTask(task: ICleanSlateScheduledTaskView): HTMLElement {
 		// A div, not a button: the row holds its own buttons, and nesting them
 		// would make the actions unreachable.
-		const row = this.taskElements.get(task.id) ?? dom.$('.cleanSlate-agent-manager-session.cleanSlate-scheduled-task');
-		this.taskElements.set(task.id, row);
-		row.dataset.taskId = task.id;
-		row.classList.toggle('running', task.isRunning);
+		let row = this.taskElements.get(task.id);
+		if (!row) {
+			row = this.createRow();
+			row.dataset.taskId = task.id;
+			this.taskElements.set(task.id, row);
+		}
 		row.classList.toggle('paused', task.paused);
-		const open = row.querySelector<HTMLButtonElement>('.cleanSlate-scheduled-open')
-			?? dom.append(row, dom.$<HTMLButtonElement>('button.cleanSlate-scheduled-open'));
-		open.type = 'button';
+		const find = <T extends HTMLElement>(selector: string) => row.querySelector<T>(selector)!;
+
+		const open = find<HTMLButtonElement>('.cleanSlate-scheduled-open');
 		open.title = task.lastRun
 			? localize('cleanSlate.scheduled.openRun', 'Open the last run')
 			: localize('cleanSlate.scheduled.noRunToOpen', 'No run to open yet');
 		open.disabled = !task.lastRun;
 		open.onclick = () => {
 			if (task.lastRun) {
-				actions.onOpenRun(task, task.lastRun);
+				this.actions.onOpenRun(task, task.lastRun);
 			}
 		};
-		const copy = open.querySelector<HTMLElement>('.session-copy') ?? dom.append(open, dom.$('.session-copy'));
-		const title = copy.querySelector<HTMLElement>('.session-title') ?? dom.append(copy, dom.$('.session-title'));
-		title.textContent = task.title;
-		const meta = copy.querySelector<HTMLElement>('.cleanSlate-scheduled-meta') ?? dom.append(copy, dom.$('.cleanSlate-scheduled-meta'));
-		const next = meta.querySelector<HTMLElement>('.cleanSlate-scheduled-next') ?? dom.append(meta, dom.$('.cleanSlate-scheduled-next'));
-		next.textContent = task.paused
-			? localize('cleanSlate.scheduled.paused', 'Paused')
-			: localize('cleanSlate.scheduled.nextRun', 'Next: {0}', formatNextRun(task.nextRunAt));
-		const result = meta.querySelector<HTMLElement>('.cleanSlate-scheduled-result') ?? dom.append(meta, dom.$('.cleanSlate-scheduled-result'));
+		find('.cleanSlate-scheduled-title').textContent = task.title;
+
+		const result = find('.cleanSlate-scheduled-result');
 		result.className = `cleanSlate-scheduled-result ${statusClass(task.lastRun)}`;
 		result.textContent = lastResultLabel(task.lastRun);
-		if (task.lastRun?.error) {
-			result.title = task.lastRun.error;
-		} else if (task.lastRun?.summary) {
-			result.title = task.lastRun.summary;
+		const detail = task.lastRun?.error ?? task.lastRun?.summary;
+		if (detail) {
+			result.title = detail;
 		} else {
 			result.removeAttribute('title');
 		}
-		const controls = row.querySelector<HTMLElement>('.cleanSlate-scheduled-actions') ?? dom.append(row, dom.$('.cleanSlate-scheduled-actions'));
-		dom.clearNode(controls);
-		const addAction = (icon: ThemeIcon, label: string, handler: () => void) => {
-			const action = dom.append(controls, dom.$<HTMLButtonElement>('button.cleanSlate-scheduled-action'));
-			action.type = 'button';
-			action.title = label;
-			action.setAttribute('aria-label', label);
-			dom.append(action, dom.$(`span${ThemeIcon.asCSSSelector(icon)}`));
-			action.onclick = event => {
-				event.preventDefault();
-				event.stopPropagation();
-				handler();
-			};
-		};
-		addAction(Codicon.play, localize('cleanSlate.scheduled.runNow', 'Run now'), () => actions.onRunNow(task));
-		addAction(task.paused ? Codicon.debugStart : Codicon.debugPause, task.paused
+		const when = find('.cleanSlate-scheduled-when');
+		when.textContent = [task.scheduleLabel, task.projectName].filter(Boolean).join(' · ');
+		when.title = when.textContent;
+		find('.cleanSlate-scheduled-next').textContent = task.paused || !task.nextRunAt
+			? localize('cleanSlate.scheduled.paused', 'Paused')
+			: localize('cleanSlate.scheduled.nextRun', 'Next: {0}', formatNextRun(task.nextRunAt));
+
+		const [runNow, togglePause, edit, remove] = row.querySelectorAll<HTMLButtonElement>('.cleanSlate-scheduled-action');
+		this.updateAction(runNow, Codicon.play, localize('cleanSlate.scheduled.runNow', 'Run now'), () => this.actions.onRunNow(task));
+		this.updateAction(togglePause, task.paused ? Codicon.debugContinue : Codicon.debugPause, task.paused
 			? localize('cleanSlate.scheduled.resume', 'Resume')
-			: localize('cleanSlate.scheduled.pause', 'Pause'), () => actions.onTogglePause(task));
-		addAction(Codicon.edit, localize('cleanSlate.scheduled.edit', 'Edit'), () => actions.onEdit(task));
-		addAction(Codicon.trash, localize('cleanSlate.scheduled.delete', 'Delete'), () => actions.onDelete(task));
+			: localize('cleanSlate.scheduled.pause', 'Pause'), () => this.actions.onTogglePause(task));
+		this.updateAction(edit, Codicon.edit, localize('cleanSlate.scheduled.edit', 'Edit'), () => this.actions.onEdit(task));
+		this.updateAction(remove, Codicon.trash, localize('cleanSlate.scheduled.delete', 'Delete'), () => this.actions.onDelete(task));
 		return row;
+	}
+
+	/** Rows and their buttons are reused, so a redraw never drops keyboard focus. */
+	private createRow(): HTMLElement {
+		const row = dom.$('.cleanSlate-scheduled-task');
+		const open = dom.append(row, dom.$<HTMLButtonElement>('button.cleanSlate-scheduled-open'));
+		open.type = 'button';
+		dom.append(open, dom.$('span.cleanSlate-scheduled-title'));
+		const meta = dom.append(open, dom.$('span.cleanSlate-scheduled-meta'));
+		dom.append(meta, dom.$('span.cleanSlate-scheduled-result'));
+		dom.append(meta, dom.$('span.cleanSlate-scheduled-when'));
+		const side = dom.append(row, dom.$('.cleanSlate-scheduled-side'));
+		dom.append(side, dom.$('span.cleanSlate-scheduled-next'));
+		const controls = dom.append(side, dom.$('.cleanSlate-scheduled-actions'));
+		for (let index = 0; index < 4; index++) {
+			const action = dom.append(controls, dom.$<HTMLButtonElement>('button.cleanSlate-plugin-icon-button.cleanSlate-scheduled-action'));
+			action.type = 'button';
+			dom.append(action, dom.$('span', { 'aria-hidden': 'true' }));
+		}
+		return row;
+	}
+
+	private updateAction(button: HTMLButtonElement, icon: ThemeIcon, label: string, handler: () => void): void {
+		button.title = label;
+		button.setAttribute('aria-label', label);
+		button.firstElementChild!.className = ThemeIcon.asClassName(icon);
+		button.onclick = handler;
 	}
 
 	private reconcile(container: HTMLElement, children: readonly HTMLElement[]): void {

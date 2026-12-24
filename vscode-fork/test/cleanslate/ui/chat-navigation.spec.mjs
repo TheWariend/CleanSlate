@@ -24,7 +24,7 @@ async function mountWorkspaceHistory(page) {
 			onToggleLeftNav: () => root.classList.toggle('nav-collapsed'),
 			onNavigateHistory: direction => manager.navigateWorkspaceHistory(direction),
 			onOpenTerminalWorkspace: () => manager.showWorkspaceTerminalTab(),
-			onOpenPlugins: () => manager.showCustomizePage(),
+			onOpenPlugins: () => manager.showCustomizePage(), onOpenScheduled: () => manager.showScheduledPage(),
 			onNewBrowserTab: () => {
 				browserTabs.set('browser-tab', { id: 'browser-tab', browser: true, running: false });
 				manager.showWorkspaceBrowserTab('browser-tab');
@@ -37,6 +37,7 @@ async function mountWorkspaceHistory(page) {
 		workspaceTerminals.mount(shell.main, shell.terminalToolbarHost);
 		Object.assign(manager, {
 			root, targetWindow: window, historyNavigation: shell.historyNavigation, workspaceHistory: [], workspaceHistoryIndex: -1,
+			pageButtons: { plugins: shell.pluginsButton, scheduled: shell.scheduledButton }, scheduledTasks: [],
 			workspaceSelectionRequest: 0, projectTreeRenderRequest: 0, workspaceTerminalsActive: false, threadTabsElement: shell.threadTabs,
 			threadTabsView: new CleanSlateAgentManagerThreadTabsView(), threadContentId: shell.main.id = 'history-content',
 			workspaceEntries: projects, selectedWorkspaceEntry: projects[0], sessionCache: new Map(sessions.map(session => [session.id, session])),
@@ -268,6 +269,31 @@ test('workspace history returns to Plugins and skips a closed browser tab', asyn
 	await forward.click();
 	await expect(pluginHeading).toBeVisible();
 	await expect(forward).toBeDisabled();
+});
+
+test('Plugins and Scheduled replace each other, mark their sidebar row and share the history', async ({ page }) => {
+	await mountWorkspaceHistory(page);
+	const nav = page.locator('.cleanSlate-agent-manager-nav');
+	const plugins = nav.getByRole('button', { name: 'Plugins' });
+	const scheduled = nav.getByRole('button', { name: 'Scheduled' });
+	const heading = page.locator('.cleanSlate-agent-manager-main h1');
+	const back = page.getByRole('button', { name: 'Back', exact: true });
+
+	await scheduled.click();
+	await expect(heading).toHaveText(['Scheduled']);
+	await expect(page.getByText('No scheduled tasks')).toBeVisible();
+	await expect(scheduled).toHaveAttribute('aria-current', 'page');
+	await plugins.click();
+	await expect(heading).toHaveText(['Plugins']);
+	await expect(plugins).toHaveAttribute('aria-current', 'page');
+	await expect(scheduled).not.toHaveAttribute('aria-current');
+
+	await back.click();
+	await expect(heading).toHaveText(['Scheduled']);
+	await page.getByRole('tab', { name: 'Second chat' }).click();
+	await expect(heading).toHaveCount(0);
+	await expect(scheduled).not.toHaveAttribute('aria-current');
+	expect(await page.evaluate(() => workspaceHistoryQA.errors)).toEqual([]);
 });
 
 async function mountHistory(page) {

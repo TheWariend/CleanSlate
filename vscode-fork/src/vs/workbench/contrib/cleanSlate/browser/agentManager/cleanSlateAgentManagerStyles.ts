@@ -1479,188 +1479,173 @@ registerThemingParticipant((_theme, collector) => {
 				opacity: 0.82;
 			}
 
-			/* Scheduled runs: same row language as chats, with a status line. */
-			.cleanSlate-agent-manager-scheduled {
-				display: flex;
-				flex-direction: column;
-				flex: 0 0 auto;
-				/* A dozen tasks must not squeeze the chat list out of an 800px
-				   window, so the section scrolls on its own instead of growing. */
-				max-height: 40vh;
-				min-height: 0;
-				overflow-y: auto;
-				overflow-x: hidden;
+			/* Scheduled page: the Plugins page's frame with one full-width row per task. */
+			.cleanSlate-scheduled-page .cleanSlate-plugins-tabs {
+				margin-bottom: 14px;
 			}
 
-			.cleanSlate-agent-manager-scheduled:empty {
-				display: none;
+			.cleanSlate-scheduled-page .cleanSlate-plugins-tabs button {
+				padding: 7px 14px;
+				font-size: 13px;
 			}
 
-			.cleanSlate-scheduled-section {
-				display: flex;
-				flex-direction: column;
-				min-width: 0;
-				margin-bottom: 6px;
-			}
-
-			.cleanSlate-scheduled-section > .cleanSlate-agent-manager-section-label {
-				display: flex;
-				align-items: center;
-				justify-content: space-between;
-				gap: 8px;
-			}
-
-			.cleanSlate-scheduled-new-task {
-				display: inline-flex;
-				align-items: center;
-				justify-content: center;
-				width: 20px;
-				height: 20px;
-				padding: 0;
-				border: 0;
-				border-radius: 4px;
-				background: transparent;
-				color: var(--cleanSlate-agent-manager-text-muted);
-				cursor: pointer;
-				/* Always visible: a control that only appears on hover cannot be
-				   found, and is invisible to anyone not using a pointer. */
-				opacity: 1;
-				transition: background-color 120ms ease, color 120ms ease;
-			}
-
-			.cleanSlate-scheduled-new-task:hover {
-				background: var(--cleanSlate-agent-manager-card-hover-bg);
-				color: var(--cleanSlate-agent-manager-text);
+			.cleanSlate-scheduled-page .cleanSlate-plugins-tabs button[aria-pressed="true"] {
+				color: var(--vscode-foreground);
+				background: color-mix(in srgb, var(--vscode-foreground) 9%, transparent);
 			}
 
 			.cleanSlate-scheduled-tasks {
 				display: flex;
 				flex-direction: column;
-				gap: 1px;
-				margin: 1px 8px 6px;
-				min-width: 0;
+				gap: 2px;
+				margin-inline: -12px;
 			}
 
 			.cleanSlate-scheduled-task {
 				display: flex;
-				align-items: flex-start;
-				gap: 4px;
-				padding: 5px 4px 5px 0;
-				cursor: default;
+				align-items: center;
+				gap: 20px;
+				min-width: 0;
+				padding-inline: 12px;
+				border-radius: 10px;
+			}
+
+			.cleanSlate-scheduled-task:hover,
+			.cleanSlate-scheduled-task:focus-within {
+				background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent);
 			}
 
 			.cleanSlate-scheduled-open {
 				display: flex;
 				flex: 1 1 auto;
-				align-items: flex-start;
+				flex-direction: column;
+				gap: 5px;
 				min-width: 0;
-				padding: 0;
+				padding: 13px 0;
 				border: 0;
 				background: transparent;
-				color: inherit;
-				font-family: var(--vscode-font-family);
 				text-align: left;
-				cursor: pointer;
 			}
 
-			.cleanSlate-scheduled-open:disabled {
+			.cleanSlate-scheduled-page .cleanSlate-scheduled-open:disabled {
 				cursor: default;
 			}
 
-			.cleanSlate-scheduled-task > .cleanSlate-scheduled-open > .session-copy {
-				display: flex;
-				flex-direction: column;
-				gap: 2px;
-				min-width: 0;
-			}
-
-			.cleanSlate-scheduled-task .session-title {
+			.cleanSlate-scheduled-title,
+			.cleanSlate-scheduled-when {
 				overflow: hidden;
 				text-overflow: ellipsis;
 				white-space: nowrap;
+			}
+
+			.cleanSlate-scheduled-title {
+				max-width: 100%;
+				font-size: 14px;
+				font-weight: 500;
+				line-height: 20px;
+			}
+
+			.cleanSlate-scheduled-task.paused .cleanSlate-scheduled-title {
+				color: var(--plugin-muted);
 			}
 
 			.cleanSlate-scheduled-meta {
 				display: flex;
 				align-items: center;
 				gap: 6px;
+				max-width: 100%;
 				min-width: 0;
-				font-size: 11px;
-				color: var(--cleanSlate-agent-manager-text-muted);
-			}
-
-			/* The sidebar is narrow by default, so both halves of the status
-			   line shrink instead of the last one being clipped away. */
-			.cleanSlate-scheduled-next,
-			.cleanSlate-scheduled-result {
-				flex: 0 1 auto;
-				min-width: 0;
-				overflow: hidden;
-				text-overflow: ellipsis;
-				white-space: nowrap;
+				font-size: 13px;
+				line-height: 18px;
+				color: var(--plugin-muted);
 			}
 
 			.cleanSlate-scheduled-result {
-				flex-shrink: 0;
+				display: inline-flex;
+				align-items: center;
+				gap: 7px;
+				flex: 0 0 auto;
 			}
 
 			.cleanSlate-scheduled-result::before {
-				content: '·';
-				margin-right: 6px;
-				opacity: 0.6;
+				content: '';
+				width: 6px;
+				height: 6px;
+				border-radius: 50%;
+				background: var(--scheduled-status, color-mix(in srgb, var(--plugin-muted) 55%, transparent));
 			}
 
-			.cleanSlate-scheduled-result.scheduled-ok { color: var(--vscode-charts-green, var(--cleanSlate-agent-manager-text-muted)); }
-			.cleanSlate-scheduled-result.scheduled-error { color: var(--vscode-errorForeground, var(--cleanSlate-agent-manager-text-muted)); }
-			.cleanSlate-scheduled-result.scheduled-warning { color: var(--vscode-editorWarning-foreground, var(--cleanSlate-agent-manager-text-muted)); }
-			.cleanSlate-scheduled-result.scheduled-running { color: var(--vscode-progressBar-background, var(--cleanSlate-agent-manager-text-muted)); }
+			.cleanSlate-scheduled-when:not(:empty)::before {
+				content: '·';
+				margin-right: 6px;
+			}
 
-			.cleanSlate-scheduled-task.paused .session-title {
-				opacity: 0.6;
+			.cleanSlate-scheduled-result.scheduled-ok { --scheduled-status: var(--vscode-testing-iconPassed, #65b687); }
+			.cleanSlate-scheduled-result.scheduled-error { --scheduled-status: var(--vscode-errorForeground, #f14c4c); color: var(--vscode-errorForeground, #f14c4c); }
+			.cleanSlate-scheduled-result.scheduled-warning { --scheduled-status: var(--vscode-editorWarning-foreground, #cca700); }
+			.cleanSlate-scheduled-result.scheduled-running { --scheduled-status: var(--vscode-progressBar-background, var(--vscode-focusBorder)); }
+
+			/* The next run and the actions share one place: pointing at a row or
+			   tabbing into it swaps the first for the second, so nothing moves. */
+			.cleanSlate-scheduled-side {
+				display: grid;
+				flex: 0 0 auto;
+				align-items: center;
+				justify-items: end;
+			}
+
+			.cleanSlate-scheduled-side > * {
+				grid-area: 1 / 1;
+			}
+
+			.cleanSlate-scheduled-next {
+				font-size: 13px;
+				/* Faded out, it still paints above the actions; let clicks through. */
+				pointer-events: none;
+				white-space: nowrap;
+				color: var(--plugin-muted);
 			}
 
 			.cleanSlate-scheduled-actions {
 				display: inline-flex;
-				align-items: center;
 				gap: 2px;
-				/* The row keeps its full width for "Next: …" until the actions
-				   are actually reachable, so the next run is not clipped on a
-				   row nobody is pointing at. */
-				flex: 0 0 auto;
-				width: 0;
-				overflow: hidden;
+				margin-right: -6px;
 				opacity: 0;
-				transition: opacity 120ms ease;
 			}
 
 			.cleanSlate-scheduled-task:hover .cleanSlate-scheduled-actions,
 			.cleanSlate-scheduled-task:focus-within .cleanSlate-scheduled-actions {
-				width: auto;
-				overflow: visible;
 				opacity: 1;
 			}
 
-			.cleanSlate-scheduled-action {
-				display: inline-flex;
-				align-items: center;
-				justify-content: center;
-				width: 20px;
-				height: 20px;
-				padding: 0;
-				border: 0;
-				border-radius: 4px;
-				background: transparent;
-				color: var(--cleanSlate-agent-manager-text-muted);
-				cursor: pointer;
+			.cleanSlate-scheduled-task:hover .cleanSlate-scheduled-next,
+			.cleanSlate-scheduled-task:focus-within .cleanSlate-scheduled-next {
+				opacity: 0;
 			}
 
 			.cleanSlate-scheduled-action:hover {
-				background: var(--cleanSlate-agent-manager-card-hover-bg);
-				color: var(--cleanSlate-agent-manager-text);
+				color: var(--vscode-foreground);
 			}
 
-			.cleanSlate-scheduled-action > .codicon {
-				font-size: 14px;
+			.cleanSlate-plugin-icon-button.cleanSlate-scheduled-action .codicon {
+				font-size: 16px;
+			}
+
+			.cleanSlate-scheduled-empty {
+				display: flex;
+				flex-direction: column;
+				gap: 4px;
+				font-size: 13px;
+			}
+
+			.cleanSlate-scheduled-empty.hidden {
+				display: none;
+			}
+
+			.cleanSlate-scheduled-empty strong {
+				font-size: 15px;
+				font-weight: 500;
+				color: var(--vscode-foreground);
 			}
 
 			.cleanSlate-agent-manager-section-label.terminal-project-heading {
@@ -1816,6 +1801,16 @@ registerThemingParticipant((_theme, collector) => {
 			.cleanSlate-agent-manager-session:hover {
 				background: var(--cleanSlate-agent-manager-card-hover-bg);
 				color: var(--cleanSlate-agent-manager-text);
+			}
+
+			.cleanSlate-agent-manager-nav-button.active {
+				background: var(--cleanSlate-agent-manager-active-bg);
+				color: var(--cleanSlate-agent-manager-text);
+			}
+
+			/* A page covers the chat, so only the page's own row reads as open. */
+			.page-open .cleanSlate-agent-manager-session.active:not(:hover) {
+				background: transparent;
 			}
 
 			.cleanSlate-agent-manager-nav-button:focus-visible,
