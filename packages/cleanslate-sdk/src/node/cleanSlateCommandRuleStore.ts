@@ -10,7 +10,7 @@ import { normalizeCleanSlateCommandRule, type CleanSlateCommandRuleEffect, type 
 
 interface IStoredRules {
 	version: 1;
-	projects: Record<string, { allow?: string[]; block?: string[] }>;
+	projects: Record<string, { readonly allow?: readonly string[]; readonly block?: readonly string[] }>;
 }
 
 /**
@@ -41,32 +41,34 @@ export class CleanSlateCommandRuleStore {
 		if (!normalized.length || normalized.some(rule => !rule)) {
 			throw new Error('A rule must be one plain command, such as "npm test" or "npm test *".');
 		}
-		return this.update(root, project => {
-			const other = effect === 'allow' ? 'block' : 'allow';
-			project[effect] = [...new Set([...(project[effect] ?? []), ...normalized as string[]])];
-			project[other] = (project[other] ?? []).filter(rule => !normalized.includes(rule));
-		});
+		const added = normalized as string[];
+		return this.update(root, ({ allow, block }) => effect === 'allow'
+			? { allow: [...new Set([...allow, ...added])], block: block.filter(rule => !added.includes(rule)) }
+			: { allow: allow.filter(rule => !added.includes(rule)), block: [...new Set([...block, ...added])] });
 	}
 
 	remove(root: string, effect: CleanSlateCommandRuleEffect, rule: string): ICleanSlateCommandRules {
-		return this.update(root, project => { project[effect] = (project[effect] ?? []).filter(saved => saved !== rule); });
+		return this.update(root, ({ allow, block }) => effect === 'allow'
+			? { allow: allow.filter(saved => saved !== rule), block }
+			: { allow, block: block.filter(saved => saved !== rule) });
 	}
 
-	private update(root: string, change: (project: { allow?: string[]; block?: string[] }) => void): ICleanSlateCommandRules {
-		const stored = this.load();
+	private update(root: string, change: (rules: ICleanSlateCommandRules) => ICleanSlateCommandRules): ICleanSlateCommandRules {
+		const projects = new Map(Object.entries(this.load().projects));
 		const key = projectKey(root);
-		const project = stored.projects[key] ?? {};
-		change(project);
-		if (project.allow?.length || project.block?.length) {
-			stored.projects[key] = project;
+		const saved = projects.get(key);
+		const rules = change({ allow: saved?.allow ?? [], block: saved?.block ?? [] });
+		if (rules.allow.length || rules.block.length) {
+			projects.set(key, rules);
 		} else {
-			delete stored.projects[key];
+			projects.delete(key);
 		}
+		const stored: IStoredRules = { version: 1, projects: Object.fromEntries(projects) };
 		fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
 		const temporary = `${this.filePath}.${process.pid}.tmp`;
 		fs.writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600 });
 		fs.renameSync(temporary, this.filePath);
-		return { allow: project.allow ?? [], block: project.block ?? [] };
+		return rules;
 	}
 
 	/** Throws on a damaged file instead of treating it as empty, which would drop block rules. */
