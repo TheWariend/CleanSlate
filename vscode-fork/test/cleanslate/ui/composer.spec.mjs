@@ -262,6 +262,10 @@ test('messages typed during a run are queued, edited, sent now and removed witho
 	await input.fill('Also update the docs');
 	await expectUsable(page.getByRole('button', { name: 'Queue message', exact: true }));
 	await expectUsable(page.getByRole('button', { name: 'Stop generation', exact: true }));
+	await page.evaluate(() => qa.question.show({ question: 'Which route?', options: [{ label: 'Use tabs' }] }));
+	await expect(page.getByRole('button', { name: 'Queue message', exact: true })).toBeHidden();
+	await page.evaluate(() => qa.question.clear());
+	await expectUsable(page.getByRole('button', { name: 'Queue message', exact: true }));
 	await input.press('Enter');
 	await expect.poll(() => page.evaluate(() => qa.events.map(e => e.name))).toEqual(['submit']);
 	// An image alone can be queued too.

@@ -46,14 +46,14 @@ export class CleanSlateSteeringInbox {
 	}
 }
 
-const STEERING_PREAMBLE = 'The user sent this message while you were working. Take it into account from here on, and keep working on the current task unless it says otherwise.';
+const STEERING_PREAMBLE = 'The user sent this message while you were working. Take it into account from here on, and keep working on the current task unless it says otherwise.\n\n';
 
 export function isSteeringChatText(text: string): boolean {
 	return text.startsWith(STEERING_PREAMBLE);
 }
 
 export function buildSteeringChatMessage(message: ICleanSlateSteeringMessage): IChatMessage {
-	const text = [STEERING_PREAMBLE, '', message.text].join('\n');
+	const text = STEERING_PREAMBLE + message.text;
 	return {
 		role: 'user',
 		content: message.images?.length

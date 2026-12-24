@@ -1967,6 +1967,11 @@ export const CLEANSLATE_CHAT_STYLES = `
                 flex-shrink: 0;
 			}
 
+			/* Enter answers the open question, so nothing can be queued until then. */
+			.cleanSlate-input-box:has(.cleanSlate-planning-question.visible) .cleanSlate-queue-button {
+				display: none;
+			}
+
             .cleanSlate-send-button i,
             .cleanSlate-queue-button i {
                 font-size: 14px;

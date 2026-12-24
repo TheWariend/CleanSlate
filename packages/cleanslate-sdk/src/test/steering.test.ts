@@ -81,6 +81,7 @@ describe('messages sent to a running agent', () => {
 		], 1000);
 		assert.equal(mentions(messages, 'Old question'), 0);
 		assert.deepEqual(['The task', 'Use tabs.', 'in the docs.'].map(text => mentions(messages, text)), [1, 1, 1]);
+		assert.equal(mentions(messages, 'iVBORw0KGgo'), 1);
 	});
 
 	for (const mode of ['run', 'chat', 'plan'] as const) {
