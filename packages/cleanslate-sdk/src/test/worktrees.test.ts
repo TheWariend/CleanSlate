@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import { Emitter } from '../core/event.js';
 import { CleanSlateNodeAgentRuntime, createNodeProviderConfiguration } from '../node/cleanSlateNodeAgentRuntime.js';
 import { NodeCleanSlateMainService } from '../node/cleanSlateNodeMainService.js';
+import { CleanSlateCommandRuleStore } from '../node/cleanSlateCommandRuleStore.js';
 import { CleanSlateNodeWorktrees } from '../node/cleanSlateNodeWorktrees.js';
 import { CleanSlateAgentCoordinator, formatCleanSlateChildAgentNotification } from '../services/cleanSlateAgentCoordinator.js';
 import { spawnIsolatedWorkerTool, waitWorkerTool } from '../tools/SpawnWorkerTool.js';
@@ -240,6 +241,30 @@ describe('CleanSlate worktrees', () => {
 		assert.deepEqual(await worktrees.remove(parent.path, { discardUnsaved: true }), { removed: true });
 	});
 
+	test('saved command rules of a project also apply in its worktrees', async () => {
+		const home = join(root, 'home');
+		const nested = new CleanSlateNodeWorktrees(join(home, 'worktrees'));
+		mkdirSync(join(repo, 'app'));
+		writeFileSync(join(repo, 'app', 'file.txt'), 'x\n');
+		git(repo, 'add', '.');
+		git(repo, 'commit', '-qm', 'App');
+		const store = new CleanSlateCommandRuleStore(home);
+		store.save(repo, 'block', ['npm publish']);
+		store.save(join(repo, 'app'), 'block', ['make deploy']);
+		const { worktree } = (await nested.create({ cwd: repo, description: 'One' }))!;
+		const child = (await nested.create({ cwd: join(worktree.path, 'app'), description: 'Two' }))!.worktree;
+		assert.deepEqual(store.read(worktree.path).block, ['npm publish']);
+		assert.deepEqual(store.read(child.workspacePath).block, ['make deploy']);
+		store.save(worktree.path, 'allow', ['npm test']);
+		assert.deepEqual(store.read(repo).allow, ['npm test']);
+
+		// A project elsewhere cannot borrow rules by pretending to be a worktree.
+		const fake = join(root, 'fake');
+		mkdirSync(fake);
+		writeFileSync(join(fake, '.git'), readFileSync(join(worktree.path, '.git'), 'utf8'));
+		assert.deepEqual(store.read(fake), { allow: [], block: [] });
+	});
+
 	test('a failed creation leaves no worktree or branch behind', async () => {
 		const write = fs.promises.writeFile;
 		fs.promises.writeFile = async () => { throw new Error('disk full'); };
@@ -311,6 +336,7 @@ describe('CleanSlate worktrees', () => {
 		let childId = '';
 		let childPrompt = '';
 		const roots: (string | undefined)[] = [];
+		const commandRoots: (string | undefined)[] = [];
 		(mainService as any).openAICompatibleChatStream = (options: any) => {
 			const emitter = new Emitter<any>();
 			const id = options.options?.sessionId as string;
@@ -321,7 +347,8 @@ describe('CleanSlate worktrees', () => {
 			if (id === childId) { childPrompt = JSON.stringify(options); }
 			const reply = id === childId
 				? turn === 1 ? call('write_file', { path: join(repo, 'outside.txt'), content: 'wrong folder\n' })
-					: turn === 2 ? call('write_file', { path: 'inside.txt', content: 'from worker\n' }) : text('Worker done.')
+					: turn === 2 ? call('write_file', { path: 'inside.txt', content: 'from worker\n' })
+						: turn === 3 ? call('execute_command', { command: 'npm test', reason: 'Check', intent: 'verification', writesToWorkspace: false }) : text('Worker done.')
 				: turn === 1 ? call('spawn_worker', { description: 'Add file', prompt: 'Add inside.txt', isolation: 'worktree' })
 					: turn === 2 ? call('wait_worker', { agent_id: childId }) : text('Parent done.');
 			setTimeout(() => { emitter.fire(`data: ${JSON.stringify(reply)}\n\n`); emitter.fire(null); }, 0);
@@ -330,6 +357,7 @@ describe('CleanSlate worktrees', () => {
 		const runtime = new CleanSlateNodeAgentRuntime({
 			rootPath: repo, sessionId: 'parent', mainService, configuration, worktrees, workspaceStorageHome: join(root, 'storage'),
 			approveTool: request => { if (request.toolName === 'write_file') { roots.push(request.rootPath); } return true; },
+			approveCommand: async request => { commandRoots.push(request.rootPath); return false; },
 			onAgentEvent: event => { if (event.eventType === 'created') { childId = event.agent.id; } }
 		});
 		try {
@@ -340,6 +368,7 @@ describe('CleanSlate worktrees', () => {
 			assert.equal(read(agent.worktree!.path, 'inside.txt'), 'from worker\n');
 			assert.equal(git(repo, 'status', '--porcelain'), '');
 			assert.ok(roots.length && roots.every(folder => folder === agent.worktree!.workspacePath));
+			assert.deepEqual(commandRoots, [agent.worktree!.workspacePath]);
 			assert.match(childPrompt, /You work in your own Git worktree/);
 		} finally { runtime.dispose(); }
 	});

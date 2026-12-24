@@ -204,7 +204,7 @@ test('letters typed as an approval opens do not answer it', async context => {
 		if (!open) { void terminal.press('t'); }
 		return open;
 	});
-	await terminal.press('y');
+	for (const key of ['y', 'a', 'p', 'b']) { await terminal.press(key); }
 	await terminal.see(/Command approval/);
 	assert.equal(terminal.requests.length, 1);
 	await new Promise(resolve => setTimeout(resolve, 800));

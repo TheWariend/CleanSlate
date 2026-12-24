@@ -1182,6 +1182,18 @@ export const CLEANSLATE_CHAT_STYLES = `
                 letter-spacing: 0;
             }
 
+            .cleanSlate-command-approval-explanation {
+                color: var(--vscode-foreground);
+                font-size: 12px;
+                line-height: 1.35;
+                overflow-wrap: anywhere;
+            }
+
+            .cleanSlate-command-approval-explanation.empty,
+            .cleanSlate-command-approval-option[hidden] {
+                display: none;
+            }
+
             .cleanSlate-command-approval-command {
                 position: relative;
                 display: block;
@@ -4956,6 +4968,51 @@ export const CLEANSLATE_CHAT_STYLES = `
                 font-size: 11px;
                 color: var(--vscode-descriptionForeground);
                 line-height: 1.4;
+            }
+
+            .cleanSlate-edit-mode-overlay .edit-mode-rules {
+                display: flex;
+                flex-direction: column;
+                max-height: 140px;
+                overflow-y: auto;
+            }
+
+            .cleanSlate-edit-mode-overlay .edit-mode-rule {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 2px 6px 2px 10px;
+                font-size: 11px;
+                color: var(--vscode-descriptionForeground);
+            }
+
+            .cleanSlate-edit-mode-overlay .edit-mode-rule code {
+                flex: 1 1 auto;
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                font-family: var(--vscode-editor-font-family);
+                color: var(--vscode-foreground);
+                background: transparent;
+            }
+
+            .cleanSlate-edit-mode-overlay .edit-mode-rule button {
+                flex: 0 0 auto;
+                padding: 2px;
+                border: 0;
+                border-radius: 4px;
+                background: transparent;
+                color: inherit;
+                cursor: pointer;
+            }
+
+            .cleanSlate-edit-mode-overlay .edit-mode-rule button:hover {
+                background: var(--vscode-toolbar-hoverBackground);
+            }
+
+            .cleanSlate-edit-mode-overlay .edit-mode-rule button:focus-visible {
+                outline: 1px solid var(--vscode-focusBorder);
             }
 
             .cleanSlate-edit-mode-overlay .edit-mode-option-check {

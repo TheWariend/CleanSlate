@@ -92,8 +92,12 @@ export type {
 
 //#region the runtime
 
+export { decideCleanSlateCommand, normalizeCleanSlateCommandRule, NO_CLEANSLATE_COMMAND_RULES } from './agent/cleanSlateCommandPermissions.js';
+export type { CleanSlateCommandMode, CleanSlateCommandRuleEffect, ICleanSlateCommandDecision, ICleanSlateCommandRules } from './agent/cleanSlateCommandPermissions.js';
+export { assessCleanSlateCommand, isCleanSlateProtectedPath } from './agent/cleanSlateCommandRisk.js';
+export type { CleanSlateCommandRisk, ICleanSlateCommandScope } from './agent/cleanSlateCommandRisk.js';
 export { ALL_TOOLS, getToolByName } from './tools/registry.js';
-export type { CleanSlateTool, CleanSlateToolContext } from './tools/types.js';
+export type { CleanSlateTool, CleanSlateToolContext, ICleanSlateCommandApprovalInput } from './tools/types.js';
 export type { ICleanSlatePullRequestMetadata } from './tools/PreparePullRequestTool.js';
 export { CleanSlateAgentCoordinator, formatCleanSlateChildAgentNotification } from './services/cleanSlateAgentCoordinator.js';
 export type {

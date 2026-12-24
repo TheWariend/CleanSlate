@@ -20,6 +20,7 @@ export {
 	CleanSlateNodeTextFileService
 } from './cleanSlateNodeFileServices.js';
 export { CleanSlateNodeCommandService } from './cleanSlateNodeCommandService.js';
+export { CleanSlateCommandRuleStore } from './cleanSlateCommandRuleStore.js';
 export { CleanSlateNodeSearchService } from './cleanSlateNodeSearchService.js';
 export { CleanSlateNodeIndexService } from './cleanSlateNodeIndexService.js';
 export type {

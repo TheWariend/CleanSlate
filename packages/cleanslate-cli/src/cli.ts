@@ -28,7 +28,8 @@ import { CleanSlateTui } from './tui.js';
 import { CliProjectContext } from './projectContext.js';
 import { CliProceduralMemory, runMemoryCommand, withMemory } from './proceduralMemory.js';
 import { cliDoctorReport } from './doctor.js';
-import { CliPermissionPolicy } from './permissions.js';
+import { CleanSlateCommandRuleStore } from '@cleanslate/sdk/node';
+import { CliPermissionPolicy, type ICliCommandApproval } from './permissions.js';
 import { formatManagedUsage } from './usage.js';
 import {
 	CleanSlateUpdatePrompt,
@@ -43,16 +44,21 @@ const MANAGED_SETUP_SESSION_EXPIRED = 'The saved CleanSlate session has expired.
 let activeApprovalPrompt: readline.Interface | undefined;
 
 export async function requestCommandApproval(
-	request: { command: string; cwd?: string; reason?: string },
+	request: ICliCommandApproval,
 	input: NodeJS.ReadableStream = process.stdin,
-	output: NodeJS.WritableStream = process.stderr
+	output: NodeJS.WritableStream = process.stderr,
+	remember?: (effect: 'allow' | 'block', rules: readonly string[]) => void
 ): Promise<boolean> {
 	if (!(input as NodeJS.ReadStream).isTTY) {
 		return false;
 	}
 	output.write(`\nCommand approval requested${request.reason ? `: ${request.reason}` : ''}\n`);
+	if (request.explanation) {
+		output.write(`Why CleanSlate asks: ${request.explanation}\n`);
+	}
 	output.write(`cwd: ${request.cwd ?? process.cwd()}\n`);
 	output.write(`${request.command}\n`);
+	const rules = remember ? request.suggestedRules ?? [] : [];
 	const prompt = readline.createInterface({ input, output });
 	activeApprovalPrompt = prompt;
 	try {
@@ -65,8 +71,13 @@ export async function requestCommandApproval(
 				}
 			};
 			prompt.once('close', () => finish(''));
-			prompt.question('Run this command? [y/N] ', finish);
+			prompt.question(rules.length ? 'Run this command? [y]es, [p] always in this project, [N]o, [b]lock in this project: ' : 'Run this command? [y/N] ', finish);
 		});
+		if (rules.length && /^[pb]$/i.test(answer.trim())) {
+			const effect = answer.trim().toLowerCase() === 'p' ? 'allow' : 'block';
+			remember?.(effect, rules);
+			return effect === 'allow';
+		}
 		return /^(?:y|yes)$/i.test(answer.trim());
 	} finally {
 		if (activeApprovalPrompt === prompt) {
@@ -664,9 +675,19 @@ async function runOneShot(
 		})),
 		approveTool: request => new CliPermissionPolicy(args.permissionMode).allowsTool(request),
 		onManagedTokenRefresh: token => new CliCredentialStore().set('cleanslate', token),
-		approveCommand: request => new CliPermissionPolicy(args.permissionMode).allowsCommandWithoutPrompt()
-			? Promise.resolve(true)
-			: requestCommandApproval(request),
+		approveCommand: async request => {
+			const root = path.resolve(args.cwd);
+			const decision = new CliPermissionPolicy(args.permissionMode).decideCommand(request, root);
+			if (decision.action === 'block') {
+				request.onBlocked?.(decision.reason);
+				return false;
+			}
+			return decision.action === 'allow' || requestCommandApproval(
+				{ ...request, explanation: decision.reason, suggestedRules: decision.suggestedRules },
+				undefined, undefined,
+				(effect, rules) => new CleanSlateCommandRuleStore().save(root, effect, rules)
+			);
+		},
 		onProgress: event => {
 			if (event.type === 'command_output' && typeof event.chunk === 'string') {
 				process.stderr.write(event.chunk);

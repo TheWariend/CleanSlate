@@ -73,6 +73,8 @@ export interface ICleanSlateArtifactService extends ICleanSlateArtifactServiceSh
 export const ICleanSlateArtifactService = createDecorator<ICleanSlateArtifactService>('cleanSlateArtifactService');
 
 export interface ICleanSlateMainService extends ICleanSlateMainServiceShape {
+	/** The command rules a person saved for a project, after an optional change. */
+	commandRules(request: import('@cleanslate/sdk/agent/cleanSlateCommandPermissions.js').ICleanSlateCommandRulesRequest): Promise<import('@cleanslate/sdk/agent/cleanSlateCommandPermissions.js').ICleanSlateCommandRules>;
 	localMemory(request: import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryRequest): Promise<import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryResponse>;
 	discoverExternalAgentPlugins(query?: import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginQuery): Promise<import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginDiscovery>;
 	discoverExternalAgentHistory(query?: import('../externalAgents/externalAgentTypes.js').IExternalAgentHistoryQuery): Promise<import('../externalAgents/externalAgentTypes.js').IExternalAgentHistoryDiscovery>;

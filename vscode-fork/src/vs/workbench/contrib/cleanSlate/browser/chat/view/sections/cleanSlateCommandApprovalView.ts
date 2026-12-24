@@ -6,13 +6,15 @@
 import * as dom from '../../../../../../../base/browser/dom.js';
 import type { ICleanSlateCommandApprovalRequest } from '../../../core/cleanSlateCommandApprovalService.js';
 
-type CleanSlateCommandApprovalChoice = 'approve' | 'approveSession' | 'cancel';
+type CleanSlateCommandApprovalChoice = 'approve' | 'approveSession' | 'approveProject' | 'cancel' | 'blockProject';
 
 export interface ICleanSlateCommandApprovalViewOptions {
 	readonly focusInput: () => void;
 	readonly onApprove: (approvalId: string) => void;
 	readonly onApproveForSession: (approvalId: string) => void;
 	readonly onCancel: (approvalId: string) => void;
+	/** Answer and save the answer as a rule for this project. */
+	readonly onRemember: (approvalId: string, effect: 'allow' | 'block') => void;
 	readonly onDidChange: () => void;
 }
 
@@ -22,6 +24,7 @@ export class CleanSlateCommandApprovalView {
 	private preview!: HTMLElement;
 	private commandText!: HTMLElement;
 	private cwdText!: HTMLElement;
+	private explanation!: HTMLElement;
 	private expandButton!: HTMLButtonElement;
 	private request: ICleanSlateCommandApprovalRequest | undefined;
 	private choice: CleanSlateCommandApprovalChoice = 'approve';
@@ -72,6 +75,11 @@ export class CleanSlateCommandApprovalView {
 			this.setChoice('approveSession');
 			return true;
 		}
+		if (event.key === '3' && this.canRemember()) {
+			event.preventDefault();
+			this.setChoice('approveProject');
+			return true;
+		}
 		return false;
 	}
 
@@ -91,6 +99,12 @@ export class CleanSlateCommandApprovalView {
 			this.commandText.textContent = request.command;
 			this.cwdText.textContent = request.cwd ? request.cwd : '';
 			this.cwdText.classList.toggle('empty', !request.cwd);
+			this.explanation.textContent = request.explanation ?? '';
+			this.explanation.classList.toggle('empty', !request.explanation);
+			for (const option of this.root.querySelectorAll<HTMLElement>('[data-choice="approveProject"], [data-choice="blockProject"]')) {
+				option.hidden = !this.canRemember();
+				option.title = (request.suggestedRules ?? []).join('\n');
+			}
 			this.setExpanded(false);
 			this.setChoice('approve');
 		}
@@ -116,8 +130,19 @@ export class CleanSlateCommandApprovalView {
 			return;
 		}
 
+		if (this.choice === 'approveProject' || this.choice === 'blockProject') {
+			const effect = this.choice === 'approveProject' ? 'allow' : 'block';
+			this.hide();
+			this.options.onRemember(approvalId, effect);
+			return;
+		}
+
 		this.hide();
 		this.options.onCancel(approvalId);
+	}
+
+	private canRemember(): boolean {
+		return !!this.request?.suggestedRules?.length;
 	}
 
 	cancel(): void {
@@ -137,6 +162,7 @@ export class CleanSlateCommandApprovalView {
 		const header = dom.append(this.root, dom.$('.cleanSlate-command-approval-header'));
 		this.title = dom.append(header, dom.$('span.cleanSlate-command-approval-title'));
 
+		this.explanation = dom.append(this.root, dom.$('.cleanSlate-command-approval-explanation'));
 		const commandWrap = dom.append(this.root, dom.$('.cleanSlate-command-approval-command'));
 		this.preview = commandWrap;
 		this.commandText = dom.append(commandWrap, dom.$('code.cleanSlate-command-approval-command-text'));
@@ -147,13 +173,21 @@ export class CleanSlateCommandApprovalView {
 		const options = dom.append(this.root, dom.$('.cleanSlate-command-approval-options'));
 		const approveOption = this.createOption(options, 'approve', '1', 'Yes', 'codicon-arrow-both');
 		const approveSessionOption = this.createOption(options, 'approveSession', '2', 'Yes, for session');
+		const approveProjectOption = this.createOption(options, 'approveProject', '3', 'Yes, always in this project');
 		const cancelOption = this.createOption(options, 'cancel', '', 'No', undefined, 'codicon-close');
+		const blockProjectOption = this.createOption(options, 'blockProject', '', 'No, always block in this project', undefined, 'codicon-circle-slash');
 
 		approveOption.onclick = () => {
 			this.setChoice('approve');
 		};
 		approveSessionOption.onclick = () => {
 			this.setChoice('approveSession');
+		};
+		approveProjectOption.onclick = () => {
+			this.setChoice('approveProject');
+		};
+		blockProjectOption.onclick = () => {
+			this.setChoice('blockProject');
 		};
 		cancelOption.onclick = () => {
 			this.setChoice('cancel');
@@ -213,7 +247,9 @@ export class CleanSlateCommandApprovalView {
 	}
 
 	private getAdjacentChoice(delta: number): CleanSlateCommandApprovalChoice {
-		const choices: CleanSlateCommandApprovalChoice[] = ['approve', 'approveSession', 'cancel'];
+		const choices: CleanSlateCommandApprovalChoice[] = this.canRemember()
+			? ['approve', 'approveSession', 'approveProject', 'cancel', 'blockProject']
+			: ['approve', 'approveSession', 'cancel'];
 		const index = choices.indexOf(this.choice);
 		const nextIndex = (index + delta + choices.length) % choices.length;
 		return choices[nextIndex];

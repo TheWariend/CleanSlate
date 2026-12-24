@@ -5,6 +5,7 @@
 
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { Disposable } from '../../../../../base/common/lifecycle.js';
+import type { CleanSlateCommandRuleEffect } from '@cleanslate/sdk/agent/cleanSlateCommandPermissions.js';
 import { createDecorator } from '../../../../../platform/instantiation/common/instantiation.js';
 
 export const ICleanSlateCommandApprovalService = createDecorator<ICleanSlateCommandApprovalService>('cleanSlateCommandApprovalService');
@@ -17,6 +18,10 @@ export interface ICleanSlateCommandApprovalRequest {
 	readonly reason?: string;
 	readonly toolName?: string;
 	readonly toolCallId?: string;
+	/** Why a person is being asked. Written by CleanSlate, unlike `reason`. */
+	readonly explanation?: string;
+	/** Rules saved when the answer should be remembered. Empty when none can describe the command. */
+	readonly suggestedRules?: readonly string[];
 	readonly createdAt: number;
 }
 
@@ -40,10 +45,16 @@ export interface ICleanSlateCommandApprovalService {
 		readonly reason?: string;
 		readonly toolName?: string;
 		readonly toolCallId?: string;
+		readonly explanation?: string;
+		readonly suggestedRules?: readonly string[];
+		/** Called before the request settles when the answer should also become a project rule. */
+		readonly onRemember?: (effect: CleanSlateCommandRuleEffect) => void;
 	}): Promise<boolean>;
 	approve(id: string): boolean;
 	approveForSession(id: string): boolean;
 	reject(id: string): boolean;
+	/** Settles the request and saves the answer as a rule for the project. */
+	remember(id: string, effect: CleanSlateCommandRuleEffect): boolean;
 	rejectAll(sessionId?: string): void;
 	hasPendingApproval(sessionId?: string): boolean;
 	getPendingApproval(sessionId?: string): ICleanSlateCommandApprovalRequest | undefined;
@@ -55,6 +66,7 @@ interface IStoredCommandApproval {
 	readonly request: ICleanSlateCommandApprovalRequest;
 	readonly resolve: (approved: boolean) => void;
 	readonly promise: Promise<boolean>;
+	readonly onRemember?: (effect: CleanSlateCommandRuleEffect) => void;
 }
 
 export class CleanSlateCommandApprovalService extends Disposable implements ICleanSlateCommandApprovalService {
@@ -78,6 +90,10 @@ export class CleanSlateCommandApprovalService extends Disposable implements ICle
 		readonly reason?: string;
 		readonly toolName?: string;
 		readonly toolCallId?: string;
+		readonly explanation?: string;
+		readonly suggestedRules?: readonly string[];
+		/** Called before the request settles when the answer should also become a project rule. */
+		readonly onRemember?: (effect: CleanSlateCommandRuleEffect) => void;
 	}): Promise<boolean> {
 		if (request.id && this.pending.has(request.id)) {
 			return this.pending.get(request.id)!.promise;
@@ -106,12 +122,14 @@ export class CleanSlateCommandApprovalService extends Disposable implements ICle
 			reason: request.reason,
 			toolName: request.toolName,
 			toolCallId: request.toolCallId,
+			explanation: request.explanation,
+			suggestedRules: request.onRemember ? request.suggestedRules : undefined,
 			createdAt: Date.now()
 		};
 
 		let resolve!: (approved: boolean) => void;
 		const promise = new Promise<boolean>(settle => { resolve = settle; });
-		this.pending.set(id, { request: approvalRequest, resolve, promise });
+		this.pending.set(id, { request: approvalRequest, resolve, promise, onRemember: request.onRemember });
 		this._onDidRequestApproval.fire(approvalRequest);
 		this._onDidChangeApprovalRequests.fire();
 		return promise;
@@ -132,6 +150,14 @@ export class CleanSlateCommandApprovalService extends Disposable implements ICle
 
 	reject(id: string): boolean {
 		return this.settle(id, false);
+	}
+
+	remember(id: string, effect: CleanSlateCommandRuleEffect): boolean {
+		const entry = this.pending.get(id);
+		if (entry?.request.suggestedRules?.length) {
+			entry.onRemember?.(effect);
+		}
+		return this.settle(id, effect === 'allow');
 	}
 
 	rejectAll(sessionId?: string): void {

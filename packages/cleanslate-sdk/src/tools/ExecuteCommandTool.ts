@@ -67,12 +67,17 @@ export const executeCommandTool: CleanSlateTool = {
 		}
 
 		const resolvedCwd = await resolveCommandCwd(input.cwd, context);
+		let blocked: string | undefined;
 		const approved = await context.requestCommandApproval({
 			command,
 			cwd: resolvedCwd,
 			reason: input.reason,
-			toolName: 'execute_command'
+			toolName: 'execute_command',
+			onBlocked: reason => { blocked = reason; }
 		});
+		if (!approved && blocked) {
+			return blockedCommandResult(command, resolvedCwd, blocked);
+		}
 
 		if (!approved || context.signal?.aborted) {
 			return {
@@ -248,12 +253,17 @@ export const startBackgroundCommandTool: CleanSlateTool = {
 		}
 
 		const resolvedCwd = await resolveCommandCwd(input.cwd, context);
+		let blocked: string | undefined;
 		const approved = await context.requestCommandApproval({
 			command,
 			cwd: resolvedCwd,
 			reason: input.reason,
-			toolName: 'start_background_command'
+			toolName: 'start_background_command',
+			onBlocked: reason => { blocked = reason; }
 		});
+		if (!approved && blocked) {
+			return blockedCommandResult(command, resolvedCwd, blocked);
+		}
 
 		if (!approved || context.signal?.aborted) {
 			return {
@@ -344,6 +354,18 @@ export const readBackgroundCommandTool: CleanSlateTool = {
 		};
 	}
 };
+
+function blockedCommandResult(command: string, cwd: string | undefined, reason: string) {
+	return {
+		success: false,
+		code: 'command_blocked',
+		status: 'failed',
+		command,
+		cwd,
+		error: reason,
+		message: 'The user does not allow this command in this project. Do not retry it or reach the same result another way.'
+	};
+}
 
 function commandWorkspaceId(context: CleanSlateToolContext): string | undefined {
 	return context.workspaceContextService.getWorkspace().id;

@@ -75,7 +75,7 @@ export interface ICleanSlateNodeAgentRuntimeOptions {
 	browserAutomationService?: import('../host/browserAutomation.js').ICleanSlateBrowserAutomationService;
 	/** Child runtimes share the parent's desktop browser without owning its lifetime. */
 	disposeBrowserAutomationService?: boolean;
-	approveCommand?: (request: { command: string; cwd?: string; reason?: string }) => Promise<boolean>;
+	approveCommand?: (request: import('../tools/types.js').ICleanSlateCommandApprovalInput) => Promise<boolean>;
 	/** Asks a person to approve a file mutation. Inherited by worker agents. */
 	approveToolEdit?: (request: { description: string; reason?: string; paths?: readonly string[] }) => Promise<boolean>;
 	onProgress?: (event: { type: string; [key: string]: any }) => void;
@@ -690,7 +690,7 @@ export class CleanSlateNodeAgentRuntime {
 		if (workerDepth >= 1) {
 			throw new Error('Nested child agents are disabled. Return the work to the parent agent instead.');
 		}
-		const { approveTool } = this.options;
+		const { approveTool, approveCommand } = this.options;
 		const child = new CleanSlateNodeAgentRuntime({
 			...this.options,
 			configuration: this.configService.getConfiguration(),
@@ -700,7 +700,8 @@ export class CleanSlateNodeAgentRuntime {
 			worktrees: undefined,
 			...(worktree ? {
 				rootPath: worktree.workspacePath,
-				approveTool: approveTool && (tool => approveTool({ ...tool, rootPath: worktree.workspacePath }))
+				approveTool: approveTool && (tool => approveTool({ ...tool, rootPath: worktree.workspacePath })),
+				approveCommand: approveCommand && (command => approveCommand({ ...command, rootPath: worktree.workspacePath }))
 			} : {}),
 			// Only the parent agent reads a child's text.
 			progressUpdates: false,

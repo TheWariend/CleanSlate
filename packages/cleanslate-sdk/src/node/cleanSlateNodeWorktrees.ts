@@ -51,6 +51,30 @@ export function getCleanSlateWorktreesHome(env: NodeJS.ProcessEnv = process.env)
 }
 
 /**
+ * The project folder a CleanSlate worktree was made from, or undefined for any other folder.
+ * Only folders below CleanSlate's own worktree home count, so a downloaded project cannot claim to be one.
+ */
+export function findCleanSlateWorktreeProject(folder: string, home: string = getCleanSlateWorktreesHome()): string | undefined {
+	const real = (target: string) => { try { return fs.realpathSync.native(target); } catch { return path.resolve(target); } };
+	const realHome = real(home);
+	let current = real(folder);
+	let project: string | undefined;
+	// A worktree can be based on another one.
+	for (let depth = 0; depth < 20; depth++) {
+		const [repository, name] = path.relative(realHome, current).split(path.sep);
+		if (!name || repository === '..' || path.isAbsolute(repository)) { break; }
+		const root = path.join(realHome, repository, name);
+		try {
+			const gitDir = /^gitdir: (.+)$/m.exec(fs.readFileSync(path.join(root, '.git'), 'utf8'))![1].trim();
+			const record = JSON.parse(fs.readFileSync(path.join(path.resolve(root, gitDir), RECORD_FILE), 'utf8')) as IWorktreeRecord;
+			current = real(path.join(record.basePath, path.relative(root, current)));
+			project = current;
+		} catch { break; }
+	}
+	return project;
+}
+
+/**
  * Creates, merges and removes the Git worktrees agents work in.
  *
  * The base folder only changes when a merge is known to succeed: the merge is

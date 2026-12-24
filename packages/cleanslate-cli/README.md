@@ -129,6 +129,7 @@ Run `cleanslate` in a terminal to open the TUI. Useful commands:
 - `/provider <name> <model>` — switch provider and model using environment credentials
 - `/reasoning <level>` — change reasoning effort without restarting
 - `/permissions read-only|default|full` — choose the host-enforced tool policy
+- `/rules` — list, add or remove the commands this project always allows or blocks
 - `/plan <task>` — run one turn with write tools filtered
 - `Shift+Tab` — enter or leave plan mode
 - `/fix`, `/explain`, `/test`, `/rewrite`, `/doc`, `/review`, `/optimize`,
@@ -198,10 +199,40 @@ cleanslate --delete-session <id> -C /path/to/repo
 clients while preserving the same session, permission, and tool semantics as
 the interactive surface.
 
-In default mode, the TUI asks before each shell command: `y` allows it once,
-`a` allows commands for the current session, and `n` refuses. Read-only mode
-blocks mutations. Full mode permits commands without prompts. Non-interactive
-default-mode stdin refuses command prompts.
+In default mode, commands that only read the project, such as `ls` or
+`git status`, run without a prompt. Everything else asks first and says why:
+deleting files, force-pushing, reaching outside the project, and any command
+CleanSlate cannot classify. Every part of a chained command is checked.
+
+At the prompt, `y` allows the command once, `a` (in the TUI) allows that exact
+command for the current session, `p` always allows it in this project, `b` always blocks it
+in this project, and `n` refuses. `p` and `b` appear only when a rule can
+describe the command exactly.
+
+Read-only mode blocks mutations and all shell commands, including ones that only
+read. Full mode permits commands without prompts, except ones your block rules
+stop or cannot check. Non-interactive default-mode stdin refuses command
+prompts, but still runs commands that only read or that a rule allows.
+
+### Project rules
+
+Use `/rules` to manage the rules for the open project:
+
+```text
+/rules
+/rules allow npm test
+/rules allow npm run lint *
+/rules block git push
+/rules remove git push
+```
+
+An allow rule matches that exact command; end it with ` *` to accept any
+further arguments. A block rule always covers further arguments, wins over
+allow rules, and applies in full mode too. Rules are stored in
+`~/.cleanslate/permissions.json`, not in the repository, and are shared with the
+desktop app.
+
+These checks reduce prompts and catch mistakes. They are not a sandbox.
 
 ## Browser, web, and MCP
 

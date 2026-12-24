@@ -160,6 +160,8 @@ export class CleanSlateMainChannel implements IServerChannel {
 			case 'worktree':
 				if (!this.service.worktree) { throw new Error('Worktrees are unavailable. Quit and reopen CleanSlate.'); }
 				return this.service.worktree(arg[0]);
+			case 'commandRules':
+				return this.service.commandRules(arg[0]);
 			case 'localMemory':
 				return this.service.localMemory(arg[0]);
 			case 'discoverExternalAgentPlugins':
@@ -255,6 +257,7 @@ export class CleanSlateMainChannel implements IServerChannel {
  */
 export class CleanSlateMainChannelClient implements ICleanSlateMainService {
     declare readonly _serviceBrand: undefined;
+	commandRules(request: import('@cleanslate/sdk/agent/cleanSlateCommandPermissions.js').ICleanSlateCommandRulesRequest): Promise<import('@cleanslate/sdk/agent/cleanSlateCommandPermissions.js').ICleanSlateCommandRules> { return this.channel.call('commandRules', [request]); }
 	localMemory(request: import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryRequest): Promise<import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryResponse> { return this.channel.call('localMemory', [request]); }
 	discoverExternalAgentPlugins(query?: import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginQuery): Promise<import('@cleanslate/sdk/externalAgents/externalAgentPlugins.js').IAgentPluginDiscovery> { return this.channel.call('discoverExternalAgentPlugins', query); }
     readonly onDidPublishThreadSession: Event<ICleanSlateThreadSessionUpdate>;
