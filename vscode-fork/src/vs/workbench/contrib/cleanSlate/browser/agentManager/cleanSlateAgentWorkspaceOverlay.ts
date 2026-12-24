@@ -1389,7 +1389,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			},
 			onWorktree: async path => {
 				if (!current() || !cwd) { return; }
-				const managed = (await this.worktreeHost?.list(cwd))?.find(worktree => worktree.path === path);
+				const managed = (await this.worktreeHost?.list(cwd))?.find(worktree => extUri.isEqual(URI.file(worktree.path), URI.file(path)));
 				if (managed) { await this.openWorktree(cwd, managed); }
 				else { await this.startNewChatInProject({ id: URI.file(path).toString(), label: basename(URI.file(path)), folderUri: URI.file(path), description: path }); }
 				this.renderEnvironment();

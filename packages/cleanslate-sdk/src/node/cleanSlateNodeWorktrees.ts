@@ -224,12 +224,14 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 			this.line(record.basePath, ['rev-parse', 'HEAD']).catch(() => record.baseCommit)
 		]);
 		const workspacePath = path.join(root, record.prefix);
+		// Git prints forward slashes on Windows. Callers always get native paths.
+		const nativeRoot = path.resolve(root);
 		return {
-			path: root,
-			workspacePath: fs.existsSync(workspacePath) ? path.resolve(workspacePath) : root,
+			path: nativeRoot,
+			workspacePath: fs.existsSync(workspacePath) ? path.resolve(workspacePath) : nativeRoot,
 			branch: branch ?? 'Detached HEAD',
 			description: record.description,
-			basePath: record.basePath,
+			basePath: path.resolve(record.basePath),
 			baseBranch,
 			createdAt: record.createdAt,
 			changedFiles: status.changedFiles,
