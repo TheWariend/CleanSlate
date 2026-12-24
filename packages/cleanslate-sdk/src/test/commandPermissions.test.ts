@@ -159,9 +159,16 @@ test('a block rule wins in every mode and over an allow rule', () => {
 	assert.equal(decide('$(echo git) "push"', 'full', rules).action, 'ask');
 	assert.equal(decide('sh -c "$CMD"', 'full', rules).action, 'ask');
 	assert.equal(decide('sh -c "$CMD"', 'full').action, 'allow');
-	for (const command of ['xargs -a list git push', 'sudo -u me -h host git push', 'timeout -s KILL 5 git push', 'xargs -a list sh -c "git push"', 'env -S x nice -n 5 git push']) {
+	for (const command of ['xargs -a list git push', 'sudo -u me -h host git push', 'timeout -s KILL 5 git push', 'xargs -a list sh -c "git push"', 'env -S x nice -n 5 git push', 'A=1 xargs -a list git push', 'env sh -c "xargs -a list git push"']) {
 		assert.equal(decide(command, 'full', rules).action, 'block', command);
 	}
+});
+
+test('long chains of wrapped commands are checked quickly', () => {
+	const started = Date.now();
+	assert.equal(decide(`${'env '.repeat(300)}rm a`).risk, 'risky');
+	assert.equal(decide(`${'env sh -c '.repeat(60)}true`, 'full', { block: ['git push'] }).action, 'allow');
+	assert.ok(Date.now() - started < 2000);
 });
 
 test('unreadable rules never widen access', () => {

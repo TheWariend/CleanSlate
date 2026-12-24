@@ -88,7 +88,7 @@ export function assessCleanSlateCommand(command: string, scope: ICleanSlateComma
 export function unwrapCleanSlateCommand(words: readonly string[]): string[] {
 	let rest = [...words];
 	for (; ;) {
-		while (rest.length && /^[A-Za-z_]\w*\+?=/.test(rest[0])) { rest = rest.slice(1); }
+		while (rest.length && ASSIGNMENT.test(rest[0])) { rest = rest.slice(1); }
 		const program = programName(rest[0] ?? '');
 		if (!WRAPPERS.has(program)) { break; }
 		rest = rest.slice(1);
@@ -111,13 +111,30 @@ export function splitUnreadableCommand(command: string): string[][] {
 	return command.split(/[;&|\n(){}`"'<>]+|\$(?=\()/).map(part => part.trim().split(/\s+/).filter(Boolean)).filter(words => words.length > 0);
 }
 
-/** Commands handed to another shell or program, such as `sh -c '...'` and `find -exec ...`. */
+/** Every command handed to another shell or program, at any depth, such as `sh -c '...'` and `find -exec ...`. */
 export function nestedCleanSlateCommands(words: readonly string[]): string[][] {
-	const [program, ...args] = unwrapCleanSlateCommand(words);
-	if (WRAPPERS.has(programName(words[0] ?? '')) && words.length > 1) {
-		// Which options take a value differs per wrapper, so the wrapped command may start at any word.
-		return [words.slice(1)].concat(nestedCleanSlateCommands(words.slice(1)), words.slice(2).map((_word, index) => words.slice(index + 2)));
+	const found = new Map<string, string[]>();
+	const queue = [words];
+	// Visiting each command once keeps long chains of wrappers cheap.
+	for (let next = queue.pop(); next; next = queue.pop()) {
+		for (const nested of [...wrappedCommands(next), ...handedOverCommands(next)]) {
+			const key = nested.join('\0');
+			if (!found.has(key)) { found.set(key, nested); queue.push(nested); }
+		}
 	}
+	return [...found.values()];
+}
+
+/** What `xargs`, `env` and similar may run. Which options take a value differs, so it may start at any word. */
+function wrappedCommands(words: readonly string[]): string[][] {
+	const start = words.findIndex(word => !ASSIGNMENT.test(word));
+	if (start < 0 || !WRAPPERS.has(programName(words[start]))) { return []; }
+	return words.map((_word, index) => words.slice(index))
+		.filter(([first], index) => index > start && !ASSIGNMENT.test(first) && !WRAPPERS.has(programName(first)));
+}
+
+function handedOverCommands(words: readonly string[]): string[][] {
+	const [program, ...args] = unwrapCleanSlateCommand(words);
 	if (program === 'eval') { return splitUnreadableCommand(args.join(' ')); }
 	if (/^(?:sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh)$/.test(program ?? '')) {
 		const index = args.findIndex(arg => /^(?:-[a-z]*c|-command|\/[ck])$/i.test(arg));
@@ -368,6 +385,7 @@ function isRoutine(program: string, args: readonly string[]): boolean {
 
 // #region Known risks
 
+const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
 const WRAPPERS = new Set(['sudo', 'doas', 'command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'env', 'stdbuf', 'noglob', 'timeout', 'xargs']);
 const WRAPPER_OPTIONS_WITH_VALUE = /^-(?:u|g|n|P|I|L|s|k)$/;
 const WRITERS = new Set(['cp', 'mv', 'ln', 'tee', 'touch', 'mkdir', 'install', 'tar', 'unzip', 'zip', 'copy', 'move', 'xcopy', 'robocopy', 'md', 'mklink']);
@@ -382,6 +400,14 @@ const CLOUD_PROGRAMS = new Set(['kubectl', 'helm', 'terraform', 'tofu', 'pulumi'
 
 /** Recognises a command that is known to be risky. Not finding one proves nothing. */
 function findRisk(words: readonly string[]): ICleanSlateCommandVerdict | undefined {
+	for (const candidate of [words, ...nestedCleanSlateCommands(words)]) {
+		const verdict = findOwnRisk(candidate);
+		if (verdict) { return verdict; }
+	}
+	return undefined;
+}
+
+function findOwnRisk(words: readonly string[]): ICleanSlateCommandVerdict | undefined {
 	const first = programName(words[0]);
 	if (first === 'sudo' || first === 'doas') { return risky('Runs with administrator rights.'); }
 	const [program, ...args] = unwrapCleanSlateCommand(words);
@@ -391,10 +417,6 @@ function findRisk(words: readonly string[]): ICleanSlateCommandVerdict | undefin
 	if (DELETERS.has(program)) { return DELETES; }
 	if (program === 'git') { return findGitRisk(args[0], args.slice(1)); }
 	if (program === 'find' && has(/^-delete$/)) { return DELETES; }
-	for (const nested of nestedCleanSlateCommands(words)) {
-		const verdict = findRisk(nested);
-		if (verdict) { return verdict; }
-	}
 	if (SYSTEM_PROGRAMS.has(program) || program.startsWith('mkfs')) { return SYSTEM; }
 	if (INSTALLERS.has(program) && has(/^(?:install|remove|uninstall|upgrade|update|purge|add|del|-S.*|-R.*)$/)) { return SYSTEM; }
 	if (NETWORK_PROGRAMS.has(program)) { return NETWORK; }

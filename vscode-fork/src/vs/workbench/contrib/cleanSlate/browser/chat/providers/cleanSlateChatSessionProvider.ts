@@ -1331,8 +1331,8 @@ export class CleanSlateChatSessionProvider extends Disposable {
                     request: approved ? 'approve' : 'reject', approvalId: request.id, rememberRule
                 });
                 if (rememberRule) {
-                    const saved = await this.cleanSlateMainService.commandRules({ root: update.session.projectRoot || update.session.workDir || '' });
-                    if (!request.suggestedRules?.every(rule => saved[rememberRule!].includes(rule))) {
+                    const saved = await this.cleanSlateMainService.commandRules({ root: update.session.projectRoot || update.session.workDir || '' }).catch(() => undefined);
+                    if (!saved || !request.suggestedRules?.every(rule => saved[rememberRule!].includes(rule))) {
                         this.notificationService.warn('Your answer was used this time, but the rule for this project could not be saved.');
                     }
                 }

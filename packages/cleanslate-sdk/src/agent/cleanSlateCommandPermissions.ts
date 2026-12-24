@@ -118,9 +118,8 @@ function matchesAllowRule(rule: string, command: ICleanSlateSimpleCommand, platf
 function matchesBlockRule(rule: string, words: readonly string[], platform?: CleanSlateCommandPlatform): boolean {
 	const pattern = readRule(rule, platform);
 	if (!pattern) { return false; }
-	if (nestedCleanSlateCommands(words).some(nested => matchesBlockRule(rule, nested, platform))) { return true; }
 	const startsWith = (candidate: readonly string[]) => pattern.words.every((word, index) => word === candidate[index]);
-	return startsWith(words) || startsWith(unwrapCleanSlateCommand(words));
+	return [words, ...nestedCleanSlateCommands(words)].some(command => startsWith(command) || startsWith(unwrapCleanSlateCommand(command)));
 }
 
 function readRule(rule: string, platform?: CleanSlateCommandPlatform): { words: string[]; open: boolean } | undefined {
