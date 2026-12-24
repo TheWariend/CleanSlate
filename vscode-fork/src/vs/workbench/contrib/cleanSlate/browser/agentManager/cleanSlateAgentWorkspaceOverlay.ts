@@ -146,7 +146,7 @@ interface ICleanSlateAgentWorkspaceMountOptions {
 }
 
 type CleanSlateWorkspaceHistoryEntry =
-	| { readonly kind: 'chat' | 'browser' | 'plugins'; readonly id: string }
+	| { readonly kind: 'chat' | 'browser' | 'plugins' | 'scheduled'; readonly id: string }
 	| { readonly kind: 'terminal'; readonly id: string; readonly workspace: ICleanSlateWorkspaceEntry };
 
 interface ICleanSlateAgentManagerRightPaneSessionState {
@@ -218,8 +218,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private leftNavToggleButton: HTMLButtonElement | undefined;
 	private workspaceList!: HTMLElement;
 	private projectSidebarView: CleanSlateAgentManagerSidebarView | undefined;
-	private scheduledTasksView: CleanSlateScheduledTasksView | undefined;
-	private scheduledTasks: ICleanSlateScheduledTaskView[] = [];
+	private scheduledTasks: ICleanSlateScheduledTaskView[] | undefined;
 	private scheduledTaskForm: CleanSlateScheduledTaskFormDialog | undefined;
 	private searchInput!: HTMLInputElement;
 	private threadTabsElement: HTMLElement | undefined;
@@ -313,7 +312,9 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private startupHydrationRequest = 0;
 	private settingsOverlay: HTMLElement | undefined;
 	private settingsPanelVisible = false;
-	private customizePage: CleanSlatePluginsView | undefined;
+	/** The page open over the chat area: Plugins or Scheduled. */
+	private customizePage: CleanSlatePluginsView | CleanSlateScheduledTasksView | undefined;
+	private pageButtons: { readonly plugins?: HTMLButtonElement; readonly scheduled?: HTMLButtonElement } = {};
 	private customizeHost: HTMLElement | undefined;
 	private settingsPanel: CleanSlateSettingsPanel | undefined;
 	private readonly browserImportDialog = this._register(new MutableDisposable<CleanSlateBrowserImportDialog>());
@@ -708,7 +709,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.ideBrowserHiddenForAgentManager = false;
 		this.settingsPanelVisible = false;
 		this.settingsPanel?.dispose();
-		this.customizePage?.dispose(); this.customizePage = undefined; this.customizeHost?.remove(); this.customizeHost = undefined;
+		this.disposeCustomizePage();
 		this.settingsPanel = undefined;
 		this.settingsOverlay = undefined;
 		this.root.classList.remove('settings-panel-open');
@@ -763,7 +764,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 
 	hide(): void {
 		this.settingsPanel?.dispose();
-		this.customizePage?.dispose(); this.customizePage = undefined; this.customizeHost?.remove(); this.customizeHost = undefined;
+		this.disposeCustomizePage();
 		this.workspaceBrowser.setVisible(false);
 		this.hideWorkspaceSelector();
 		this.workspaceTerminals.hide();
@@ -798,7 +799,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	override dispose(): void {
 		if (this.projectTreeRenderFrame !== undefined) { this.targetWindow.cancelAnimationFrame(this.projectTreeRenderFrame); }
 		this.settingsPanel?.dispose();
-		this.customizePage?.dispose(); this.customizePage = undefined; this.customizeHost?.remove(); this.customizeHost = undefined;
+		this.disposeCustomizePage();
 		this.workspaceBrowser.setVisible(false);
 		this.saveRightPaneStateForActiveSession();
 		this.annotationController.dispose(this.root);
@@ -884,6 +885,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			onSearchInput: () => void this.renderProjectTree(),
 			onOpenSettings: () => this.openSettingsFromAgentManager(),
 			onOpenPlugins: () => this.showCustomizePage(),
+			onOpenScheduled: () => this.showScheduledPage(),
 			onSignIn: () => openCleanSlateSignIn(this.openerService, this.notificationService),
 			onSignOut: () => clearCleanSlateAuthAccount(this.secretStorageService, this.storageService),
 			onExitToEditor: () => void this.exitToEditor(),
@@ -905,11 +907,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.searchInput = shell.searchInput;
 		this.workspaceList = shell.workspaceList;
 		this.projectSidebarView = new CleanSlateAgentManagerSidebarView(this.workspaceList);
-		// The Scheduled section lives in its own container: the chat list
-		// reconciles the children it owns and would drop a section it does not
-		// know about on the next redraw.
-		this.scheduledTasksView = new CleanSlateScheduledTasksView(shell.scheduledList);
-		this.shellDisposables.add(this.scheduledTasksView);
+		this.pageButtons = { plugins: shell.pluginsButton, scheduled: shell.scheduledButton };
 		this.shellDisposables.add(this.cleanSlateMainService.onDidChangeScheduledTasks(change => {
 			this.scheduledTasks = [...change.tasks];
 			this.renderScheduledTasks();
@@ -917,6 +915,9 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.shellDisposables.add(this.cleanSlateMainService.onDidFinishScheduledRun(event => this.notifyScheduledRunFinished(event)));
 		// Signing in or changing provider settings must reach the next run too.
 		this.shellDisposables.add(this.cleanSlateConfigService.onDidChangeConfiguration(() => void this.pushScheduledRunConfiguration()));
+		// Changes made while this surface was closed were not heard, so an older
+		// list must not show until the current one arrives.
+		this.scheduledTasks = undefined;
 		void this.loadScheduledTasks();
 		this.threadTabsElement = shell.threadTabs;
 		this.bindUpdateButton(shell.updateButton);
@@ -1756,9 +1757,12 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.storageService.store(cleanSlateBrowserSetupKey, true, StorageScope.APPLICATION, StorageTarget.MACHINE);
 	}
 
-	private showCustomizePage(): void {
+	/** Opens an empty page over the chat area, replacing the other page if it is open. */
+	private openCustomizeHost(): HTMLElement | undefined {
 		const main = this.root?.querySelector<HTMLElement>('.cleanSlate-agent-manager-main');
-		if (!main || this.settingsPanelVisible) { return; }
+		if (!main) { return undefined; }
+		if (this.customizePage) { this.closeSettingsPanel(); }
+		if (this.settingsPanelVisible) { return undefined; }
 		this.workspaceSelectionRequest++;
 		this.projectSidebarView?.setLoadingSession(undefined);
 		if (this.activeWorkspaceBrowserTabId) {
@@ -1772,6 +1776,47 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		void this.browserAutomationService.setOpenBrowserVisible(false, this.getActiveAgentManagerBrowserSurface());
 		this.customizeHost = dom.append(main, dom.$('.cleanSlate-agent-manager-customize-page'));
 		this.customizeHost.style.cssText = 'position:absolute;inset:0;z-index:55;background:var(--vscode-editor-background);min-width:0;min-height:0';
+		return this.customizeHost;
+	}
+
+	private disposeCustomizePage(): void {
+		this.customizePage?.dispose();
+		this.customizePage = undefined;
+		this.customizeHost?.remove();
+		this.customizeHost = undefined;
+		this.updatePageButtons();
+	}
+
+	private updatePageButtons(): void {
+		const kind = this.customizePage && this.getWorkspaceHistoryEntry().kind;
+		this.root?.classList.toggle('page-open', !!this.customizePage);
+		for (const [page, button] of Object.entries(this.pageButtons)) {
+			button?.classList.toggle('active', page === kind);
+			if (page === kind) { button?.setAttribute('aria-current', 'page'); } else { button?.removeAttribute('aria-current'); }
+		}
+	}
+
+	private showScheduledPage(): void {
+		if (this.customizePage instanceof CleanSlateScheduledTasksView) { return; }
+		const host = this.openCustomizeHost();
+		if (!host) { return; }
+		this.customizePage = new CleanSlateScheduledTasksView(host, {
+			onCreateTask: () => this.showScheduledTaskForm(),
+			onRunNow: task => void this.runScheduledTaskNow(task),
+			onTogglePause: task => void this.toggleScheduledTaskPaused(task),
+			onEdit: task => this.showScheduledTaskForm(task),
+			onDelete: task => void this.deleteScheduledTask(task),
+			onOpenRun: (task, run) => void this.openScheduledRun(task, run)
+		});
+		this.renderScheduledTasks();
+		this.updatePageButtons();
+		this.recordWorkspaceLocation();
+	}
+
+	private showCustomizePage(): void {
+		if (this.customizePage instanceof CleanSlatePluginsView) { return; }
+		const host = this.openCustomizeHost();
+		if (!host) { return; }
 		const services = this.instantiationService.invokeFunction(createCleanSlatePluginsServices, () => {
 			const snapshot = this.sidebarViewModel.getCurrentSessionSnapshot();
 			const agentId = snapshot.externalAgent?.agentId;
@@ -1781,7 +1826,8 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			this.closeSettingsPanel();
 			await this.workspaceBrowser.openTab(url);
 		});
-		this.customizePage = new CleanSlatePluginsView(this.customizeHost, query => this.cleanSlateMainService.discoverExternalAgentPlugins(query), services);
+		this.customizePage = new CleanSlatePluginsView(host, query => this.cleanSlateMainService.discoverExternalAgentPlugins(query), services);
+		this.updatePageButtons();
 		this.recordWorkspaceLocation();
 	}
 
@@ -1838,10 +1884,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		}
 		this.settingsPanelVisible = false;
 		this.settingsPanel?.dispose();
-		this.customizePage?.dispose();
-		this.customizePage = undefined;
-		this.customizeHost?.remove();
-		this.customizeHost = undefined;
+		this.disposeCustomizePage();
 		this.settingsPanel = undefined;
 		this.root?.classList.remove('settings-panel-open');
 		if (this.settingsOverlay) {
@@ -3876,7 +3919,8 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 
 	private getWorkspaceHistoryEntry(): CleanSlateWorkspaceHistoryEntry {
 		if (this.customizePage) {
-			return { kind: 'plugins', id: 'plugins' };
+			const kind = this.customizePage instanceof CleanSlateScheduledTasksView ? 'scheduled' : 'plugins';
+			return { kind, id: kind };
 		}
 		if (this.workspaceTerminalsActive) {
 			const workspace = this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry();
@@ -3947,6 +3991,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 				case 'browser': await this.selectThreadTab(entry.id); break;
 				case 'terminal': await this.selectWorkspace(entry.workspace, undefined, true); break;
 				case 'plugins': this.showCustomizePage(); break;
+				case 'scheduled': this.showScheduledPage(); break;
 			}
 		} finally {
 			this.pendingWorkspaceHistoryEntry = undefined;
@@ -4959,20 +5004,9 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	}
 
 	private renderScheduledTasks(): void {
-		if (!this.scheduledTasksView) {
-			return;
+		if (this.customizePage instanceof CleanSlateScheduledTasksView) {
+			this.customizePage.render(this.scheduledTasks);
 		}
-		this.scheduledTasksView.render({
-			tasks: this.scheduledTasks,
-			actions: {
-				onCreateTask: () => this.showScheduledTaskForm(),
-				onRunNow: task => void this.runScheduledTaskNow(task),
-				onTogglePause: task => void this.toggleScheduledTaskPaused(task),
-				onEdit: task => this.showScheduledTaskForm(task),
-				onDelete: task => void this.deleteScheduledTask(task),
-				onOpenRun: (task, run) => void this.openScheduledRun(task, run)
-			}
-		});
 	}
 
 	private scheduledTaskFormProjects(): IScheduledTaskFormProjectOption[] {

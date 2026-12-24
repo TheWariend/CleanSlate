@@ -27,6 +27,7 @@ export interface ICleanSlateAgentManagerShellBuildOptions {
 	readonly onSearchInput: () => void;
 	readonly onOpenSettings: () => void;
 	readonly onOpenPlugins?: () => void;
+	readonly onOpenScheduled?: () => void;
 	readonly onSignIn: () => Promise<void>;
 	readonly onSignOut: () => Promise<void>;
 	readonly onExitToEditor: () => void;
@@ -40,11 +41,8 @@ export interface ICleanSlateAgentManagerShellParts {
 	readonly historyNavigation?: { readonly back: HTMLButtonElement; readonly forward: HTMLButtonElement };
 	readonly searchInput: HTMLInputElement;
 	readonly workspaceList: HTMLElement;
-	/**
-	 * Its own container, not part of `workspaceList`: the chat list reconciles
-	 * the children it owns and would drop a section it does not know about.
-	 */
-	readonly scheduledList: HTMLElement;
+	readonly pluginsButton?: HTMLButtonElement;
+	readonly scheduledButton?: HTMLButtonElement;
 	readonly navResizeHandle: HTMLElement;
 	readonly main: HTMLElement;
 	readonly threadTabs: HTMLElement;
@@ -119,7 +117,8 @@ export class CleanSlateAgentManagerShellView {
 			historyNavigation,
 			searchInput: navParts.searchInput,
 			workspaceList: navParts.workspaceList,
-			scheduledList: navParts.scheduledList,
+			pluginsButton: navParts.pluginsButton,
+			scheduledButton: navParts.scheduledButton,
 			navResizeHandle,
 			main,
 			threadTabs,
@@ -225,7 +224,7 @@ export class CleanSlateAgentManagerShellView {
 		return { element, back, forward };
 	}
 
-	private buildLeftNav(leftNav: HTMLElement, options: ICleanSlateAgentManagerShellBuildOptions): { readonly newChatButton: HTMLButtonElement; readonly searchInput: HTMLInputElement; readonly workspaceList: HTMLElement; readonly scheduledList: HTMLElement; readonly accountButton: HTMLButtonElement; readonly accountAvatar: HTMLElement; readonly accountName: HTMLElement; readonly accountPopover: HTMLElement; readonly accountPopoverAvatar: HTMLElement; readonly accountPopoverName: HTMLElement; readonly accountPopoverEmail: HTMLElement; readonly accountSignedIn: HTMLElement; readonly accountSignedOut: HTMLElement; readonly updateMenuItem: HTMLButtonElement; readonly updateBadge: HTMLElement } {
+	private buildLeftNav(leftNav: HTMLElement, options: ICleanSlateAgentManagerShellBuildOptions): { readonly newChatButton: HTMLButtonElement; readonly searchInput: HTMLInputElement; readonly workspaceList: HTMLElement; readonly pluginsButton?: HTMLButtonElement; readonly scheduledButton?: HTMLButtonElement; readonly accountButton: HTMLButtonElement; readonly accountAvatar: HTMLElement; readonly accountName: HTMLElement; readonly accountPopover: HTMLElement; readonly accountPopoverAvatar: HTMLElement; readonly accountPopoverName: HTMLElement; readonly accountPopoverEmail: HTMLElement; readonly accountSignedIn: HTMLElement; readonly accountSignedOut: HTMLElement; readonly updateMenuItem: HTMLButtonElement; readonly updateBadge: HTMLElement } {
 		const newChat = dom.append(leftNav, dom.$('button.cleanSlate-agent-manager-nav-button.cleanSlate-agent-manager-new-chat')) as HTMLButtonElement;
 		newChat.type = 'button';
 		const composeIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -245,13 +244,16 @@ export class CleanSlateAgentManagerShellView {
 		dom.append(newChat, dom.$('span')).textContent = localize('cleanSlate.agentManager.newChat', 'New chat');
 		newChat.onclick = options.onNewChat;
 
-		if (options.onOpenPlugins) {
-			const plugins = dom.append(leftNav, dom.$('button.cleanSlate-agent-manager-nav-button.cleanSlate-agent-manager-plugins')) as HTMLButtonElement;
-			plugins.type = 'button';
-			dom.append(plugins, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.extensions)}`));
-			dom.append(plugins, dom.$('span')).textContent = localize('cleanSlate.agentManager.plugins', 'Plugins');
-			plugins.onclick = options.onOpenPlugins;
-		}
+		const addPageButton = (className: string, icon: ThemeIcon, label: string, open: () => void) => {
+			const button = dom.append(leftNav, dom.$<HTMLButtonElement>(`button.cleanSlate-agent-manager-nav-button.${className}`));
+			button.type = 'button';
+			dom.append(button, dom.$(`span${ThemeIcon.asCSSSelector(icon)}`));
+			dom.append(button, dom.$('span')).textContent = label;
+			button.onclick = open;
+			return button;
+		};
+		const pluginsButton = options.onOpenPlugins && addPageButton('cleanSlate-agent-manager-plugins', Codicon.extensions, localize('cleanSlate.agentManager.plugins', 'Plugins'), options.onOpenPlugins);
+		const scheduledButton = options.onOpenScheduled && addPageButton('cleanSlate-agent-manager-scheduled', Codicon.clockface, localize('cleanSlate.agentManager.scheduled', 'Scheduled'), options.onOpenScheduled);
 
 		const search = dom.append(leftNav, dom.$('.cleanSlate-agent-manager-search'));
 		dom.append(search, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.search)}`));
@@ -261,10 +263,6 @@ export class CleanSlateAgentManagerShellView {
 		searchInput.oninput = options.onSearchInput;
 
 		const workspaceList = dom.append(leftNav, dom.$('.cleanSlate-agent-manager-projects'));
-		// A sibling of the chat list, not a child: the chat list owns and
-		// reconciles its own children, so a section placed inside it is removed
-		// on the next redraw.
-		const scheduledList = dom.append(leftNav, dom.$('.cleanSlate-agent-manager-scheduled'));
 
 		const footer = dom.append(leftNav, dom.$('.cleanSlate-agent-manager-footer'));
 		const accountPopover = dom.append(footer, dom.$('.cleanSlate-agent-manager-account-popover.hidden'));
@@ -398,7 +396,7 @@ export class CleanSlateAgentManagerShellView {
 			options.onOpenSettings();
 		};
 
-		return { newChatButton: newChat, searchInput, workspaceList, scheduledList, accountButton, accountAvatar, accountName, accountPopover, accountPopoverAvatar, accountPopoverName, accountPopoverEmail, accountSignedIn, accountSignedOut, updateMenuItem, updateBadge };
+		return { newChatButton: newChat, searchInput, workspaceList, pluginsButton, scheduledButton, accountButton, accountAvatar, accountName, accountPopover, accountPopoverAvatar, accountPopoverName, accountPopoverEmail, accountSignedIn, accountSignedOut, updateMenuItem, updateBadge };
 	}
 
 	private buildHeader(

@@ -4,9 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as dom from '../../../../../base/browser/dom.js';
-import { Codicon } from '../../../../../base/common/codicons.js';
 import { Disposable } from '../../../../../base/common/lifecycle.js';
-import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize } from '../../../../../nls.js';
 import { CLEANSLATE_ACTION_BUTTON_STYLES, createCleanSlateActionButton } from '../cleanSlateActionButton.js';
 import { ICleanSlateScheduledTaskView, ICreateScheduledTaskInput } from '../../../../services/cleanSlate/common/core/cleanSlateScheduledTaskProtocol.js';
@@ -91,7 +89,6 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 
 	private render(): void {
 		const header = dom.append(this.dialog, dom.$('.cs-scheduled-header'));
-		dom.append(header, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.clock)}`));
 		const heading = dom.append(header, dom.$('h2'));
 		heading.textContent = this.options.task
 			? localize('cleanSlate.scheduled.editTask', 'Edit scheduled task')
@@ -109,33 +106,6 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 		prompt.required = true;
 		this.promptInput = prompt;
 
-		// Project ------------------------------------------------------------
-		const projectLabel = dom.append(content, dom.$('label.cs-scheduled-field'));
-		projectLabel.textContent = localize('cleanSlate.scheduled.projectLabel', 'Project');
-		const project = dom.append(projectLabel, dom.$('select')) as HTMLSelectElement;
-		const projects = this.options.projects.length ? this.options.projects : [{ id: '', label: localize('cleanSlate.scheduled.noProject', 'No project') }];
-		for (const option of projects) {
-			const element = dom.append(project, dom.$('option')) as HTMLOptionElement;
-			element.value = option.id;
-			element.textContent = option.label;
-			element.selected = this.options.task ? this.options.task.projectId === option.id : option.id === projects[0].id;
-		}
-
-		// Model --------------------------------------------------------------
-		const modelLabel = dom.append(content, dom.$('label.cs-scheduled-field'));
-		modelLabel.textContent = localize('cleanSlate.scheduled.modelLabel', 'Model');
-		const model = dom.append(modelLabel, dom.$('select')) as HTMLSelectElement;
-		const useCurrent = dom.append(model, dom.$('option')) as HTMLOptionElement;
-		useCurrent.value = '';
-		useCurrent.textContent = localize('cleanSlate.scheduled.currentModel', 'Current default ({0})', this.options.currentModel ?? this.options.currentProvider ?? 'managed');
-		useCurrent.selected = !this.options.task?.model;
-		for (const option of this.options.models) {
-			const element = dom.append(model, dom.$('option')) as HTMLOptionElement;
-			element.value = option.model;
-			element.textContent = option.label ?? option.model;
-			element.selected = !!this.options.task && this.options.task.model === option.model;
-		}
-
 		// Schedule -----------------------------------------------------------
 		const scheduleLabel = dom.append(content, dom.$('label.cs-scheduled-field'));
 		scheduleLabel.textContent = localize('cleanSlate.scheduled.scheduleLabel', 'Schedule');
@@ -152,7 +122,7 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 		const understood = dom.append(scheduleLabel, dom.$('small.cs-scheduled-understood'));
 		understood.setAttribute('role', 'status');
 		const hint = dom.append(scheduleLabel, dom.$('small'));
-		hint.textContent = localize('cleanSlate.scheduled.scheduleHint', 'Runs fire while CleanSlate is open. A run missed while it was closed is shown as missed, never run late.');
+		hint.textContent = localize('cleanSlate.scheduled.scheduleHint', 'Runs only while CleanSlate is open. Missed runs are not run late.');
 
 		const describeSchedule = (): boolean => {
 			const text = schedule.value.trim();
@@ -180,6 +150,34 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 		};
 		schedule.oninput = () => { describeSchedule(); };
 		describeSchedule();
+
+		// Project ------------------------------------------------------------
+		const target = dom.append(content, dom.$('.cs-scheduled-columns'));
+		const projectLabel = dom.append(target, dom.$('label.cs-scheduled-field'));
+		projectLabel.textContent = localize('cleanSlate.scheduled.projectLabel', 'Project');
+		const project = dom.append(dom.append(projectLabel, dom.$('span.cs-scheduled-select')), dom.$('select')) as HTMLSelectElement;
+		const projects = this.options.projects.length ? this.options.projects : [{ id: '', label: localize('cleanSlate.scheduled.noProject', 'No project') }];
+		for (const option of projects) {
+			const element = dom.append(project, dom.$('option')) as HTMLOptionElement;
+			element.value = option.id;
+			element.textContent = option.label;
+			element.selected = this.options.task ? this.options.task.projectId === option.id : option.id === projects[0].id;
+		}
+
+		// Model --------------------------------------------------------------
+		const modelLabel = dom.append(target, dom.$('label.cs-scheduled-field'));
+		modelLabel.textContent = localize('cleanSlate.scheduled.modelLabel', 'Model');
+		const model = dom.append(dom.append(modelLabel, dom.$('span.cs-scheduled-select')), dom.$('select')) as HTMLSelectElement;
+		const useCurrent = dom.append(model, dom.$('option')) as HTMLOptionElement;
+		useCurrent.value = '';
+		useCurrent.textContent = localize('cleanSlate.scheduled.currentModel', 'Current default ({0})', this.options.currentModel ?? this.options.currentProvider ?? 'managed');
+		useCurrent.selected = !this.options.task?.model;
+		for (const option of this.options.models) {
+			const element = dom.append(model, dom.$('option')) as HTMLOptionElement;
+			element.value = option.model;
+			element.textContent = option.label ?? option.model;
+			element.selected = !!this.options.task && this.options.task.model === option.model;
+		}
 
 		// Permissions --------------------------------------------------------
 		const permissionsLabel = dom.append(content, dom.$('.cs-scheduled-field'));
@@ -290,22 +288,26 @@ export class CleanSlateScheduledTaskFormDialog extends Disposable {
 
 const formStyles = `
 	${CLEANSLATE_ACTION_BUTTON_STYLES}
-	.cleanSlate-scheduled-task-dialog { --muted:var(--vscode-descriptionForeground); --line:var(--vscode-contrastBorder,color-mix(in srgb,var(--vscode-foreground) 12%,transparent)); --fill:color-mix(in srgb,var(--vscode-foreground) 4%,transparent); box-sizing:border-box; width:min(560px,calc(100vw - 32px)); max-height:calc(100dvh - 48px); overflow:hidden; padding:0; border:1px solid var(--line); border-radius:24px; background:var(--cleanSlate-agent-manager-panel-bg,var(--vscode-editor-background)); color:var(--vscode-foreground); box-shadow:0 30px 100px #0006; font:13px var(--vscode-font-family); }
+	.cleanSlate-scheduled-task-dialog { --muted:var(--vscode-descriptionForeground); --line:var(--vscode-contrastBorder,color-mix(in srgb,var(--vscode-foreground) 12%,transparent)); --fill:color-mix(in srgb,var(--vscode-foreground) 4%,transparent); box-sizing:border-box; width:min(560px,calc(100vw - 32px)); max-height:calc(100dvh - 48px); overflow:hidden; padding:0; border:1px solid var(--line); border-radius:16px; background:var(--cleanSlate-agent-manager-panel-bg,var(--vscode-editor-background)); color:var(--vscode-foreground); box-shadow:0 30px 100px #0006; font:13px var(--vscode-font-family); }
 	.cleanSlate-scheduled-task-dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto; animation:cs-scheduled-enter 160ms ease-out; }
 	.cleanSlate-scheduled-task-dialog:focus { outline:none; }
 	@keyframes cs-scheduled-enter { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
 	.cleanSlate-scheduled-task-dialog::backdrop { background:#0007; backdrop-filter:blur(8px); }
-	.cleanSlate-scheduled-task-dialog .cs-scheduled-header { display:flex; align-items:center; gap:12px; padding:28px 28px 20px; }
-	.cleanSlate-scheduled-task-dialog .cs-scheduled-header h2 { margin:0; font-size:22px; line-height:1.25; letter-spacing:-.5px; font-weight:550; flex:1; }
-	.cleanSlate-scheduled-task-dialog .cs-scheduled-header > .codicon { font-size:22px; color:var(--muted); }
-	.cleanSlate-scheduled-task-dialog .cs-scheduled-content { box-sizing:border-box; padding:0 28px 12px; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:grid; gap:16px; }
-	.cleanSlate-scheduled-task-dialog .cs-scheduled-field { display:grid; gap:6px; font-size:12px; color:var(--muted); }
-	.cleanSlate-scheduled-task-dialog textarea, .cleanSlate-scheduled-task-dialog input, .cleanSlate-scheduled-task-dialog select { box-sizing:border-box; width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--vscode-input-background); color:var(--vscode-input-foreground); font:inherit; }
-	.cleanSlate-scheduled-task-dialog textarea:focus-visible, .cleanSlate-scheduled-task-dialog input:focus-visible, .cleanSlate-scheduled-task-dialog select:focus-visible { outline:2px solid var(--vscode-focusBorder); outline-offset:1px; }
-	.cleanSlate-scheduled-task-dialog small { font-size:11px; line-height:1.5; color:var(--muted); }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-header { display:flex; align-items:center; gap:12px; padding:24px 24px 18px; }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-header h2 { margin:0; font-size:20px; line-height:28px; letter-spacing:-.025em; font-weight:550; flex:1; }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-content { box-sizing:border-box; padding:2px 24px 20px; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:grid; gap:18px; }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-field { display:grid; align-content:start; gap:6px; min-width:0; font-size:12px; line-height:18px; font-weight:500; color:var(--vscode-foreground); }
+	.cleanSlate-scheduled-task-dialog textarea, .cleanSlate-scheduled-task-dialog input, .cleanSlate-scheduled-task-dialog select { box-sizing:border-box; width:100%; min-height:38px; padding:9px 11px; border:1px solid var(--line); border-radius:9px; background:var(--vscode-input-background); color:var(--vscode-input-foreground); font:400 13px/18px var(--vscode-font-family); }
+	.cleanSlate-scheduled-task-dialog textarea:focus-visible, .cleanSlate-scheduled-task-dialog input:focus-visible, .cleanSlate-scheduled-task-dialog select:focus-visible { outline:none; border-color:var(--vscode-focusBorder); box-shadow:0 0 0 2px color-mix(in srgb,var(--vscode-focusBorder) 14%,transparent); }
+	.cleanSlate-scheduled-task-dialog textarea { min-height:84px; resize:vertical; }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-select { position:relative; display:block; }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-select::after { content:''; position:absolute; right:14px; top:14px; width:6px; height:6px; border:solid var(--muted); border-width:0 1.5px 1.5px 0; transform:rotate(45deg); pointer-events:none; }
+	.cleanSlate-scheduled-task-dialog select { appearance:none; padding-right:32px; text-overflow:ellipsis; cursor:pointer; }
+	.cleanSlate-scheduled-task-dialog small { font-size:12px; line-height:18px; font-weight:400; color:var(--muted); }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-understood:not(:empty) { color:var(--vscode-foreground); }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-understood-error:not(:empty) { color:var(--vscode-errorForeground); }
-	.cleanSlate-scheduled-task-dialog .cs-scheduled-permissions { display:grid; gap:8px; }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-permissions { display:grid; gap:8px; margin-top:-12px; }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-permission { display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:transparent; color:inherit; cursor:pointer; text-align:left; font:inherit; }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-permission:hover { background:var(--fill); }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-permission[aria-pressed=true] { border-color:color-mix(in srgb,var(--vscode-foreground) 65%,transparent); background:var(--fill); }
@@ -314,7 +316,11 @@ const formStyles = `
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-permission-copy small { margin:0; }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-radio { box-sizing:border-box; width:18px; height:18px; border-radius:50%; border:1.5px solid color-mix(in srgb,var(--vscode-foreground) 28%,transparent); flex-shrink:0; }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-permission[aria-pressed=true] .cs-scheduled-radio { border-color:var(--vscode-foreground); box-shadow:inset 0 0 0 3px var(--vscode-editor-background); background:var(--vscode-foreground); }
-	.cleanSlate-scheduled-task-dialog .cs-scheduled-footer { display:flex; align-items:center; justify-content:flex-end; gap:10px; padding:18px 28px; border-top:1px solid var(--line); background:var(--cleanSlate-agent-manager-panel-bg,var(--vscode-editor-background)); }
+	.cleanSlate-scheduled-task-dialog .cs-scheduled-footer { display:flex; align-items:center; justify-content:flex-end; gap:10px; padding:16px 24px; border-top:1px solid var(--line); background:var(--cleanSlate-agent-manager-panel-bg,var(--vscode-editor-background)); }
+	.cleanSlate-scheduled-task-dialog .cleanSlate-action-button { min-height:36px; padding:0 15px; border-radius:999px; font-size:13px; }
+	.cleanSlate-scheduled-task-dialog .cleanSlate-action-button.primary { background:var(--vscode-foreground); color:var(--vscode-editor-background); }
+	.cleanSlate-scheduled-task-dialog .cleanSlate-action-button.primary:hover:not(:disabled) { background:color-mix(in srgb,var(--vscode-foreground) 88%,var(--vscode-editor-background)); }
+	@media (max-width:480px) { .cleanSlate-scheduled-task-dialog .cs-scheduled-columns { grid-template-columns:minmax(0,1fr); } }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-status { flex:1; text-align:left; color:var(--muted); }
 	.cleanSlate-scheduled-task-dialog .cs-scheduled-status:not(:empty) { color:var(--vscode-errorForeground); }
 `;
