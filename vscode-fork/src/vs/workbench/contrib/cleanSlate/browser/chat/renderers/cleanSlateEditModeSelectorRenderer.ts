@@ -14,7 +14,7 @@ import { CleanSlateChatSettingsProvider } from '../providers/cleanSlateChatSetti
 
 import { isFullAccessMode, renderApprovalIcon } from './cleanSlateApprovalIcons.js';
 
-/** The saved command rules of the open chat's project. */
+/** The saved command rules of one project. */
 export interface ICleanSlateCommandRuleSource {
     list(): Promise<ICleanSlateCommandRules>;
     remove(effect: CleanSlateCommandRuleEffect, rule: string): Promise<ICleanSlateCommandRules>;
@@ -28,7 +28,7 @@ export class CleanSlateEditModeSelectorRenderer {
     private overlay: HTMLElement | undefined;
     private outsideClickListener: IDisposable | undefined;
 
-    constructor(private readonly settingsProvider: CleanSlateChatSettingsProvider, private readonly commandRules?: ICleanSlateCommandRuleSource) { }
+    constructor(private readonly settingsProvider: CleanSlateChatSettingsProvider, private readonly getCommandRules?: () => ICleanSlateCommandRuleSource) { }
 
 	toggleChoices(container: HTMLElement, anchor: HTMLElement, choices: { name: string; current: string; options: readonly { value: string; name: string; description?: string; kind?: string }[] }, select: (value: string) => Promise<void>): void {
 		if (this.overlay) { this.hide(); return; }
@@ -97,13 +97,15 @@ export class CleanSlateEditModeSelectorRenderer {
         }
 
         this.positionOverlay(overlay, anchor, container);
-        if (!choices && this.commandRules) {
+        if (!choices && this.getCommandRules) {
+            // Kept for as long as the menu is open, so switching chats cannot redirect a removal.
+            const source = this.getCommandRules();
             const showRules = (rules: ICleanSlateCommandRules) => {
                 if (this.overlay !== overlay) { return; }
-                this.renderRules(overlay, rules, showRules);
+                this.renderRules(overlay, source, rules, showRules);
                 this.positionOverlay(overlay, anchor, container);
             };
-            void this.commandRules.list().then(showRules, error => console.warn('[CleanSlate] Unable to read command rules:', error));
+            void source.list().then(showRules, error => console.warn('[CleanSlate] Unable to read command rules:', error));
         }
 
         this.outsideClickListener?.dispose();
@@ -114,7 +116,7 @@ export class CleanSlateEditModeSelectorRenderer {
         });
     }
 
-    private renderRules(overlay: HTMLElement, rules: ICleanSlateCommandRules, update: (rules: ICleanSlateCommandRules) => void): void {
+    private renderRules(overlay: HTMLElement, source: ICleanSlateCommandRuleSource, rules: ICleanSlateCommandRules, update: (rules: ICleanSlateCommandRules) => void): void {
         for (const element of overlay.querySelectorAll('.edit-mode-rules, .edit-mode-rules-header')) { element.remove(); }
         const entries = [
             ...rules.allow.map(rule => ({ effect: 'allow' as const, rule })),
@@ -140,7 +142,7 @@ export class CleanSlateEditModeSelectorRenderer {
             dom.append(remove, dom.$('i.codicon.codicon-close'));
             remove.onclick = () => {
                 remove.disabled = true;
-                void this.commandRules!.remove(effect, rule).then(update, error => {
+                void source.remove(effect, rule).then(update, error => {
                     remove.disabled = false;
                     remove.title = error instanceof Error ? error.message : 'Unable to remove this rule.';
                 });

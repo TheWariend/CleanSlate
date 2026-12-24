@@ -1085,7 +1085,7 @@ export function commandApprovalOptions(request: ICliCommandApproval): readonly {
 		{ key: 'a', label: 'this session', choice: 'session', color: COLORS.accent },
 		...(canRemember ? [{ key: 'p', label: 'this project', choice: 'project' as const, color: COLORS.accent }] : []),
 		{ key: 'n', label: 'deny', choice: 'deny', color: COLORS.danger },
-		...(canRemember ? [{ key: 'b', label: 'block in project', choice: 'block' as const, color: COLORS.danger }] : [])
+		...(canRemember ? [{ key: 'b', label: 'always block', choice: 'block' as const, color: COLORS.danger }] : [])
 	];
 }
 
@@ -1113,7 +1113,7 @@ function ApprovalBox({ approval, decide, topRow }: {
 		if (mouse?.action === 'press' && mouse.button === 0 && mouse.y === optionRow) {
 			// The border and padding take the first two columns.
 			let end = 3;
-			const clicked = options.find(option => mouse.x < (end += option.key.length + option.label.length + 5));
+			const clicked = mouse.x < end ? undefined : options.find(option => mouse.x < (end += option.key.length + option.label.length + 5));
 			if (clicked) { decide(clicked.choice); }
 		} else if (key.return) {
 			decide('once');

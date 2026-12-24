@@ -36,7 +36,8 @@ import {
     loadCleanSlateDeletedSessionIds,
     rememberCleanSlateDeletedSessionId
 } from './cleanSlateChatDeletionStore.js';
-import type { CleanSlateCommandRuleEffect, ICleanSlateCommandRules, ICleanSlateCommandRulesRequest } from '@cleanslate/sdk/agent/cleanSlateCommandPermissions.js';
+import type { CleanSlateCommandRuleEffect } from '@cleanslate/sdk/agent/cleanSlateCommandPermissions.js';
+import type { ICleanSlateCommandRuleSource } from '../renderers/cleanSlateEditModeSelectorRenderer.js';
 import type { ICleanSlateCommandApprovalRequest } from '../../core/cleanSlateCommandApprovalService.js';
 import { ICleanSlateCommandApprovalService } from '../../core/cleanSlateCommandApprovalService.js';
 import {
@@ -1368,9 +1369,13 @@ export class CleanSlateChatSessionProvider extends Disposable {
         this._onDidChangeState.fire();
     }
 
-    /** The active chat's saved command rules, after an optional change. */
-    commandRules(change?: ICleanSlateCommandRulesRequest['change']): Promise<ICleanSlateCommandRules> {
-        return this.cleanSlateMainService.commandRules({ root: this.activeSession.projectRoot || this.activeSession.workDir || '', change });
+    /** The saved command rules of the project that is active now, even if another chat opens later. */
+    commandRules(): ICleanSlateCommandRuleSource {
+        const root = this.activeSession.projectRoot || this.activeSession.workDir || '';
+        return {
+            list: () => this.cleanSlateMainService.commandRules({ root }),
+            remove: (effect, rule) => this.cleanSlateMainService.commandRules({ root, change: { action: 'remove', effect, rules: [rule] } })
+        };
     }
 
     hasPendingCommandApproval(): boolean {

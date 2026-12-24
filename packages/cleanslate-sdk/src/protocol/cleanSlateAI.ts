@@ -61,7 +61,7 @@ export function getCleanSlateEditModeDescription(mode: CleanSlateEditMode): stri
     switch (mode) {
         case 'manual': return 'Approve file edits and commands that do more than read';
         case 'accept-edits': return 'Apply file edits automatically, ask before commands that do more than read';
-        case 'full': return 'Run every command without asking, except ones you blocked';
+        case 'full': return 'Run commands without asking, except ones your block rules stop or cannot check';
         case 'auto': return 'Apply file edits and run everyday project commands, ask before risky or unknown ones';
     }
 }

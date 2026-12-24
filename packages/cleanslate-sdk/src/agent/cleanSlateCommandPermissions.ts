@@ -71,13 +71,14 @@ export function decideCleanSlateCommand(
 	const open = parts.filter(part => !settled(part));
 	const suggestedRules = parts.length && open.every(part => part.plain) ? suggestRules(open, options.platform) : [];
 
-	if (risk === 'safe') { return { action: 'allow', risk, reason, suggestedRules: [] }; }
+	// A block rule may be missing, and it could cover any command.
 	if (rules.unreadable) {
 		return { action: 'ask', risk, reason: 'The saved rules for this project could not be read.', suggestedRules: [] };
 	}
+	if (risk === 'safe') { return { action: 'allow', risk, reason, suggestedRules: [] }; }
 	if (mode === 'full') {
-		// A command that cannot be parsed might hide a blocked one.
-		return !parts.length && rules.block.length
+		// A command that cannot be parsed, or that uses a variable, might hide a blocked one.
+		return rules.block.length && (!parts.length || parts.some(part => part.command.words.some(word => word.dynamic)))
 			? { action: 'ask', risk, reason: 'This command is too complex to check against your block rules.', suggestedRules: [] }
 			: { action: 'allow', risk, reason, suggestedRules: [] };
 	}

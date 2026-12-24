@@ -3,7 +3,7 @@
  * Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { decideCleanSlateCommand, type CleanSlateCommandRuleEffect, type ICleanSlateCommandApprovalInput, type ICleanSlateCommandDecision } from '@cleanslate/sdk';
+import { decideCleanSlateCommand, normalizeCleanSlateCommandRule, type CleanSlateCommandRuleEffect, type ICleanSlateCommandApprovalInput, type ICleanSlateCommandDecision } from '@cleanslate/sdk';
 import { CleanSlateCommandRuleStore } from '@cleanslate/sdk/node';
 import type { CliPermissionMode } from './argv.js';
 export type { CliPermissionMode } from './argv.js';
@@ -84,9 +84,10 @@ export function runRulesCommand(input: string, root: string, store = new CleanSl
 	const { allow, block, unreadable } = store.read(root);
 	if (unreadable) { throw new Error(`The saved rules in ${store.filePath} could not be read. Fix or delete that file.`); }
 	if (action === 'remove') {
-		const effects = ([['allow', allow], ['block', block]] as [CleanSlateCommandRuleEffect, readonly string[]][]).filter(([, rules]) => rules.includes(rule));
-		for (const [effect] of effects) { store.remove(root, effect, rule); }
-		return effects.length ? `Removed rule: ${rule}` : `No rule matches: ${rule || '(empty)'}`;
+		const saved = normalizeCleanSlateCommandRule(rule, process.platform === 'win32' ? 'win32' : 'posix') ?? rule;
+		const effects = ([['allow', allow], ['block', block]] as [CleanSlateCommandRuleEffect, readonly string[]][]).filter(([, rules]) => rules.includes(saved));
+		for (const [effect] of effects) { store.remove(root, effect, saved); }
+		return effects.length ? `Removed rule: ${saved}` : `No rule matches: ${rule || '(empty)'}`;
 	}
 	if (action) { return RULE_USAGE; }
 	return allow.length || block.length

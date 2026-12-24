@@ -316,8 +316,9 @@ function findGitRisk(action: string | undefined, args: readonly string[]): IClea
 
 // #region Everyday project tools
 
-const SCRIPT_NAME = /^[\w:.-]+$/;
-/** Script names that suggest more than a local build. */
+/** Script names that say they are everyday work, alone or as a prefix such as `test:unit`. */
+const ROUTINE_SCRIPTS = /^(?:test|t|unit|e2e|build|lint|typecheck|type-check|check|format|fmt|dev|start|compile)(?:[:._-][\w:.-]*)?$/;
+/** Name parts that suggest more than that. */
 const SCRIPT_TRAPS = /deploy|publish|release|push|clean|reset|drop|destroy|delete|remove|purge|migrat|seed|prod|upload|install|exec/i;
 const PLAIN_SCRIPTS = /^(?:test|t|build|lint|typecheck|type-check|format|check|dev|start|compile)$/;
 const DEV_TOOLS = new Set(['tsc', 'eslint', 'jest', 'vitest', 'mocha', 'prettier', 'pytest', 'ruff', 'mypy', 'rspec', 'phpunit']);
@@ -343,7 +344,7 @@ function isRoutine(program: string, args: readonly string[]): boolean {
 				return rest.every(arg => /^--(?:no-audit|no-fund|frozen-lockfile|legacy-peer-deps|prefer-offline|ignore-scripts|silent)$/.test(arg));
 			}
 			if (action === 'run' || action === 'run-script') {
-				return SCRIPT_NAME.test(rest[0] ?? '') && !rest[0].startsWith('-') && !SCRIPT_TRAPS.test(rest[0]) && safeOptions(rest.slice(1));
+				return ROUTINE_SCRIPTS.test(rest[0] ?? '') && !SCRIPT_TRAPS.test(rest[0]) && safeOptions(rest.slice(1));
 			}
 			return PLAIN_SCRIPTS.test(action) && safeOptions(rest);
 		}

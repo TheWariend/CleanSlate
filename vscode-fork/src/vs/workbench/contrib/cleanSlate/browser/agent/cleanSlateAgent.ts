@@ -311,10 +311,17 @@ export class CleanSlateAgent {
      */
     private async approveCommand({ onBlocked, ...request }: ICleanSlateCommandApprovalInput): Promise<boolean> {
         const roots = this.workspaceContextService.getWorkspace().folders.map(folder => folder.uri.fsPath);
-        const root = roots.at(0);
+        // Answers belong to the folder the command runs in. Block rules of every folder apply.
+        const root = (request.cwd ? this.workspaceContextService.getWorkspaceFolder(URI.file(request.cwd))?.uri.fsPath : undefined) ?? roots.at(0);
+        const saved = await Promise.all(roots.map(folder => this.cleanSlateMainService.commandRules({ root: folder })
+            .catch(() => ({ ...NO_CLEANSLATE_COMMAND_RULES, unreadable: true }))));
         const decision = decideCleanSlateCommand(request, {
             mode: getCleanSlateCommandMode(this.configService.getConfiguration().editMode),
-            rules: root ? await this.cleanSlateMainService.commandRules({ root }).catch(() => ({ ...NO_CLEANSLATE_COMMAND_RULES, unreadable: true })) : NO_CLEANSLATE_COMMAND_RULES,
+            rules: {
+                allow: root ? saved[roots.indexOf(root)].allow : [],
+                block: saved.flatMap(rules => rules.block),
+                unreadable: saved.some(rules => rules.unreadable)
+            },
             roots, platform: isWindows ? 'win32' : 'posix'
         });
         if (decision.action === 'block') {

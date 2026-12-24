@@ -61,7 +61,7 @@ test('risky commands are recognised with a reason', () => {
 test('everyday project work is routine, and additions to it are not', () => {
 	expectRisk('routine', ['npm test', 'npm test -- --grep login', 'npm run build', 'npm run test:unit', 'npm ci', 'pnpm install --frozen-lockfile', 'npx tsc --noEmit', 'npx tsc -p tsconfig.json',
 		'python3 -m pytest -k login', 'cargo test', 'go test -run TestLogin ./...', 'make build', 'mkdir -p src/new', 'git add -A', 'git commit -m "Add login"', 'git commit -am x', 'git switch -c feat/x', 'git fetch origin']);
-	expectRisk('unclear', ['npm install left-pad', 'npm run deploy', 'npm run clean', 'npx some-package', 'npm test --script-shell=./x', 'go test -exec ./x', 'go build -toolexec ./x', 'make test CC=./x',
+	expectRisk('unclear', ['npm install left-pad', 'npm run deploy', 'npm run clean', 'npm run wipe', 'npm run test-and-deploy', 'npx some-package', 'npm test --script-shell=./x', 'go test -exec ./x', 'go build -toolexec ./x', 'make test CC=./x',
 		'cargo test --config x', 'git fetch ext::sh', 'git fetch --upload-pack=./x', 'git commit --no-verify -m x', 'git checkout main', 'git merge x', 'python -m pytest -p evil']);
 });
 
@@ -149,11 +149,14 @@ test('a block rule wins in every mode and over an allow rule', () => {
 	assert.equal(decide('git status', 'full', rules).action, 'allow');
 	// Could be hiding a blocked command.
 	assert.equal(decide('$(echo git) "push"', 'full', rules).action, 'ask');
+	assert.equal(decide('sh -c "$CMD"', 'full', rules).action, 'ask');
+	assert.equal(decide('sh -c "$CMD"', 'full').action, 'allow');
 });
 
 test('unreadable rules never widen access', () => {
 	assert.equal(decide('git push', 'full', { unreadable: true }).action, 'ask');
 	assert.equal(decide('npm test', 'auto', { unreadable: true }).action, 'ask');
+	assert.equal(decide('ls', 'ask', { unreadable: true }).action, 'ask');
 });
 
 test('only commands a rule can describe exactly are offered as rules', () => {
@@ -186,7 +189,10 @@ test('rules are saved per project, privately, and survive a new process', () => 
 		const reopened = new CleanSlateCommandRuleStore(join(home, 'state'));
 		assert.deepEqual(reopened.read(first), { allow: ['npm test'], block: ['git push'] });
 		assert.deepEqual(reopened.read(join(home, 'second')), { allow: [], block: [] });
-		if (process.platform !== 'win32') { assert.equal(statSync(store.filePath).mode & 0o777, 0o600); }
+		if (process.platform !== 'win32') { 
+			assert.equal(statSync(store.filePath).mode & 0o777, 0o600);
+			assert.equal(statSync(join(home, 'state')).mode & 0o777, 0o700);
+		}
 		// The newest answer replaces the opposite one.
 		assert.deepEqual(store.save(first, 'block', ['npm test']), { allow: [], block: ['git push', 'npm test'] });
 		assert.deepEqual(store.remove(first, 'block', 'git push'), { allow: [], block: ['npm test'] });
@@ -203,7 +209,7 @@ test('a damaged rule file is reported and left alone', () => {
 	const home = mkdtempSync(join(tmpdir(), 'cleanslate-rules-'));
 	try {
 		const store = new CleanSlateCommandRuleStore(home);
-		for (const text of ['{', '{"version":2}', '{"version":1,"projects":{"/a":{"allow":"npm test"}}}']) {
+		for (const text of ['{', '{"version":2}', '{"version":1,"projects":{"/a":{"allow":"npm test"}}}', '{"version":1,"projects":{"/a":5}}', '{"version":1,"projects":{"/a":[]}}', '{"version":1,"projects":[]}']) {
 			writeFileSync(store.filePath, text);
 			assert.equal(store.read('/a').unreadable, true, text);
 			assert.throws(() => store.save('/a', 'allow', ['npm test']));

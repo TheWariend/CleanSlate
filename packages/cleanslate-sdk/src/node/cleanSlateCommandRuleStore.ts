@@ -82,8 +82,8 @@ export class CleanSlateCommandRuleStore {
 		}
 		const value = JSON.parse(text) as IStoredRules;
 		const isRuleList = (list: unknown) => list === undefined || (Array.isArray(list) && list.every(rule => typeof rule === 'string'));
-		if (value?.version !== 1 || !value.projects || typeof value.projects !== 'object'
-			|| !Object.values(value.projects).every(project => project && isRuleList(project.allow) && isRuleList(project.block))) {
+		if (value?.version !== 1 || !value.projects || typeof value.projects !== 'object' || Array.isArray(value.projects)
+			|| !Object.values(value.projects).every(project => project && typeof project === 'object' && !Array.isArray(project) && isRuleList(project.allow) && isRuleList(project.block))) {
 			throw new Error(`The saved command rules in ${this.filePath} are damaged. Fix or delete that file.`);
 		}
 		return value;

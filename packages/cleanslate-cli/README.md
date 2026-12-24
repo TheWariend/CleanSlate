@@ -197,13 +197,14 @@ In default mode, commands that only read the project, such as `ls` or
 deleting files, force-pushing, reaching outside the project, and any command
 CleanSlate cannot classify. Every part of a chained command is checked.
 
-At the prompt, `y` allows the command once, `a` allows that exact command for
-the current session, `p` always allows it in this project, `b` always blocks it
+At the prompt, `y` allows the command once, `a` (in the TUI) allows that exact
+command for the current session, `p` always allows it in this project, `b` always blocks it
 in this project, and `n` refuses. `p` and `b` appear only when a rule can
 describe the command exactly.
 
-Read-only mode blocks mutations. Full mode permits commands without prompts,
-except ones you blocked. Non-interactive default-mode stdin refuses command
+Read-only mode blocks mutations and all shell commands, including ones that only
+read. Full mode permits commands without prompts, except ones your block rules
+stop or cannot check. Non-interactive default-mode stdin refuses command
 prompts, but still runs commands that only read or that a rule allows.
 
 ### Project rules

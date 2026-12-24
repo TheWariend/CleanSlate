@@ -79,6 +79,8 @@ test('approval modes offer full access and list removable project rules', async 
 	await page.locator('.edit-mode-option', { hasText: 'Full access' }).click();
 	await expect(page.locator('.cleanSlate-edit-mode-overlay')).toHaveCount(0);
 	await expect.poll(() => page.evaluate(() => qa.events.find(e => e.name === 'saveMode')?.args[0])).toBe('full');
+	await page.locator('.cleanSlate-edit-mode-chip').click();
+	await expect(page.locator('.edit-mode-option.selected .edit-mode-option-label')).toHaveText('Full access');
 });
 
 test('plan revision requires input and dismiss does not approve', async ({ page }) => {

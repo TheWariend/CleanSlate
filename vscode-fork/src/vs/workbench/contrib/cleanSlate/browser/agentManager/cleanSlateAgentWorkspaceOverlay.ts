@@ -520,10 +520,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			}
 		);
 		this.reasoningSelectorRenderer = new CleanSlateReasoningSelectorRenderer(this.settingsProvider, this.modelProvider);
-		this.editModeSelectorRenderer = new CleanSlateEditModeSelectorRenderer(this.settingsProvider, {
-			list: () => this.sessionProvider.commandRules(),
-			remove: (effect, rule) => this.sessionProvider.commandRules({ action: 'remove', effect, rules: [rule] })
-		});
+		this.editModeSelectorRenderer = new CleanSlateEditModeSelectorRenderer(this.settingsProvider, () => this.sessionProvider.commandRules());
 		this.planApprovalController = new CleanSlatePlanApprovalController(this.sidebarViewModel, this.artifactService);
 		this.annotationController = new CleanSlateAnnotationController(
 			this.browserAutomationService,

@@ -64,8 +64,8 @@ export async function mountApprovalModes(editMode = 'accept-edits') {
 		list: async () => qa.rules,
 		remove: async (effect, rule) => { qa.rules = { ...qa.rules, [effect]: qa.rules[effect].filter(saved => saved !== rule) }; return qa.rules; },
 	};
-	const settings = { getState: () => ({ editMode }), updateEditMode: async mode => record('saveMode')(mode) };
-	const selector = new CleanSlateEditModeSelectorRenderer(settings, source);
+	const settings = { getState: () => ({ editMode }), updateEditMode: async mode => { editMode = mode; record('saveMode')(mode); } };
+	const selector = new CleanSlateEditModeSelectorRenderer(settings, () => source);
 	const chip = document.querySelector('.cleanSlate-edit-mode-chip');
 	chip.addEventListener('click', () => selector.toggle(document.getElementById('fixture'), chip));
 	return qa;

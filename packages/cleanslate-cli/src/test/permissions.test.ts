@@ -59,7 +59,7 @@ test('/rules saves, lists and removes rules that commands then follow', () => wi
 	assert.equal(runRulesCommand('', root, store), 'allow  npm test\nblock  git push');
 	assert.equal(decide('npm test'), 'allow');
 	assert.equal(decide('git push origin main', 'full'), 'block');
-	assert.match(runRulesCommand('remove npm test', root, store), /Removed rule/);
+	assert.match(runRulesCommand('remove npm   test', root, store), /Removed rule/);
 	assert.equal(decide('npm test'), 'ask');
 	assert.match(runRulesCommand('remove npm test', root, store), /No rule matches/);
 	assert.match(runRulesCommand('allow', root, store), /Use \/rules/);
