@@ -1099,6 +1099,9 @@ export interface ICleanSlateMainService {
 
     getRuntimeConfig(): Promise<ICleanSlateRuntimeConfig>;
 
+    /** Git worktrees for agents. Use `createCleanSlateWorktreeClient` for typed calls. */
+    worktree?(request: import('../services/cleanSlateWorktreeTypes.js').CleanSlateWorktreeRequest): Promise<unknown>;
+
     /** Accept a run owned by the application process, independently of IPC clients. */
     startHostedAgentRun?(request: ICleanSlateHostedAgentRunRequest): Promise<ICleanSlateThreadSessionUpdate>;
     /** Explicit Chat capability. Older agent hosts must reject this request. */

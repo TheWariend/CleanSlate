@@ -81,6 +81,19 @@ export class CleanSlateAgentSession {
 		}
 	}
 
+	/**
+	 * Adds host context that can arrive at any moment, such as a finished worker.
+	 * A tool call and its results must stay adjacent, so while results are still
+	 * outstanding the notice goes in front of that call.
+	 */
+	public appendNotice(content: string): void {
+		const callIndex = this.messages.findLastIndex(message => message.role === 'assistant' && !!message.toolCalls?.length);
+		const following = this.messages.slice(callIndex + 1);
+		const open = callIndex >= 0 && following.every(message => message.role === 'tool')
+			&& following.length < this.messages[callIndex].toolCalls!.length;
+		this.messages.splice(open ? callIndex : this.messages.length, 0, { role: 'system', content });
+	}
+
 	public getMutableMessages(): IChatMessage[] {
 		return this.messages;
 	}

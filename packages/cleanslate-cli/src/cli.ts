@@ -14,7 +14,9 @@ import { CancellationTokenSource } from '@cleanslate/sdk';
 import {
 	CleanSlateNodeAgentRuntime,
 	createNodeProviderConfiguration,
-	CleanSlateLocalMemory
+	CleanSlateLocalMemory,
+	CleanSlateNodeWorktrees,
+	type ICleanSlateWorktree
 } from '@cleanslate/sdk/node';
 import { apiKeyFromEnvironment, HELP_TEXT, ICliArguments, parseArguments } from './argv.js';
 import { CliConfigStore, CliCredentialStore, getCleanSlateWorkspaceStorageHome, ICliConfig } from './config.js';
@@ -327,6 +329,35 @@ function renderPart(part: any, state: { wroteText: boolean }): void {
 }
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+	let worktree: ICleanSlateWorktree | undefined;
+	try {
+		return await run(argv, opened => { worktree = opened; });
+	} finally {
+		if (worktree) { await closeWorktree(worktree); }
+	}
+}
+
+/** Moves the session into a new worktree of the project it was started in. */
+async function openWorktree(args: ICliArguments): Promise<ICleanSlateWorktree> {
+	const created = await new CleanSlateNodeWorktrees().create({ cwd: args.cwd, description: args.task?.split('\n')[0].slice(0, 80) || 'Terminal session' });
+	if (!created) { throw new Error('--worktree needs a project in a Git repository.'); }
+	args.cwd = created.worktree.workspacePath;
+	process.stderr.write(`Working on branch ${created.worktree.branch} in ${created.worktree.path}\n`);
+	if (created.uncommittedBaseFiles) {
+		process.stderr.write(`Not included: ${created.uncommittedBaseFiles} uncommitted file(s) in ${created.worktree.basePath}\n`);
+	}
+	return created.worktree;
+}
+
+/** An unused worktree is removed. Any work stays until the user merges or discards it. */
+async function closeWorktree(worktree: ICleanSlateWorktree): Promise<void> {
+	const left = await new CleanSlateNodeWorktrees().finish(worktree.path).catch(() => worktree);
+	if (left) {
+		process.stderr.write(`Worktree kept: ${left.path} (branch ${left.branch}). Open CleanSlate in ${left.basePath} and use /worktrees to review, merge or discard it.\n`);
+	}
+}
+
+async function run(argv: string[], onWorktree: (worktree: ICleanSlateWorktree) => void): Promise<number> {
 	const args = parseArguments(argv);
 	if (args.help) {
 		process.stdout.write(`${HELP_TEXT}\n`);
@@ -369,7 +400,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 		process.stdout.write(`${cliDoctorReport(args, credentialStore)}\n`);
 		return 0;
 	}
-	const sessionStore = new CliSessionStore(args.cwd);
+	let sessionStore = new CliSessionStore(args.cwd);
 	const useTui = args.json ? false : args.tui ?? (process.stdin.isTTY === true && process.stdout.isTTY === true);
 
 	if (args.listSessions) {
@@ -441,6 +472,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 	validateProvider(args);
 	configStore.save(configFromArguments(args));
 
+	if (args.worktree) {
+		if (!useTui) { validateOneShot(args); }
+		onWorktree(await openWorktree(args));
+		sessionStore = new CliSessionStore(args.cwd);
+	}
 	initialSession ??= sessionStore.create(args.provider, args.model!, args.task);
 	sessionStore.save(initialSession);
 
@@ -598,6 +634,7 @@ async function runOneShot(
 	const runtime = memory.attach(new CleanSlateNodeAgentRuntime({
 		rootPath: path.resolve(args.cwd),
 		workspaceStorageHome: getCleanSlateWorkspaceStorageHome(),
+		worktrees: new CleanSlateNodeWorktrees(),
 		sessionId: session.id,
 		configuration: createNodeProviderConfiguration({
 			provider: args.provider,

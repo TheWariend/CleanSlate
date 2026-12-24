@@ -148,7 +148,7 @@ const test = base.extend({
 			executablePath, args: [fork, join(root, 'workspace'), `--user-data-dir=${join(root, 'profile')}`, `--extensions-dir=${join(root, 'extensions')}`,
 				'--disable-extensions', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust', '--no-sandbox', '--password-store=basic',
 				...(openBrowserAtStartup ? ['--open-url', '--', `${importOrigin}/startup?windowId=_blank&continueOn=keep`] : [])],
-			env: { ...process.env, ...(browserSetup ? { XDG_CONFIG_HOME: join(importHome, '.config'), LOCALAPPDATA: join(importHome, 'AppData/Local'), APPDATA: join(importHome, 'AppData/Roaming') } : {}), ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '', VSCODE_DEV: '1', VSCODE_CLI: '1', NODE_ENV: 'development' },
+			env: { ...process.env, ...(browserSetup ? { XDG_CONFIG_HOME: join(importHome, '.config'), LOCALAPPDATA: join(importHome, 'AppData/Local'), APPDATA: join(importHome, 'AppData/Roaming') } : {}), CLEANSLATE_HOME: join(root, 'cleanslate-home'), ELECTRON_RUN_AS_NODE: '', NODE_OPTIONS: '', VSCODE_DEV: '1', VSCODE_CLI: '1', NODE_ENV: 'development' },
 			timeout: 60_000,
 		});
 		// Wait for the main process bootstrap to settle before evaluating fixtures.
@@ -221,6 +221,39 @@ async function openManager(page) {
 	await expect(manager).toBeVisible();
 	await expect(manager.locator('textarea.cleanSlate-chat-input').first()).toBeVisible();
 	return manager;
+}
+
+async function useCustomProvider(page, manager, model, port) {
+	await manager.getByRole('button', { name: 'Settings', exact: true }).click();
+	await page.locator('.cleanSlate-settings-nav-item[data-section="models"]').click();
+	await page.locator('.cleanSlate-settings-row').filter({ hasText: /^Provider/ }).locator('.cleanSlate-select').click();
+	await page.locator('.cleanSlate-select-option').filter({ hasText: 'Custom API' }).click();
+	const saveSetting = (input, value) => input.evaluate(async (element, setting) => {
+		element.value = setting;
+		await element.onchange(new Event('change'));
+	}, value);
+	await saveSetting(page.getByPlaceholder('model-name', { exact: true }), model);
+	await saveSetting(page.getByPlaceholder('http://localhost:11434/v1', { exact: true }), `http://127.0.0.1:${port}/v1`);
+	await page.locator('.cleanSlate-settings-nav-item[data-section="apiKeys"]').click();
+	await saveSetting(page.getByPlaceholder('Optional API key', { exact: true }), 'qa-fake-key');
+	await page.locator('.cleanSlate-settings-nav-item[data-section="models"]').click();
+	await expect(page.getByPlaceholder('model-name', { exact: true })).toHaveValue(model);
+	await page.getByRole('button', { name: 'Back to app', exact: true }).click();
+}
+
+/** Turns the fixture's project folder into a Git repository with one commit. */
+async function initRepository(app) {
+	const root = dirname(await app.evaluate(({ app }) => app.getPath('userData')));
+	const workspace = join(root, 'workspace');
+	const run = promisify(execFile);
+	const git = async (cwd, ...args) => (await run('git', ['-C', cwd, ...args], { env: { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } })).stdout.trim();
+	await git(workspace, 'init', '--template=', '-b', 'main');
+	await git(workspace, 'config', 'user.name', 'Fixture');
+	await git(workspace, 'config', 'user.email', 'fixture@example.test');
+	await git(workspace, 'config', 'commit.gpgsign', 'false');
+	await git(workspace, 'add', '.');
+	await git(workspace, 'commit', '-m', 'Initial commit');
+	return { workspace, git };
 }
 
 async function sendTerminalInput(page, pane, text) {
@@ -1026,6 +1059,150 @@ test('search, empty results, window resize and navigation toggles keep core cont
 	await expect(page.locator('.cleanSlate-agent-manager-exit')).toBeVisible();
 });
 
+test('a chat gets its own worktree, and its changes are reviewed, merged or discarded without losing work', async ({ page, app }, testInfo) => {
+	const { workspace, git } = await initRepository(app);
+	const mainText = await readFile(join(workspace, 'qa.txt'), 'utf8');
+	const worktrees = async () => (await git(workspace, 'worktree', 'list', '--porcelain')).split('\n').filter(line => line.startsWith('worktree ')).slice(1).map(line => line.slice(9));
+
+	const manager = await openManager(page);
+	const environment = manager.locator('.cleanSlate-environment-host');
+	const toggle = manager.getByRole('button', { name: 'Environment', exact: true });
+	const reopen = async kind => {
+		if (await environment.isVisible()) { await toggle.click(); }
+		await toggle.click();
+		await environment.getByRole('button', { name: kind }).click();
+	};
+	const screenshot = async name => testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
+
+	await reopen(/Local workspace/);
+	await environment.getByRole('button', { name: 'New chat in a worktree' }).click();
+	await expect.poll(worktrees).toHaveLength(1);
+	const [first] = await worktrees();
+	await expect(environment.getByRole('button', { name: /Worktree/ })).toBeVisible();
+	const branch = await git(first, 'branch', '--show-current');
+	expect(branch).toMatch(/^cleanslate\//);
+	await expect(environment.getByRole('button', { name: branch }).first()).toBeVisible();
+
+	// Edits in the worktree stay out of the main folder until they are merged.
+	await writeFile(join(first, 'qa.txt'), 'Written in the worktree.\n');
+	expect(await readFile(join(workspace, 'qa.txt'), 'utf8')).toBe(mainText);
+	await reopen(/Worktree/);
+	await expect(environment).toContainText('1 changed file');
+	await screenshot('worktree in Environment');
+	await environment.getByRole('button', { name: /Review$/ }).click();
+	await expect(manager.locator('.cleanSlate-agent-manager-right-pane')).toContainText('qa.txt');
+
+	// A conflict is shown and leaves the main folder exactly as it was.
+	await writeFile(join(workspace, 'qa.txt'), 'Written in the main folder.\n');
+	await git(workspace, 'commit', '-am', 'Main change');
+	const mainHead = await git(workspace, 'rev-parse', 'HEAD');
+	await reopen(/Worktree/);
+	await environment.getByRole('button', { name: /Merge$/ }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+	await expect(dialog).toContainText('conflicts with main');
+	await expect(dialog).toContainText('qa.txt');
+	await screenshot('merge conflict');
+	expect(await git(workspace, 'rev-parse', 'HEAD')).toBe(mainHead);
+	expect(await git(workspace, 'status', '--porcelain')).toBe('');
+	await dialog.getByRole('button', { name: 'Resolve in Worktree', exact: true }).click();
+	await expect.poll(() => readFile(join(first, 'qa.txt'), 'utf8')).toContain('<<<<<<<');
+	expect(await git(workspace, 'status', '--porcelain')).toBe('');
+	await writeFile(join(first, 'qa.txt'), 'Both changes.\n');
+	await git(first, 'add', 'qa.txt');
+	await reopen(/Worktree/);
+	await environment.getByRole('button', { name: /Merge$/ }).click();
+	await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+	await expect.poll(() => readFile(join(workspace, 'qa.txt'), 'utf8')).toBe('Both changes.\n');
+
+	// Discarding asks before unsaved work is deleted.
+	await writeFile(join(first, 'unsaved.txt'), 'Only copy.\n');
+	await reopen(/Worktree/);
+	await environment.getByRole('button', { name: /Discard$/ }).click();
+	await expect(dialog).toContainText('unsaved.txt');
+	await screenshot('discard unsaved work');
+	await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+	expect(await readFile(join(first, 'unsaved.txt'), 'utf8')).toBe('Only copy.\n');
+	await environment.getByRole('button', { name: /Discard$/ }).click();
+	await dialog.getByRole('button', { name: 'Delete Work', exact: true }).click();
+	await expect.poll(worktrees).toHaveLength(0);
+	await expect(environment.getByRole('button', { name: /Local workspace/ })).toBeVisible();
+	expect(await git(workspace, 'branch', '--list', 'cleanslate/*')).toBe('');
+	await expect(manager.getByRole('tab')).toHaveCount(1);
+	await expect(manager.getByText('workspace · chat-')).toHaveCount(0);
+});
+
+test('two agents edit the same file at the same time, each in its own worktree', async ({ page, app }, testInfo) => {
+	const model = 'gpt-4o-mini';
+	const waiting = new Map();
+	let mainText = '';
+	const server = createServer(async (request, response) => {
+		let body = '';
+		for await (const chunk of request) { body += chunk; }
+		if (!request.url.endsWith('/chat/completions')) {
+			response.writeHead(200, { 'Content-Type': 'application/json' });
+			response.end(JSON.stringify({ data: [{ id: model, object: 'model' }] }));
+			return;
+		}
+		const { messages, tools } = JSON.parse(body);
+		const send = (delta, finish_reason) => {
+			response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+			response.end(`data: ${JSON.stringify({ id: 'qa-turn', object: 'chat.completion.chunk', model, choices: [{ index: 0, delta, finish_reason }] })}\n\ndata: [DONE]\n\n`);
+		};
+		const agent = JSON.stringify(messages).match(/Write as (FIRST|SECOND)/)?.[1];
+		const call = (name, input) => send({ tool_calls: [{ index: 0, id: `${name}-${agent}`, type: 'function', function: { name, arguments: JSON.stringify(input) } }] }, 'tool_calls');
+		const results = messages.filter(message => message.role === 'tool').length;
+		if (!agent || !tools?.length || results > 1) { send({ content: `Finished ${agent}.` }, 'stop'); return; }
+		if (results === 0) { call('read_file', { path: 'qa.txt' }); return; }
+		// Neither agent may write until both are running.
+		waiting.set(agent, () => call('write_file', { file_path: 'qa.txt', content: `${mainText}${agent}\n` }));
+		if (waiting.size === 2) { for (const reply of waiting.values()) { reply(); } }
+	});
+	await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+	try {
+		const { workspace, git } = await initRepository(app);
+		mainText = await readFile(join(workspace, 'qa.txt'), 'utf8');
+		const manager = await openManager(page);
+		await useCustomProvider(page, manager, model, server.address().port);
+		const environment = manager.locator('.cleanSlate-environment-host');
+		await manager.getByRole('button', { name: 'Environment', exact: true }).click();
+		const branches = [];
+		for (const agent of ['FIRST', 'SECOND']) {
+			await environment.getByRole('button', { name: /Local workspace|Worktree/ }).click();
+			await environment.getByRole('button', { name: 'New chat in a worktree' }).click();
+			await expect.poll(async () => (await git(workspace, 'branch', '--list', 'cleanslate/*', '--format=%(refname:short)')).split('\n').filter(Boolean).length).toBe(branches.length + 1);
+			const branch = (await git(workspace, 'branch', '--list', 'cleanslate/*', '--format=%(refname:short)')).split('\n').find(name => !branches.includes(name));
+			branches.push(branch);
+			await expect(environment.getByRole('button', { name: branch }).first()).toBeVisible();
+			await manager.locator('textarea.cleanSlate-chat-input').first().fill(`Write as ${agent} in qa.txt.`);
+			await manager.getByRole('button', { name: 'Send message', exact: true }).click();
+			await expect.poll(() => waiting.has(agent)).toBe(true);
+		}
+		const text = async branch => {
+			const list = (await git(workspace, 'worktree', 'list', '--porcelain')).split('\n\n').find(entry => entry.endsWith(`refs/heads/${branch}`));
+			return readFile(join(list.split('\n')[0].slice(9), 'qa.txt'), 'utf8');
+		};
+		await expect.poll(() => text(branches[0]), { timeout: 20_000 }).toBe(`${mainText}FIRST\n`);
+		await expect.poll(() => text(branches[1]), { timeout: 20_000 }).toBe(`${mainText}SECOND\n`);
+		expect(await readFile(join(workspace, 'qa.txt'), 'utf8')).toBe(mainText);
+		expect(await git(workspace, 'status', '--porcelain')).toBe('');
+		await expect(manager.locator('.cleanSlate-chat-messages')).toContainText('Finished SECOND.', { timeout: 20_000 });
+		await environment.getByRole('button', { name: /Worktree/ }).click();
+		await expect(environment.getByText('1 changed file')).toHaveCount(2);
+		await testInfo.attach('two agents', { body: await page.screenshot(), contentType: 'image/png' });
+
+		// The second chat was started from the first one, and still merges into the project.
+		await environment.getByRole('group', { name: branches[1] }).getByRole('button', { name: /Merge$/ }).click();
+		await expect(page.getByRole('dialog')).toContainText(`Merge ${branches[1]} into main?`);
+		await page.getByRole('dialog').getByRole('button', { name: 'Merge', exact: true }).click();
+		await expect.poll(() => readFile(join(workspace, 'qa.txt'), 'utf8')).toBe(`${mainText}SECOND\n`);
+		expect(await text(branches[0])).toBe(`${mainText}FIRST\n`);
+	} finally {
+		server.closeAllConnections();
+		await new Promise(resolve => server.close(resolve));
+	}
+});
+
 test('provider setup, streaming, cancellation and provider error recovery work together', async ({ page }) => {
 	const model = 'gpt-4o-mini';
 	let hold = false;
@@ -1052,21 +1229,7 @@ test('provider setup, streaming, cancellation and provider error recovery work t
 	await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
 	try {
 		const manager = await openManager(page);
-		await manager.getByRole('button', { name: 'Settings', exact: true }).click();
-		await page.locator('.cleanSlate-settings-nav-item[data-section="models"]').click();
-		await page.locator('.cleanSlate-settings-row').filter({ hasText: /^Provider/ }).locator('.cleanSlate-select').click();
-		await page.locator('.cleanSlate-select-option').filter({ hasText: 'Custom API' }).click();
-		const saveSetting = (input, value) => input.evaluate(async (element, setting) => {
-			element.value = setting;
-			await element.onchange(new Event('change'));
-		}, value);
-		await saveSetting(page.getByPlaceholder('model-name', { exact: true }), model);
-		await saveSetting(page.getByPlaceholder('http://localhost:11434/v1', { exact: true }), `http://127.0.0.1:${server.address().port}/v1`);
-		await page.locator('.cleanSlate-settings-nav-item[data-section="apiKeys"]').click();
-		await saveSetting(page.getByPlaceholder('Optional API key', { exact: true }), 'qa-fake-key');
-		await page.locator('.cleanSlate-settings-nav-item[data-section="models"]').click();
-		await expect(page.getByPlaceholder('model-name', { exact: true })).toHaveValue(model);
-		await page.getByRole('button', { name: 'Back to app', exact: true }).click();
+		await useCustomProvider(page, manager, model, server.address().port);
 		const input = manager.locator('textarea.cleanSlate-chat-input').first();
 		const sidebarThreads = manager.locator('button.cleanSlate-agent-manager-session');
 		await expect(sidebarThreads).toHaveCount(0);

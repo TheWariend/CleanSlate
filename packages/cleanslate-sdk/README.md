@@ -177,6 +177,14 @@ continue work or start other children in parallel. The coordinator owns child
 identity, lifecycle, cancellation and concurrency; a host only supplies the
 function that runs one child.
 
+Hosts that pass `worktrees` (Node hosts can use `CleanSlateNodeWorktrees`) also
+offer `isolation: "worktree"` on `spawn_worker`. That child works in its own Git
+worktree and branch, so parallel children can edit the same file. Its changes
+stay on that branch until they are merged. A merge that would conflict leaves
+the main folder unchanged and returns the conflicting files. Removing a worktree
+that holds unsaved work returns `removed: false` unless `discardUnsaved` is set.
+Outside a Git repository the child shares the folder as before.
+
 In the IDE, the existing Side Chat tab is the worker conversation surface. It
 shows the delegated prompt as the user turn and streams the child agent's reply
 into the following assistant turn without adding a new panel or creating a

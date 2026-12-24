@@ -35,7 +35,7 @@ import { CleanSlateTaskSessionService, ICleanSlateTaskSessionSnapshot } from '..
 import { ICleanSlateThreadMessage } from '../services/cleanSlateThreadService.js';
 import { CleanSlateTaskKind, CleanSlateWorkspaceShape } from '../services/cleanSlateTaskState.js';
 import { CleanSlateThreadService } from '../services/cleanSlateThreadService.js';
-import { CleanSlateAgentCoordinator, formatCleanSlateChildAgentNotification, type ICleanSlateSpawnAgentRequest } from '../services/cleanSlateAgentCoordinator.js';
+import { CleanSlateAgentCoordinator, formatCleanSlateChildAgentNotification, formatCleanSlateWorktreeInstructions, type ICleanSlateChildAgentWorktree, type ICleanSlateSpawnAgentRequest } from '../services/cleanSlateAgentCoordinator.js';
 import { ALL_TOOLS } from '../tools/registry.js';
 import type { CleanSlateTool } from '../tools/types.js';
 import type { ICleanSlateDomainProfile } from '../agent/cleanSlateDomainProfile.js';
@@ -43,6 +43,8 @@ import type { AgentDefinition } from '../composer/registry/agentSchema.js';
 import type { CleanSlateInteractionMode } from '../agent/cleanSlateChatMode.js';
 import { CleanSlatePluginToolClient, createCleanSlatePluginApiRequest } from '../protocol/cleanSlatePluginTools.js';
 import { CleanSlateVisibleText } from '../agent/cleanSlateVisibleText.js';
+import type { ICleanSlateWorktreeHost } from '../services/cleanSlateWorktreeTypes.js';
+import { spawnIsolatedWorkerTool } from '../tools/SpawnWorkerTool.js';
 import { CleanSlateHeadlessRuntime } from './cleanSlateHeadlessRunner.js';
 import { NodeCleanSlateMainService } from './cleanSlateNodeMainService.js';
 
@@ -91,11 +93,16 @@ export interface ICleanSlateNodeAgentRuntimeOptions {
 	extensions?: readonly ICleanSlateAgentExtensionV1[];
 	extensionHostOptions?: ICleanSlateAgentExtensionHostOptions;
 	/** Host-owned permission policy evaluated before every native tool. */
-	approveTool?: (request: { toolName: string; category?: string; input: unknown }) => boolean | Promise<boolean>;
+	approveTool?: (request: { toolName: string; category?: string; input: unknown; /** Set when a worker runs in its own worktree. */ rootPath?: string }) => boolean | Promise<boolean>;
 	/** Multimodal parts explicitly attached by the host for a user turn. */
 	resolveAttachments?: (task: string) => IChatMessagePart[] | Promise<IChatMessagePart[]>;
 	/** Maximum child agents owned by this runtime at once. */
 	maxConcurrentAgents?: number;
+	/**
+	 * Lets child agents run in their own Git worktree. Only set it on hosts where
+	 * a person can later review, merge or discard that work.
+	 */
+	worktrees?: ICleanSlateWorktreeHost;
 	/** Receives portable child-agent lifecycle events for a host UI or logger. */
 	onAgentEvent?: (event: { type: string; [key: string]: any }) => void;
 	/** @internal Prevents recursive worker trees. */
@@ -288,8 +295,11 @@ export class CleanSlateNodeAgentRuntime {
 		const cleanSlateService = new CleanSlateService(this.configService, this.mainService, createLogger(options.logger));
 		this.cleanSlateService = cleanSlateService;
 		this.agentCoordinator = new CleanSlateAgentCoordinator(
-			(request, context) => this.runChildAgent(request, context.id, context.signal, context.emitStreamPart),
-			{ maxConcurrentAgents: options.maxConcurrentAgents }
+			(request, context) => this.runChildAgent(request, context.id, context.signal, context.emitStreamPart, context.worktree),
+			{
+				maxConcurrentAgents: options.maxConcurrentAgents,
+				worktrees: options.worktrees && { host: options.worktrees, cwd: () => this.rootPath }
+			}
 		);
 		this.agentCoordinator.onDidChangeAgent(event => {
 			options.onAgentEvent?.({
@@ -301,7 +311,7 @@ export class CleanSlateNodeAgentRuntime {
 			});
 			if (event.agent.parentAgentId === this.sessionId
 				&& (event.agent.status === 'completed' || event.agent.status === 'failed' || event.agent.status === 'cancelled')) {
-				this.agentSession.appendMessage({ role: 'system', content: formatCleanSlateChildAgentNotification(event.agent) });
+				this.agentSession.appendNotice(formatCleanSlateChildAgentNotification(event.agent));
 			}
 		});
 		const pluginTools = new CleanSlatePluginToolClient(createCleanSlatePluginApiRequest(this.configService, this.mainService));
@@ -313,7 +323,9 @@ export class CleanSlateNodeAgentRuntime {
 			browserHeadless: options.browserHeadless,
 			browserAutomationService: options.browserAutomationService,
 			fetcher: options.fetcher,
-			tools: options.tools ?? ALL_TOOLS,
+			tools: options.worktrees
+				? (options.tools ?? ALL_TOOLS).map(tool => tool.name === 'spawn_worker' ? spawnIsolatedWorkerTool : tool)
+				: options.tools ?? ALL_TOOLS,
 			cleanSlateService,
 			contextService: this.contextService,
 			approveCommand: options.approveCommand,
@@ -643,18 +655,25 @@ export class CleanSlateNodeAgentRuntime {
 		request: Readonly<ICleanSlateSpawnAgentRequest>,
 		agentId: string,
 		signal: AbortSignal,
-		emitStreamPart: (part: CleanSlateStreamPart) => void
+		emitStreamPart: (part: CleanSlateStreamPart) => void,
+		worktree?: ICleanSlateChildAgentWorktree
 	): Promise<string> {
 		const workerDepth = this.options.workerDepth ?? 0;
 		if (workerDepth >= 1) {
 			throw new Error('Nested child agents are disabled. Return the work to the parent agent instead.');
 		}
+		const { approveTool } = this.options;
 		const child = new CleanSlateNodeAgentRuntime({
 			...this.options,
 			configuration: this.configService.getConfiguration(),
 			managedTokenCoordinator: this.managedTokenCoordinator,
 			sessionId: agentId,
 			workerDepth: workerDepth + 1,
+			worktrees: undefined,
+			...(worktree ? {
+				rootPath: worktree.workspacePath,
+				approveTool: approveTool && (tool => approveTool({ ...tool, rootPath: worktree.workspacePath }))
+			} : {}),
 			// Only the parent agent reads a child's text.
 			progressUpdates: false,
 			disposeBrowserAutomationService: !this.options.browserAutomationService,
@@ -672,7 +691,8 @@ export class CleanSlateNodeAgentRuntime {
 				return [
 					base?.trim(),
 					`You are a ${request.kind ?? 'worker'} child agent. Complete only this bounded assignment and return a concise, evidence-backed result to the parent.`,
-					`Assignment label: ${request.description}`
+					`Assignment label: ${request.description}`,
+					worktree ? formatCleanSlateWorktreeInstructions(this.rootPath, worktree) : ''
 				].filter(Boolean).join('\n\n');
 			},
 			onProgress: event => this.options.onProgress?.({ ...event, agentId }),

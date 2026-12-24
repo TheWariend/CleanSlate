@@ -21,6 +21,8 @@ export interface ICleanSlateAgentManagerWorkspacePickerOptions {
 	readonly getWorkspaceEntryKey?: (entry: ICleanSlateWorkspaceEntry) => string;
 	readonly onSelectWorkspace: (entry: ICleanSlateWorkspaceEntry) => void;
 	readonly onAddProject: () => void;
+	/** Offered when the selected project is a Git repository. */
+	readonly onNewWorktree?: () => void;
 }
 
 export class CleanSlateAgentManagerWorkspacePickerView extends Disposable {
@@ -56,12 +58,19 @@ export class CleanSlateAgentManagerWorkspacePickerView extends Disposable {
 		render();
 
 		const actions = dom.append(picker, dom.$('.cleanSlate-agent-manager-workspace-picker-actions'));
-		const addProject = dom.append(actions, dom.$('button.cleanSlate-agent-manager-workspace-picker-action')) as HTMLButtonElement;
-		addProject.type = 'button';
-		dom.append(addProject, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.newFolder)}.workspace-picker-icon`));
-		dom.append(addProject, dom.$('span.workspace-picker-title')).textContent = localize('cleanSlate.agentManager.addNewProject', 'Add new project');
-		dom.append(addProject, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.chevronRight)}.workspace-picker-check`));
-		addProject.onclick = options.onAddProject;
+		const addAction = (icon: ThemeIcon, label: string, action: () => void): void => {
+			const button = dom.append(actions, dom.$('button.cleanSlate-agent-manager-workspace-picker-action')) as HTMLButtonElement;
+			button.type = 'button';
+			dom.append(button, dom.$(`span${ThemeIcon.asCSSSelector(icon)}.workspace-picker-icon`));
+			dom.append(button, dom.$('span.workspace-picker-title')).textContent = label;
+			dom.append(button, dom.$(`span${ThemeIcon.asCSSSelector(Codicon.chevronRight)}.workspace-picker-check`));
+			button.onclick = action;
+		};
+		const { onNewWorktree } = options;
+		if (onNewWorktree) {
+			addAction(Codicon.repoForked, localize('cleanSlate.agentManager.newWorktree', 'New worktree'), () => { this.hide(); onNewWorktree(); });
+		}
+		addAction(Codicon.newFolder, localize('cleanSlate.agentManager.addNewProject', 'Add new project'), options.onAddProject);
 
 		this.position(options.root, options.anchor, picker);
 		this.pickerDisposables.add(dom.addDisposableListener(input, 'input', () => render()));

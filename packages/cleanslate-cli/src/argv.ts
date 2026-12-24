@@ -36,6 +36,8 @@ export interface ICliArguments {
 	tui?: boolean;
 	json: boolean;
 	resume: boolean;
+	/** Run this session in a new Git worktree and branch. */
+	worktree: boolean;
 	sessionId?: string;
 	deleteSessionId?: string;
 	listSessions: boolean;
@@ -98,6 +100,7 @@ export function parseArguments(argv: string[], env: NodeJS.ProcessEnv = process.
 		permissionSpecified: false,
 		json: false,
 		resume: false,
+		worktree: false,
 		listSessions: false,
 		setup: false,
 		doctor: false,
@@ -136,6 +139,9 @@ export function parseArguments(argv: string[], env: NodeJS.ProcessEnv = process.
 				result.sessionId = valueAfter(argv, index, arg);
 				result.resume = true;
 				index++;
+				break;
+			case '--worktree':
+				result.worktree = true;
 				break;
 			case '--list-sessions':
 				result.listSessions = true;
@@ -251,6 +257,9 @@ export function parseArguments(argv: string[], env: NodeJS.ProcessEnv = process.
 		}
 	}
 
+	if (result.worktree && result.resume) {
+		throw new Error('--worktree starts a new session. To resume one, open its worktree folder with --cwd.');
+	}
 	result.task = positionals.join(' ').trim() || undefined;
 	result.model ??= env['CLEANSLATE_MODEL'] || env[`${result.provider.toUpperCase()}_MODEL`];
 	result.apiKey ??= apiKeyFromEnvironment(result.provider, env);
@@ -305,6 +314,7 @@ Options:
       --tui                 Force the interactive terminal UI
       --no-tui              Stream one task without the terminal UI
       --json                Emit structured JSONL stream events
+      --worktree            Run in a new Git worktree and branch; merge it later with /worktrees
   -r, --resume              Resume the latest workspace session
       --session <id>        Resume a specific session
       --list-sessions       List saved sessions for this workspace
