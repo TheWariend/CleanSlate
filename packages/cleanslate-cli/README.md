@@ -19,7 +19,7 @@ the same set the editor has, not a reduced subset:
 Editing and command execution pass through an approval gate that **refuses by
 default** — see [Permissions](#interactive-use).
 
-> **Current release: 1.2.0.**
+> **Current release: 1.3.0.**
 
 ## Install
 
