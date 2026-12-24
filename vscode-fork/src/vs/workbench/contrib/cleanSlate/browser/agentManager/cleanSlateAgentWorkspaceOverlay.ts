@@ -14,7 +14,7 @@ import { Codicon } from '../../../../../base/common/codicons.js';
 import { hash } from '../../../../../base/common/hash.js';
 import * as json from '../../../../../base/common/json.js';
 import { Disposable, DisposableStore, IDisposable, IReference, MutableDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
-import { basename, dirname, extUriBiasedIgnorePathCase, isEqualOrParent, joinPath, relativePath } from '../../../../../base/common/resources.js';
+import { basename, dirname, extUri, extUriBiasedIgnorePathCase, isEqualOrParent, joinPath, relativePath } from '../../../../../base/common/resources.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { generateUuid } from '../../../../../base/common/uuid.js';
@@ -1857,7 +1857,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			const folders = Array.isArray(parsed?.folders)
 				? parsed.folders.filter(isStoredWorkspaceFolder)
 				: [];
-			return toWorkspaceFolders(folders, workspaceUri, extUriBiasedIgnorePathCase).map(folder => folder.uri);
+			return toWorkspaceFolders(folders, workspaceUri, extUri).map(folder => folder.uri);
 		} catch (error) {
 			console.warn('[CleanSlate] Failed to resolve Agent Manager review workspace roots:', error);
 			return [];
@@ -3680,7 +3680,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			}
 			const sessionUri = this.projectProvider.getSessionWorkspaceUri(session);
 			const matchesProject = projectUri || sessionUri
-				? extUriBiasedIgnorePathCase.isEqual(projectUri, sessionUri)
+				? extUri.isEqual(projectUri, sessionUri)
 				: this.projectProvider.isSessionInWorkspaceEntry(session, entry);
 			if (matchesProject) { return session; }
 		}
@@ -4232,7 +4232,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 
 	private getTerminalProjectKey(entry: ICleanSlateWorkspaceEntry): string {
 		const resource = entry.folderUri ?? entry.workspaceUri;
-		return resource ? extUriBiasedIgnorePathCase.getComparisonKey(resource) : this.projectProvider.getWorkspaceEntryKey(entry);
+		return resource ? extUri.getComparisonKey(resource) : this.projectProvider.getWorkspaceEntryKey(entry);
 	}
 
 	private updateWorkspaceTerminalView(tabId?: string): void {
@@ -4611,7 +4611,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 				const folderUri = isRecentFolder(recent) ? recent.folderUri : undefined;
 				const workspaceUri = isRecentWorkspace(recent) ? recent.workspace.configPath : undefined;
 				const uri = folderUri ?? workspaceUri;
-				if (!uri || entries.some(entry => this.getTerminalProjectKey(entry) === extUriBiasedIgnorePathCase.getComparisonKey(uri))) {
+				if (!uri || entries.some(entry => this.getTerminalProjectKey(entry) === extUri.getComparisonKey(uri))) {
 					continue;
 				}
 				entries.push({
