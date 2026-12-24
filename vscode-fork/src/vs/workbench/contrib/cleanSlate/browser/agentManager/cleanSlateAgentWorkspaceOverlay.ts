@@ -936,6 +936,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.shellDisposables.add(toDisposable(() => environmentToggle.remove()));
 		this.environmentToggle.onclick = () => {
 			this.environmentVisible = !this.environmentVisible;
+			this.environmentExpanded = undefined;
 			this.renderEnvironment();
 		};
 		this.bindNavResize(shell.navResizeHandle);
@@ -1314,7 +1315,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private environmentRenderVersion = 0;
 	private readonly worktreeHost: ICleanSlateWorktreeHost | undefined;
 	private environmentGitBusy = false;
-	private environmentExpanded: { cwd: string | undefined; sections: Set<string> } | undefined;
+	private environmentExpanded: { sessionId: string; sections: Set<string> } | undefined;
 	private renderEnvironment(): void {
 		const version = ++this.environmentRenderVersion;
 		const host = this.environmentHost;
@@ -1323,10 +1324,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		host.hidden = !visible;
 		host.parentElement?.classList.toggle('environment-visible', visible);
 		this.environmentToggle?.setAttribute('aria-pressed', String(this.environmentVisible));
-		if (!visible) {
-			this.environmentExpanded = undefined;
-			return;
-		}
+		if (!visible) { return; }
 		const snapshot = this.sidebarViewModel.getCurrentSessionSnapshot();
 		const sessionId = snapshot.id;
 		const root = snapshot.workDir || snapshot.projectRoot || this.selectedWorkspaceEntry?.folderUri?.fsPath;
@@ -1335,7 +1333,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		const externalId = snapshot.externalAgent?.agentId;
 		const externalDescriptor = externalId ? this.externalAgentDescriptors.get(externalId) : undefined;
 		const previous = this.environmentExpanded;
-		const expanded = previous && previous.cwd === cwd ? previous : { cwd, sections: new Set<string>() };
+		const expanded = previous && previous.sessionId === sessionId ? previous : { sessionId, sections: new Set<string>() };
 		this.environmentExpanded = expanded;
 		// A refresh while an action runs replaces its row, so its error cannot be shown there.
 		const act = async (action: () => Promise<void>) => {
