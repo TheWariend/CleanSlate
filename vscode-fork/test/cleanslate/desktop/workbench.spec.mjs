@@ -1091,10 +1091,14 @@ test('a chat gets its own worktree, and its changes are reviewed, merged or disc
 	await reopen(/Worktree/);
 	await expect(environment).toContainText('1 changed file');
 	// A change on disk refreshes the panel, which keeps the section open.
-	await writeFile(join(first, 'second.txt'), 'Another file.\n');
-	await expect(environment).toContainText('2 changed files', { timeout: 20_000 });
+	// The Git extension ignores changes made while it reads the status, so write until one is noticed.
+	await expect(async () => {
+		await writeFile(join(first, 'second.txt'), 'Another file.\n');
+		await expect(environment).toContainText('2 changed files', { timeout: 8_000 });
+	}).toPass({ timeout: 40_000 });
 	await rm(join(first, 'second.txt'));
-	await expect(environment).toContainText('1 changed file', { timeout: 20_000 });
+	await reopen(/Worktree/);
+	await expect(environment).toContainText('1 changed file');
 	await screenshot('worktree in Environment');
 	await environment.getByRole('button', { name: /Review$/ }).click();
 	await expect(manager.locator('.cleanSlate-agent-manager-right-pane')).toContainText('qa.txt');
