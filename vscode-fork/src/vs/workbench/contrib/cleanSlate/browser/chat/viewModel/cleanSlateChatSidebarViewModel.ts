@@ -11,6 +11,7 @@ import { CleanSlateChatComposerProvider, type ICleanSlateEditorSelectionReferenc
 import { CleanSlateChatHistoryProvider } from '../providers/cleanSlateChatHistoryProvider.js';
 import { CleanSlateChatModelProvider, ICleanSlateModelDropdownState } from '../providers/cleanSlateChatModelProvider.js';
 import { CleanSlateChatSessionProvider, type ICleanSlateSessionWorkspaceMetadata } from '../providers/cleanSlateChatSessionProvider.js';
+import type { ICleanSlateQueuedMessageContent } from '../providers/cleanSlateMessageQueue.js';
 import { CleanSlateChatSettingsProvider, ICleanSlateChatSettingsState } from '../providers/cleanSlateChatSettingsProvider.js';
 import { ICleanSlateSessionSnapshot, ICleanSlateTranscriptMessage } from '../types/cleanSlateChatSessionTypes.js';
 import { IResponseRenderer } from '../types/cleanSlateChatTypes.js';
@@ -249,6 +250,11 @@ export class CleanSlateChatSidebarViewModel {
 
 	abortGeneration(renderer: IResponseRenderer): void {
 		this.sessionProvider.abortGeneration(renderer);
+	}
+
+	/** Keeps a message for the active chat until its run finishes. */
+	queueMessage(content: ICleanSlateQueuedMessageContent, renderer: IResponseRenderer): void {
+		this.sessionProvider.queueMessage(content, renderer);
 	}
 
 	applyLastResponse(): void {

@@ -16,6 +16,8 @@ import { formatCleanSlateEditMode } from '@cleanslate/sdk/protocol/cleanSlateAI.
 import type { ICleanSlateEditorSelectionReference } from '../../providers/cleanSlateChatComposerProvider.js';
 import { setCleanSlateProviderLogo } from '../../providers/cleanSlateProviderLogos.js';
 import type { AIProvider } from '../../../../../../services/cleanSlate/common/core/cleanSlateAI.js';
+import type { ICleanSlateMessageQueueState } from '../../providers/cleanSlateMessageQueue.js';
+import { CleanSlateMessageQueueView, type ICleanSlateMessageQueueHandlers } from './cleanSlateMessageQueueView.js';
 import { formatCleanSlateSelectionReferenceLabel } from '../../viewModel/cleanSlateChatViewHelpers.js';
 
 export interface ICleanSlateContextWindowUsage {
@@ -35,6 +37,7 @@ export interface ICleanSlateComposerViewOptions {
 	readonly mountPanels: (inputBox: HTMLElement) => void;
 	readonly onSubmit: () => void;
 	readonly onStop?: () => void;
+	readonly queue?: ICleanSlateMessageQueueHandlers;
 	readonly onImageAdded: (imageDataUrl: string) => void;
 	readonly onImageRemoved: (index: number) => void;
 	readonly onInteractionModeChange?: (mode: 'agent' | 'chat') => Promise<void>;
@@ -75,6 +78,8 @@ export class CleanSlateComposerView {
 	private readonly annotationRefsContainer: HTMLElement;
 	private readonly inputElement: HTMLTextAreaElement;
 	private sendButton!: HTMLButtonElement;
+	private queueButton!: HTMLButtonElement;
+	private readonly queueView: CleanSlateMessageQueueView | undefined;
 	private interactionModePicker!: HTMLElement;
 	private interactionModeButton!: HTMLButtonElement;
 	private interactionModeLabel!: HTMLElement;
@@ -142,6 +147,9 @@ export class CleanSlateComposerView {
 		this.renderWorkspaceLabel();
 		this.buildAgentSelector();
 
+		if (options.queue) {
+			this.queueView = new CleanSlateMessageQueueView(this.inputContainer, options.queue, () => this.focus());
+		}
 		this.inputBox = dom.append(this.inputContainer, dom.$('.cleanSlate-input-box'));
 		this.imagePreviewContainer = dom.append(this.inputBox, dom.$('.cleanSlate-image-preview-container'));
 		this.imagePreviewContainer.style.display = 'none';
@@ -186,6 +194,7 @@ export class CleanSlateComposerView {
 		}
 		this.inputElement.value = value;
 		this.resizeInput();
+		this.updateQueueButton();
 		this.options.onDidInputChange?.();
 	}
 
@@ -201,10 +210,21 @@ export class CleanSlateComposerView {
 		this.inputElement.placeholder = placeholder;
 	}
 
+	updateQueuedMessages(state: ICleanSlateMessageQueueState): void {
+		this.queueView?.update(state);
+	}
+
+	private updateQueueButton(): void {
+		const visible = this.isGenerating && !!this.options.queue && !this.inputElement.readOnly
+			&& (this.inputElement.value.trim().length > 0 || this.imagePreviewContainer.childElementCount > 0);
+		this.queueButton.style.display = visible ? '' : 'none';
+	}
+
 	setCommandApprovalPending(isPending: boolean): void {
 		this.inputElement.readOnly = isPending;
 		this.inputElement.setAttribute('aria-readonly', String(isPending));
 		this.inputBox.classList.toggle('command-approval-pending', isPending);
+		this.updateQueueButton();
 		if (isPending) {
 			this.hideCommandPopup();
 		}
@@ -221,6 +241,7 @@ export class CleanSlateComposerView {
 		this.sendButton.setAttribute('aria-busy', String(isGenerating));
 		this.sendButton.setAttribute('aria-label', isGenerating ? 'Stop generation' : 'Send message');
 		this.sendButton.title = isGenerating ? 'Stop generation' : 'Send message';
+		this.updateQueueButton();
 	}
 
 	updateModel(label: string, warning: boolean, provider: AIProvider, model: string | undefined): void {
@@ -384,6 +405,11 @@ export class CleanSlateComposerView {
 	}
 
 	renderImagePreviews(pendingImages: readonly string[]): void {
+		this.drawImagePreviews(pendingImages);
+		this.updateQueueButton();
+	}
+
+	private drawImagePreviews(pendingImages: readonly string[]): void {
 		dom.clearNode(this.imagePreviewContainer);
 		if (pendingImages.length === 0) {
 			this.imagePreviewContainer.style.display = 'none';
@@ -587,6 +613,13 @@ export class CleanSlateComposerView {
 
 	private buildRightFooter(rightFooter: HTMLElement): void {
 		this.buildInteractionModePicker(rightFooter);
+		this.queueButton = dom.append(rightFooter, dom.$('button.cleanSlate-queue-button')) as HTMLButtonElement;
+		this.queueButton.type = 'button';
+		this.queueButton.title = 'Queue message (Enter)';
+		this.queueButton.setAttribute('aria-label', 'Queue message');
+		this.queueButton.style.display = 'none';
+		dom.append(this.queueButton, dom.$('i.codicon.codicon-arrow-right'));
+		this.queueButton.onclick = () => this.options.onSubmit();
 		this.sendButton = dom.append(rightFooter, dom.$('button.cleanSlate-send-button')) as HTMLButtonElement;
 		this.sendButton.type = 'button';
 		this.sendButton.setAttribute('aria-label', 'Send message');
@@ -911,6 +944,7 @@ export class CleanSlateComposerView {
 		};
 		this.inputElement.oninput = () => {
 			this.resizeInput();
+			this.updateQueueButton();
 			if (this.inputElement.readOnly) {
 				this.hideCommandPopup();
 				return;

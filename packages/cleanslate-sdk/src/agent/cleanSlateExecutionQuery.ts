@@ -23,6 +23,7 @@ import { CLEANSLATE_CODING_PROFILE, ICleanSlateDomainProfile } from './cleanSlat
 import { extractPlanFileEntries, planEntryTargetToPath } from '../tools/cleanSlatePlanArtifactPolicy.js';
 import { evaluateExecutionCommandPolicy } from './cleanSlateCommandPolicy.js';
 import { getWebResearchFinalAnswerPrompt } from './cleanSlateRuntimePromptBuilder.js';
+import { buildSteeringChatMessage } from './cleanSlateSteering.js';
 import { orderUserTurnLast } from './cleanSlateProviderMessageOrder.js';
 import { CleanSlateStreamingToolEvent, CleanSlateStreamingToolExecutor, ICleanSlateStreamingToolExecution } from './cleanSlateStreamingToolExecutor.js';
 import { CleanSlateExecutionEditPolicy } from './cleanSlateExecutionEditPolicy.js';
@@ -276,6 +277,13 @@ export class CleanSlateExecutionQueryEngine {
                     deferredSemanticContext: runOptions.deferredSemanticContext,
                     signal
                 });
+            }
+
+            if (!signal?.aborted) {
+                for (const message of runOptions.takeSteeringMessages?.() ?? []) {
+                    messages.push(buildSteeringChatMessage(message));
+                    yield { type: 'user_message', message };
+                }
             }
 
             const turnId = `${streamPhase}-${visibleTurnIndex}`;

@@ -277,6 +277,44 @@ test('keeps a production response on its captured tab when the user switches pag
 	await page.evaluate(() => qa.disposeBrowserChat());
 });
 
+test('Enter during a reply queues, the next message follows it, and Stop keeps the rest', async ({ page }) => {
+	await page.evaluate(async () => (await import('/qa/browser-fixtures.mjs')).mountIntegratedBrowserChat());
+	await page.getByRole('button', { name: 'Chat about this page' }).click();
+	const chat = page.locator('.cleanSlate-browser-chat-body');
+	const input = chat.getByPlaceholder('Ask anything', { exact: true });
+	const rows = chat.getByRole('listitem');
+	await page.evaluate(() => { qa.holdReply = true; });
+	await input.fill('Summarize this page');
+	await input.press('Enter');
+	await expect.poll(() => page.evaluate(() => !!qa.releaseReply)).toBe(true);
+	for (const text of ['Translate it to French', 'List the links', 'Forget this one']) {
+		await input.fill(text);
+		await input.press('Enter');
+	}
+	await expect(rows).toHaveCount(3);
+	await expect(chat.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+	await rows.last().getByRole('button', { name: 'Remove queued message' }).click();
+	await rows.last().getByRole('button', { name: 'Edit queued message' }).click();
+	await chat.getByRole('textbox', { name: 'Edit queued message' }).fill('List every link');
+	await chat.getByRole('textbox', { name: 'Edit queued message' }).press('Enter');
+	await expect(rows).toHaveCount(2);
+	expect(await page.evaluate(() => qa.requests.length)).toBe(1);
+
+	await page.evaluate(() => { const release = qa.releaseReply; qa.releaseReply = undefined; release(); });
+	await expect.poll(() => page.evaluate(() => JSON.stringify(qa.requests.at(-1).messages))).toContain('Translate it to French');
+	await expect(rows).toHaveCount(1);
+	await expect(rows).toContainText('List every link');
+	await chat.getByRole('button', { name: 'Stop generation', exact: true }).click();
+	await expect(chat.getByText('Queued (paused)')).toBeVisible();
+	await page.evaluate(() => { qa.holdReply = false; qa.releaseReply?.(); });
+	await expect(chat.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+	expect(await page.evaluate(() => qa.requests.length)).toBe(2);
+	await chat.getByRole('button', { name: 'Send now' }).click();
+	await expect.poll(() => page.evaluate(() => JSON.stringify(qa.requests.at(-1).messages))).toContain('List every link');
+	await expect(rows).toHaveCount(0);
+	await page.evaluate(() => qa.disposeBrowserChat());
+});
+
 // Native browser views cover DOM outside the chat. Check every editor picker
 // against the pane bounds, including the reasoning popup shown in the report.
 test('uses the editor history and keeps editor pickers inside the resized browser chat', async ({ page }) => {

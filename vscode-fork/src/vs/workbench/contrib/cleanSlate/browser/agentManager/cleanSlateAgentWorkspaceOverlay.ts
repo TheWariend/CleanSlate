@@ -106,6 +106,7 @@ import { CleanSlateMessageSubmitController } from '../chat/viewModel/cleanSlateM
 import { CleanSlatePlanApprovalController } from '../chat/viewModel/cleanSlatePlanApprovalController.js';
 import { CleanSlateCommandApprovalView } from '../chat/view/sections/cleanSlateCommandApprovalView.js';
 import { CleanSlateComposerView } from '../chat/view/sections/cleanSlateComposerView.js';
+import { createCleanSlateMessageQueueHandlers } from '../chat/view/sections/cleanSlateMessageQueueView.js';
 import { CleanSlateChatViewBody } from '../chat/view/cleanSlateChatViewBody.js';
 import { CleanSlatePendingEditsBarView } from '../chat/view/sections/cleanSlatePendingEditsBarView.js';
 import { CleanSlatePlanApprovalView } from '../chat/view/sections/cleanSlatePlanApprovalView.js';
@@ -562,7 +563,6 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			}
 			this.syncRightPaneStateWithActiveSession();
 			if (this.sideChatTranscriptSessionId) {
-				this.sideChatComposerView?.setGenerating(this.sessionProvider.isSideChatGenerating(this.sideChatTranscriptSessionId));
 				const usage = this.sessionProvider.getExternalContextUsage(this.sideChatTranscriptSessionId);
 				if (usage !== undefined) {
 					this.sideChatComposerView?.updateContextWindowUsage(usage ? { ...usage, percent: usage.usedTokens / usage.maxTokens * 100, isGenerating: this.sessionProvider.isSideChatGenerating(this.sideChatTranscriptSessionId) } : null);
@@ -2149,6 +2149,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			},
 			onSubmit: () => this.handleComposerSubmit(),
 			onStop: () => this.sidebarViewModel.abortGeneration(this),
+			queue: createCleanSlateMessageQueueHandlers(this.sessionProvider),
 			onImageAdded: imageDataUrl => this.sidebarViewModel.addPendingImage(imageDataUrl),
 			onImageRemoved: index => this.sidebarViewModel.removePendingImage(index),
 			onReasoningSelector: anchor => void this.reasoningSelectorRenderer.toggle(this.root ?? this.chatSurface, anchor),
@@ -2939,11 +2940,6 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		let approvalView: CleanSlateCommandApprovalView | undefined;
 		const submit = (): void => {
 			if (approvalView?.isVisible()) { approvalView.submit(); return; }
-			if (this.sessionProvider.isSideChatGenerating(activeSideChatId)) {
-				this.sessionProvider.abortSideChat(activeSideChatId, renderer);
-				composer.setGenerating(this.sessionProvider.isSideChatGenerating(activeSideChatId));
-				return;
-			}
 			const text = composer.getValue().trim();
 			if (!text && pendingImages.length === 0) {
 				return;
@@ -2952,6 +2948,10 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			composer.clearValue();
 			composer.renderImagePreviews(pendingImages);
 			saveDraft();
+			if (this.sessionProvider.isSessionRunning(activeSideChatId)) {
+				this.sessionProvider.queueMessage({ text, images: sentImages }, renderer, activeSideChatId);
+				return;
+			}
 			composer.setGenerating(true);
 			void this.sessionProvider.sendSideChatMessage(activeSideChatId, text, renderer, generating => {
 				composer.setGenerating(generating);
@@ -2990,6 +2990,11 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 				update();
 			},
 			onSubmit: submit,
+			onStop: () => {
+				this.sessionProvider.abortSideChat(activeSideChatId, renderer);
+				composer.setGenerating(this.sessionProvider.isSideChatGenerating(activeSideChatId));
+			},
+			queue: createCleanSlateMessageQueueHandlers(this.sessionProvider),
 			onImageAdded: imageDataUrl => {
 				pendingImages.push(imageDataUrl);
 				composer.renderImagePreviews(pendingImages);
@@ -3022,7 +3027,12 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		}
 		composer.setPlaceholder(localize('cleanSlate.agentManager.sideChatPlaceholder', 'Ask anything'));
 		composer.renderImagePreviews(pendingImages);
-		composer.setGenerating(this.sessionProvider.isSideChatGenerating(activeSideChatId));
+		const syncRun = () => {
+			composer.setGenerating(this.sessionProvider.isSideChatGenerating(activeSideChatId));
+			composer.updateQueuedMessages(this.sessionProvider.getMessageQueue(activeSideChatId));
+		};
+		this.rightPaneMarkdownDisposables.add(this.sessionProvider.onDidChangeState(syncRun));
+		syncRun();
 		composer.setCommandApprovalPending(!!this.commandApprovalService.getPendingApproval(activeSideChatId));
 		const model = this.sidebarViewModel.getState().model;
 		composer.updateModel(model.label, model.warning, model.provider, model.model);
@@ -5404,6 +5414,8 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			? 'Ask about the selected code'
 			: hasAnnotations
 			? 'Ask for follow-up changes'
+			: this.sidebarViewModel.getIsGenerating()
+			? 'Queue a message for after this run'
 			: 'Ask anything';
 		this.composerView?.setPlaceholder(placeholder);
 	}
@@ -5550,6 +5562,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private syncComposerWithCurrentSession(): void {
 		this.composerDraftController.switchToActiveSession();
 		this.composerView?.setGenerating(this.sidebarViewModel.getIsGenerating());
+		this.composerView?.updateQueuedMessages(this.sessionProvider.getMessageQueue());
 		this.updateReasoningDropdownState();
 		this.updatePlanModeState();
 		this.updateEditModeState();

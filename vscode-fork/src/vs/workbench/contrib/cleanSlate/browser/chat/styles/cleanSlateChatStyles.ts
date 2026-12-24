@@ -648,6 +648,80 @@ export const CLEANSLATE_CHAT_STYLES = `
 					box-sizing: border-box;
 				}
 
+			.cleanSlate-message-queue {
+				width: 100%;
+				max-width: 760px;
+				max-height: 180px;
+				overflow-y: auto;
+				margin: 0 auto 6px;
+				padding: 0 14px;
+				box-sizing: border-box;
+				flex-shrink: 0;
+				font-size: 12px;
+			}
+
+			.cleanSlate-message-queue-title,
+			.cleanSlate-message-queue-status {
+				color: var(--vscode-descriptionForeground);
+				font-size: 11px;
+			}
+
+			.cleanSlate-message-queue-status {
+				flex-shrink: 0;
+			}
+
+			.cleanSlate-message-queue-row {
+				display: flex;
+				align-items: center;
+				gap: 4px;
+				min-height: 26px;
+			}
+
+			.cleanSlate-message-queue-text {
+				flex: 1 1 auto;
+				min-width: 0;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+
+			.cleanSlate-message-queue-editor {
+				flex: 1 1 auto;
+				min-width: 0;
+				padding: 3px 6px;
+				box-sizing: border-box;
+				resize: none;
+				background: var(--vscode-input-background);
+				color: var(--vscode-input-foreground);
+				border: 1px solid var(--vscode-input-border, transparent);
+				border-radius: 6px;
+				font: inherit;
+			}
+
+			.cleanSlate-message-queue-action {
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				flex-shrink: 0;
+				min-width: 22px;
+				height: 22px;
+				padding: 0 3px;
+				border: none;
+				border-radius: 6px;
+				background: transparent;
+				color: var(--vscode-foreground);
+				font: inherit;
+				cursor: pointer;
+			}
+
+			.cleanSlate-message-queue-action.with-label {
+				padding: 0 7px;
+			}
+
+			.cleanSlate-message-queue-action:hover {
+				background: color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
+			}
+
 			.cleanSlate-composer-header {
 				width: 100%;
 				max-width: 760px;
@@ -1875,7 +1949,8 @@ export const CLEANSLATE_CHAT_STYLES = `
                 font-weight: 500;
             }
 
-			.cleanSlate-send-button {
+			.cleanSlate-send-button,
+			.cleanSlate-queue-button {
 				width: 28px;
 				height: 28px;
 				background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
@@ -1892,18 +1967,26 @@ export const CLEANSLATE_CHAT_STYLES = `
                 flex-shrink: 0;
 			}
 
-            .cleanSlate-send-button i {
+			/* Enter answers the open question, so nothing can be queued until then. */
+			.cleanSlate-input-box:has(.cleanSlate-planning-question.visible) .cleanSlate-queue-button {
+				display: none;
+			}
+
+            .cleanSlate-send-button i,
+            .cleanSlate-queue-button i {
                 font-size: 14px;
                 display: flex;
                 align-items: center;
                 justify-content: center;
             }
 
-			.cleanSlate-send-button:hover {
+			.cleanSlate-send-button:hover,
+			.cleanSlate-queue-button:hover {
 				background: color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
 			}
 
-            .cleanSlate-send-button:active {
+            .cleanSlate-send-button:active,
+            .cleanSlate-queue-button:active {
                 background: color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
             }
 
