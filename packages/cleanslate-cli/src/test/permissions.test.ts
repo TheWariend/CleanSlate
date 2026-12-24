@@ -58,8 +58,8 @@ test('a worker in its own worktree may only treat that folder as its project', (
 	const action = (command: string) => new CliPermissionPolicy('default', store)
 		.decideCommand({ command, cwd: worktree, rootPath: worktree, toolName: 'execute_command' }, project, true).action;
 	assert.equal(action('npm test'), 'allow');
-	assert.equal(action(`mkdir '${join(worktree, 'src')}'`), 'allow');
-	assert.equal(action(`mkdir '${join(project, 'src')}'`), 'ask');
+	assert.equal(action('mkdir src'), 'allow');
+	assert.equal(action('mkdir ../project/src'), 'ask');
 	assert.equal(action('npm publish'), 'block');
 }));
 
