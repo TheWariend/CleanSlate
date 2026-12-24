@@ -71,7 +71,7 @@ export interface ICleanSlateNodeRuntimeOptions {
 	 * host that forgets to supply a policy fails safe rather than executing
 	 * whatever the model asks for.
 	 */
-	approveCommand?: (request: { command: string; cwd?: string; reason?: string }) => Promise<boolean>;
+	approveCommand?: (request: import('../tools/types.js').ICleanSlateCommandApprovalInput) => Promise<boolean>;
 	/**
 	 * Decides whether a file mutation may run. Defaults to allowing it, which
 	 * matches a host with no approval surface; a host that gates commands

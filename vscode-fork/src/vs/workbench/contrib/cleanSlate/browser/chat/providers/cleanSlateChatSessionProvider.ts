@@ -36,6 +36,8 @@ import {
     loadCleanSlateDeletedSessionIds,
     rememberCleanSlateDeletedSessionId
 } from './cleanSlateChatDeletionStore.js';
+import type { CleanSlateCommandRuleEffect } from '@cleanslate/sdk/agent/cleanSlateCommandPermissions.js';
+import type { ICleanSlateCommandRuleSource } from '../renderers/cleanSlateEditModeSelectorRenderer.js';
 import type { ICleanSlateCommandApprovalRequest } from '../../core/cleanSlateCommandApprovalService.js';
 import { ICleanSlateCommandApprovalService } from '../../core/cleanSlateCommandApprovalService.js';
 import {
@@ -1573,12 +1575,19 @@ export class CleanSlateChatSessionProvider extends Disposable {
             this.hostedApprovals.set(request.id, update.session.id);
             // The approval promise belongs to this view only. Detaching the view
             // leaves the host's pending decision intact for the next subscriber.
-            void this.commandApprovalService.requestApproval(request).then(approved => {
+            let rememberRule: CleanSlateCommandRuleEffect | undefined;
+            void this.commandApprovalService.requestApproval({ ...request, onRemember: effect => { rememberRule = effect; } }).then(async approved => {
                 if (!this.hostedApprovals.delete(request.id)) { return; }
-                return this.cleanSlateMainService.publishThreadSession({
+                await this.cleanSlateMainService.publishThreadSession({
                     originId: this.providerId, session: update.session,
-                    request: approved ? 'approve' : 'reject', approvalId: request.id
+                    request: approved ? 'approve' : 'reject', approvalId: request.id, rememberRule
                 });
+                if (rememberRule) {
+                    const saved = await this.cleanSlateMainService.commandRules({ root: update.session.projectRoot || update.session.workDir || '' }).catch(() => undefined);
+                    if (!saved || !request.suggestedRules?.every(rule => saved[rememberRule!].includes(rule))) {
+                        this.notificationService.warn('Your answer was used this time, but the rule for this project could not be saved.');
+                    }
+                }
             }).catch(error => console.warn('[CleanSlate] Failed to resolve hosted approval:', error));
         }
     }
@@ -1610,6 +1619,21 @@ export class CleanSlateChatSessionProvider extends Disposable {
         this.commandApprovalService.reject(blockId);
         this.persistSession(this.activeSession);
         this._onDidChangeState.fire();
+    }
+
+    rememberCommand(blockId: string, effect: CleanSlateCommandRuleEffect): void {
+        this.commandApprovalService.remember(blockId, effect);
+        this.persistSession(this.activeSession);
+        this._onDidChangeState.fire();
+    }
+
+    /** The saved command rules of the project that is active now, even if another chat opens later. */
+    commandRules(): ICleanSlateCommandRuleSource {
+        const root = this.activeSession.projectRoot || this.activeSession.workDir || '';
+        return {
+            list: () => this.cleanSlateMainService.commandRules({ root }),
+            remove: (effect, rule) => this.cleanSlateMainService.commandRules({ root, change: { action: 'remove', effect, rules: [rule] } })
+        };
     }
 
     hasPendingCommandApproval(): boolean {

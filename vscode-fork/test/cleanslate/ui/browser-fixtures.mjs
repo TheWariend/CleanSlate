@@ -33,7 +33,7 @@ export function mountComposer(compact = false) {
 		compact, workspaceName: 'QA project', onWorkspaceSelector: record('workspace'),
 		mountPanels(parent) {
 			qa.command = new CleanSlateCommandApprovalView(parent, {
-				focusInput: () => composer?.focus(), onApprove: record('approve'), onApproveForSession: record('approveSession'), onCancel: record('cancel'), onDidChange() {},
+				focusInput: () => composer?.focus(), onApprove: record('approve'), onApproveForSession: record('approveSession'), onRemember: (id, effect) => record('remember')(effect), onCancel: record('cancel'), onDidChange() {},
 			});
 			qa.plan = new CleanSlatePlanApprovalView(parent, {
 				getInputValue: () => composer?.getValue() ?? '', focusInput: () => composer?.focus(), onApprove: record('planApprove'), onRevise: record('planRevise'), onDidChange() {},
@@ -55,6 +55,21 @@ export function mountComposer(compact = false) {
 	qa.composer = composer;
 	qa.edits = new CleanSlatePendingEditsBarView(root, new CleanSlatePendingEditsRenderer({ read: () => [] }), record('acceptAll'), record('rejectAll'));
 	qa.uri = URI;
+	return qa;
+}
+
+export async function mountApprovalModes(editMode = 'accept-edits') {
+	const { CleanSlateEditModeSelectorRenderer } = await import('/vs/workbench/contrib/cleanSlate/browser/chat/renderers/cleanSlateEditModeSelectorRenderer.js');
+	await mountComposer();
+	qa.rules = { allow: ['npm test', 'npm run lint *'], block: ['git push'] };
+	const source = {
+		list: async () => qa.rules,
+		remove: async (effect, rule) => { qa.rules = { ...qa.rules, [effect]: qa.rules[effect].filter(saved => saved !== rule) }; return qa.rules; },
+	};
+	const settings = { getState: () => ({ editMode }), updateEditMode: async mode => { editMode = mode; record('saveMode')(mode); } };
+	const selector = new CleanSlateEditModeSelectorRenderer(settings, () => source);
+	const chip = document.querySelector('.cleanSlate-edit-mode-chip');
+	chip.addEventListener('click', () => selector.toggle(document.getElementById('fixture'), chip));
 	return qa;
 }
 

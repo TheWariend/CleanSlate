@@ -31,6 +31,18 @@ export interface CleanSlateFileReadBudgetContext {
     availableInputTokens: number;
 }
 
+/** What a tool wants to run, before the host decides whether it may. */
+export interface ICleanSlateCommandApprovalInput {
+    command: string;
+    cwd?: string;
+    /** The agent's own explanation. Never used to decide. */
+    reason?: string;
+    toolName?: string;
+    toolCallId?: string;
+    /** Called when a saved rule refuses the command, so the agent is not told a person did. */
+    onBlocked?: (reason: string) => void;
+}
+
 export interface CleanSlateToolContext {
     surface: CleanSlateToolSurface;
     sessionId?: string;
@@ -72,7 +84,7 @@ export interface CleanSlateToolContext {
     recentFocusLines?: Map<string, Set<number>>;
     readFileState?: Map<string, CleanSlateReadFileState>;
     fileReadBudget?: CleanSlateFileReadBudgetContext;
-    requestCommandApproval: (request: { command: string; cwd?: string; reason?: string; toolName?: string; toolCallId?: string }) => Promise<boolean>;
+    requestCommandApproval: (request: ICleanSlateCommandApprovalInput) => Promise<boolean>;
     /**
      * Asks a person to approve a file mutation. Absent on hosts with no
      * approval surface (CLI, tests), where mutations proceed as before.

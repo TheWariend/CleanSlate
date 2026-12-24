@@ -44,7 +44,7 @@ export function isCleanSlateReasoningLevel(value: unknown): value is CleanSlateR
     return typeof value === 'string' && (CLEANSLATE_REASONING_LEVELS as readonly string[]).includes(value);
 }
 
-export const CLEANSLATE_EDIT_MODES = ['manual', 'accept-edits', 'auto'] as const;
+export const CLEANSLATE_EDIT_MODES = ['manual', 'accept-edits', 'auto', 'full'] as const;
 
 export type CleanSlateEditMode = typeof CLEANSLATE_EDIT_MODES[number];
 
@@ -53,15 +53,22 @@ export function formatCleanSlateEditMode(mode: CleanSlateEditMode): string {
         case 'manual': return 'Manual';
         case 'accept-edits': return 'Accept edits';
         case 'auto': return 'Auto';
+        case 'full': return 'Full access';
     }
 }
 
 export function getCleanSlateEditModeDescription(mode: CleanSlateEditMode): string {
     switch (mode) {
-        case 'manual': return 'Approve every file edit and command';
-        case 'accept-edits': return 'Apply file edits automatically, approve commands';
-        case 'auto': return 'Apply file edits and commands automatically';
+        case 'manual': return 'Approve file edits and commands that do more than read';
+        case 'accept-edits': return 'Apply file edits automatically, ask before commands that do more than read';
+        case 'full': return 'Run commands without asking, except ones your block rules stop or cannot check';
+        case 'auto': return 'Apply file edits and run everyday project commands, ask before risky or unknown ones';
     }
+}
+
+/** How much an edit mode lets commands do without a person. */
+export function getCleanSlateCommandMode(mode: CleanSlateEditMode | undefined): import('../agent/cleanSlateCommandPermissions.js').CleanSlateCommandMode {
+    return mode === 'full' ? 'full' : mode === 'auto' ? 'auto' : 'ask';
 }
 
 export function isCleanSlateEditMode(value: unknown): value is CleanSlateEditMode {
@@ -388,6 +395,8 @@ export interface ICleanSlateThreadSessionUpdate {
     readonly steeringMessageId?: string;
     readonly childAgentId?: string;
     readonly approvalId?: string;
+    /** Also save the answer as a rule for this project. */
+    readonly rememberRule?: import('../agent/cleanSlateCommandPermissions.js').CleanSlateCommandRuleEffect;
     readonly surface?: 'ide' | 'agentManager';
 }
 
@@ -404,6 +413,10 @@ export interface ICleanSlateHostedApproval {
     readonly kind?: 'command' | 'edit';
     /** Files an edit approval would change, so the prompt can name them. */
     readonly paths?: readonly string[];
+    /** Why a person is being asked. Written by CleanSlate, unlike `reason`. */
+    readonly explanation?: string;
+    /** Rules that would be saved if the person asks to remember the answer. */
+    readonly suggestedRules?: readonly string[];
 }
 
 export interface ICleanSlateHostedArtifact {

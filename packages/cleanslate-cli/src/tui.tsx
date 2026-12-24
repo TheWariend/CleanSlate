@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Box, type DOMElement, measureElement, Static, Text, useApp, useInput, useStdout } from 'ink';
 import {
+	CleanSlateCommandRuleStore,
 	CleanSlateNodeAgentRuntime,
 	createNodeProviderConfiguration
 } from '@cleanslate/sdk/node';
@@ -30,7 +31,8 @@ import {
 	parseCliDiffFile
 } from './workspaceReview.js';
 import { createEditPreview, ICliEditPreview } from './editPreview.js';
-import { CliPermissionMode, CliPermissionPolicy } from './permissions.js';
+import { isCleanSlateProtectedPath } from '@cleanslate/sdk';
+import { CliPermissionMode, CliPermissionPolicy, runRulesCommand, type ICliCommandApproval } from './permissions.js';
 import { getCleanSlateWorkspaceStorageHome } from './config.js';
 import { nextPromptAnchor, promptAnchorFitsViewport, promptAnchorMinHeight, settlePromptAnchor, wrappedRowCount, type IPromptAnchor } from './promptAnchor.js';
 import { clearInteractiveScreen, eraseVisibleRows, isTerminalMouseEvent, terminalMouseEvent, terminalMouseWheelDirection } from './terminalScreen.js';
@@ -60,14 +62,8 @@ interface ITuiProps {
 	onRequestSetup?: (provider?: CliProvider, forceCredential?: boolean) => void;
 }
 
-interface IApprovalRequest {
-	command: string;
-	cwd?: string;
-	reason?: string;
-}
-
 interface IPendingApproval {
-	request: IApprovalRequest;
+	request: ICliCommandApproval;
 }
 
 interface IPendingEditApproval {
@@ -182,7 +178,7 @@ export interface ICommandPaletteItem {
 
 const COMMAND_PALETTE_ITEMS: readonly ICommandPaletteItem[] = [
 	{ id: '/plan', label: 'Plan mode', description: 'Turn planning mode on' },
-	{ id: '/auto', label: 'Auto', description: 'Apply edits and run commands automatically' },
+	{ id: '/auto', label: 'Auto', description: 'Apply edits and run everyday project commands' },
 	{ id: '/manual', label: 'Manual approval', description: 'Review and approve each file edit' },
 	{ id: '/fix', label: 'Fix', description: 'Fix bugs and root causes', requiresArguments: true },
 	{ id: '/explain', label: 'Explain', description: 'Explain relevant code', requiresArguments: true },
@@ -200,6 +196,7 @@ const COMMAND_PALETTE_ITEMS: readonly ICommandPaletteItem[] = [
 	{ id: '/provider reset', label: 'Reset provider', description: 'Clear the active provider configuration' },
 	{ id: '/reasoning', label: 'Reasoning', description: 'Choose reasoning effort' },
 	{ id: '/permissions', label: 'Permissions', description: 'Choose read-only, default, or full mode' },
+	{ id: '/rules', label: 'Command rules', description: 'List, allow, block or remove commands for this project' },
 	{ id: '/new', label: 'New session', description: 'Start a clean session' },
 	{ id: '/sessions', label: 'Sessions', description: 'Browse saved sessions' },
 	{ id: '/workers', label: 'Workers', description: 'Inspect background workers and their output' },
@@ -1098,41 +1095,73 @@ function DiffViewer(props: {
 	);
 }
 
+type CommandApprovalChoice = 'once' | 'session' | 'project' | 'deny' | 'block';
+
+/** The answers offered for a command. Project rules only appear when one can describe it. */
+export function commandApprovalOptions(request: ICliCommandApproval): readonly { key: string; label: string; choice: CommandApprovalChoice; color: string }[] {
+	const canRemember = !!request.suggestedRules?.length;
+	return [
+		{ key: 'y', label: 'once', choice: 'once', color: COLORS.success },
+		{ key: 'a', label: 'this session', choice: 'session', color: COLORS.accent },
+		...(canRemember ? [{ key: 'p', label: 'this project', choice: 'project' as const, color: COLORS.accent }] : []),
+		{ key: 'n', label: 'deny', choice: 'deny', color: COLORS.danger },
+		...(canRemember ? [{ key: 'b', label: 'always block', choice: 'block' as const, color: COLORS.danger }] : [])
+	];
+}
+
+function sessionCommandKey(request: { command: string; cwd?: string }): string {
+	return `${request.cwd ?? ''}\n${request.command}`;
+}
+
+/** Whether an edit restores a history entry without naming the file. */
+export function restoresUnknownFile(input: unknown): boolean {
+	const { historyEntryId, path } = (input ?? {}) as { historyEntryId?: unknown; path?: unknown };
+	return !!historyEntryId && !path;
+}
+
+/** Whether an edit names a file that could change later permissions, wherever the tool puts the path. */
+export function editsProtectedPath(input: unknown): boolean {
+	if (!input || typeof input !== 'object') { return false; }
+	return Object.entries(input).some(([key, value]) => typeof value === 'string'
+		? /path|file/i.test(key) && isCleanSlateProtectedPath(value)
+		: editsProtectedPath(value));
+}
+
 function ApprovalBox({ approval, decide, topRow, isTyping }: {
 	approval: IPendingApproval;
 	isTyping: () => boolean;
-	decide: (approved: boolean, session?: boolean) => void;
+	decide: (choice: CommandApprovalChoice) => void;
 	topRow: number;
 }) {
+	const options = commandApprovalOptions(approval.request);
 	useInput((input, key) => {
 		const mouse = terminalMouseEvent(input);
-		const optionRow = topRow + 4 + (approval.request.reason ? 1 : 0);
+		const optionRow = topRow + 4 + (approval.request.reason ? 1 : 0) + (approval.request.explanation ? 1 : 0);
 		if (!mouse && isTyping()) {
 			return;
 		}
 		if (mouse?.action === 'press' && mouse.button === 0 && mouse.y === optionRow) {
-			if (mouse.x < 14) {
-				decide(true);
-			} else if (mouse.x < 48) {
-				decide(true, true);
-			} else {
-				decide(false);
-			}
-		} else if (input === 'y' || key.return) {
-			decide(true);
-		} else if (input === 'a') {
-			decide(true, true);
-		} else if (input === 'n' || key.escape) {
-			decide(false);
+			// The border and padding take the first two columns.
+			let end = 3;
+			const clicked = mouse.x < end ? undefined : options.find(option => mouse.x < (end += option.key.length + option.label.length + 5));
+			if (clicked) { decide(clicked.choice); }
+		} else if (key.return) {
+			decide('once');
+		} else if (key.escape) {
+			decide('deny');
+		} else {
+			const pressed = options.find(option => option.key === input);
+			if (pressed) { decide(pressed.choice); }
 		}
 	});
 	return (
 		<Box borderStyle="round" borderColor={COLORS.warning} flexDirection="column" paddingX={1} marginTop={1}>
 			<Text color={COLORS.warning} bold>Command approval</Text>
 			{approval.request.reason && <Text>{approval.request.reason}</Text>}
+			{approval.request.explanation && <Text>Why CleanSlate asks: {approval.request.explanation}</Text>}
 			<Text color={COLORS.muted}>{approval.request.cwd}</Text>
 			<Text bold>{approval.request.command}</Text>
-			<Text><Text color={COLORS.success}>[y]</Text> once  <Text color={COLORS.accent}>[a]</Text> allow commands this session  <Text color={COLORS.danger}>[n]</Text> deny</Text>
+			<Text>{options.map(option => <Text key={option.key}><Text color={option.color}>[{option.key}]</Text> {option.label}  </Text>)}</Text>
 		</Box>
 	);
 }
@@ -1386,8 +1415,8 @@ function ProviderPicker({ current, getModel, reset = false, onSelect, onCancel }
 
 const PERMISSION_OPTIONS: ReadonlyArray<{ mode: CliPermissionMode; description: string }> = [
 	{ mode: 'read-only', description: 'inspect without changing files or running commands' },
-	{ mode: 'default', description: 'ask before commands and edits' },
-	{ mode: 'full', description: 'allow commands and edits for this session' }
+	{ mode: 'default', description: 'ask before edits and commands that do more than read' },
+	{ mode: 'full', description: 'allow every command and edit, except ones you blocked' }
 ];
 
 function PermissionPicker({ current, onSelect, onCancel }: {
@@ -1474,7 +1503,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	const [approval, setApproval] = useState<IPendingApproval | undefined>();
 	const [editApproval, setEditApproval] = useState<IPendingEditApproval | undefined>();
 	const approvalQueue = useMemo(() => new ApprovalQueue<
-		{ kind: 'command'; request: IApprovalRequest } |
+		{ kind: 'command'; request: ICliCommandApproval } |
 		{ kind: 'edit'; request: IPendingEditApproval['request']; preview?: ICliEditPreview }
 	>(pending => {
 		setApproval(pending?.kind === 'command' ? { request: pending.request } : undefined);
@@ -1482,8 +1511,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	}), []);
 	const [modelTermination, setModelTermination] = useState<IModelTerminationNotice | undefined>();
 	const [planApproval, setPlanApproval] = useState<IPlanApprovalNotice | undefined>();
-	const [allowCommandsForSession, setAllowCommandsForSession] = useState(false);
-	const allowCommandsRef = useRef(false);
+	const sessionCommandsRef = useRef(new Set<string>());
 	const [showSessions, setShowSessions] = useState(false);
 	const [showProviders, setShowProviders] = useState(false);
 	const [resetProviderSelection, setResetProviderSelection] = useState(false);
@@ -1694,7 +1722,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 				if (runtimeRef.current?.getSessionSnapshot().task?.awaitingApproval) {
 					return false;
 				}
-				if (modeRef.current === 'auto') {
+				if (modeRef.current === 'auto' && (activePermissionMode === 'full' || (!editsProtectedPath(request.input) && !restoresUnknownFile(request.input)))) {
 					return true;
 				}
 				if (modeRef.current === 'planning') {
@@ -1714,10 +1742,18 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 				}, abortRef.current?.signal);
 			},
 			approveCommand: request => {
-				if (permissionPolicy.allowsCommandWithoutPrompt() || allowCommandsRef.current) {
+				const decision = permissionPolicy.decideCommand(request, args.cwd, modeRef.current === 'auto');
+				if (decision.action === 'block') {
+					request.onBlocked?.(decision.reason);
+					return Promise.resolve(false);
+				}
+				if (decision.action === 'allow' || sessionCommandsRef.current.has(sessionCommandKey(request))) {
 					return Promise.resolve(true);
 				}
-				return approvalQueue.request({ kind: 'command', request }, abortRef.current?.signal);
+				return approvalQueue.request({
+					kind: 'command',
+					request: { ...request, explanation: decision.reason, suggestedRules: decision.suggestedRules }
+				}, abortRef.current?.signal);
 			},
 			onProgress: event => {
 				if (event.agentId) { return; }
@@ -1748,12 +1784,19 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		return () => { approvalQueue.cancel(); runtimeRef.current?.dispose(); };
 	}, []);
 
-	const decideApproval = (approved: boolean, forSession = false) => {
-		if (forSession && approved) {
-			allowCommandsRef.current = true;
-			setAllowCommandsForSession(true);
+	const decideApproval = (choice: CommandApprovalChoice) => {
+		const request = approval?.request;
+		if (choice === 'session' && request) {
+			sessionCommandsRef.current.add(sessionCommandKey(request));
 		}
-		approvalQueue.decide(approved);
+		if ((choice === 'project' || choice === 'block') && request?.suggestedRules?.length) {
+			try {
+				new CleanSlateCommandRuleStore().save(args.cwd, choice === 'project' ? 'allow' : 'block', request.suggestedRules);
+			} catch (error) {
+				append(transcriptEntry('error', error instanceof Error ? error.message : String(error)));
+			}
+		}
+		approvalQueue.decide(choice !== 'deny' && choice !== 'block');
 	};
 
 	const decideEditApproval = (approved: boolean, forSession = false) => {
@@ -1963,8 +2006,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		setExpandedTools(new Set());
 		setSelectedToolItemId(undefined);
 		setShowSessions(false);
-		setAllowCommandsForSession(false);
-		allowCommandsRef.current = false;
+		sessionCommandsRef.current.clear();
 		createRuntime(next);
 		setStatus('resumed');
 	};
@@ -2000,8 +2042,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		setShowPermissions(false);
 		setPermissionMode(requested);
 		selectInteractiveMode(executionInteractiveMode(requested));
-		setAllowCommandsForSession(false);
-		allowCommandsRef.current = false;
+		sessionCommandsRef.current.clear();
 		args.permissionMode = requested;
 		args.permissionSpecified = true;
 		createRuntime(sessionRef.current, requested);
@@ -2189,7 +2230,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			return;
 		}
 		if (value === '/help') {
-			append(transcriptEntry('system', '/setup · /new · /sessions · /resume <id> · /models · /model <id> · /provider <name> <model> · /provider reset · /reasoning <level> · /plan · /auto · /manual · shift+tab mode · /permissions read-only|default|full · /context · /changes · /diff · /details · /usage · /memory on|off|status|dashboard|online|online-off|online-delete|delete · /doctor · /logout · /clear · /exit'));
+			append(transcriptEntry('system', '/setup · /new · /sessions · /resume <id> · /models · /model <id> · /provider <name> <model> · /provider reset · /reasoning <level> · /plan · /auto · /manual · shift+tab mode · /permissions read-only|default|full · /rules allow|block|remove <command> · /context · /changes · /diff · /details · /usage · /memory on|off|status|dashboard|online|online-off|online-delete|delete · /doctor · /logout · /clear · /exit'));
 			return;
 		}
 		if (value === '/details') {
@@ -2273,6 +2314,14 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			}
 			return;
 		}
+		if (value === '/rules' || value.startsWith('/rules ')) {
+			try {
+				append(transcriptEntry('system', runRulesCommand(value.slice('/rules'.length), args.cwd)));
+			} catch (error) {
+				append(transcriptEntry('error', error instanceof Error ? error.message : String(error)));
+			}
+			return;
+		}
 		if (value === '/permissions') {
 			setShowPermissions(true);
 			return;
@@ -2298,7 +2347,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		}
 		if (value === '/auto' || value === '/accept-edits') {
 			selectInteractiveMode('auto');
-			append(transcriptEntry('system', 'Auto mode enabled. File edits and commands may run without asking when permissions allow it.'));
+			append(transcriptEntry('system', 'Auto mode enabled. File edits and everyday project commands run without asking. Risky or unknown commands still ask.'));
 			return;
 		}
 		if (value === '/manual') {
@@ -2585,7 +2634,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	const contentWidth = Math.max(8, viewportColumns - 2);
 	const editPreviewRows = Math.max(3, Math.min(14, viewportRows - 16));
 	const overlayRows = approval
-		? 7
+		? 8
 		: editApproval
 			? editPreviewRows + 8
 			: planApproval
@@ -2666,10 +2715,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		input,
 		contextDefaults.contextWindowTokens
 	).percentage;
-	const contextStatus = [
-		`context ${Math.round(contextUsage)}%`,
-		allowCommandsForSession ? 'commands allowed' : ''
-	].filter(Boolean).join(' · ');
+	const contextStatus = `context ${Math.round(contextUsage)}%`;
 	const headerModeLabel = formatHeaderModeLabel(mode);
 	// Rows left on the start screen between its hints and the model line. An open overlay needs
 	// that space, so the logo steps aside for it.

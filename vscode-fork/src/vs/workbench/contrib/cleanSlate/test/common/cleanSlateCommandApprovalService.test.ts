@@ -87,4 +87,23 @@ suite('CleanSlateCommandApprovalService', () => {
 		assert.strictEqual(await sessionB, false);
 		service.dispose();
 	});
+
+	test('saves a rule only when the request offered one', async () => {
+		const service = new CleanSlateCommandApprovalService();
+		const saved: string[] = [];
+		const onRemember = (effect: string) => { saved.push(effect); };
+		const allowed = service.requestApproval({ id: 'allow', command: 'npm test', suggestedRules: ['npm test'], onRemember });
+		assert.strictEqual(service.remember('allow', 'allow'), true);
+		assert.strictEqual(await allowed, true);
+		const blocked = service.requestApproval({ id: 'block', command: 'git push', suggestedRules: ['git push'], onRemember });
+		assert.strictEqual(service.remember('block', 'block'), true);
+		assert.strictEqual(await blocked, false);
+		assert.deepStrictEqual(saved, ['allow', 'block']);
+
+		const plain = service.requestApproval({ id: 'plain', command: 'make $(x)', suggestedRules: [], onRemember });
+		assert.strictEqual(service.remember('plain', 'allow'), true);
+		assert.strictEqual(await plain, true);
+		assert.strictEqual(saved.length, 2);
+		service.dispose();
+	});
 });

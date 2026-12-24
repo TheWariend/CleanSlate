@@ -34,6 +34,10 @@ import {
 } from '@cleanslate/sdk/agent/cleanSlateRuntimePromptBuilder.js';
 import { CleanSlateThreadService } from '@cleanslate/sdk/services/cleanSlateThreadService.js';
 import { CleanSlateReadFileState, CleanSlateTool, CleanSlateToolContext, CleanSlateToolSurface, ALL_TOOLS } from '@cleanslate/sdk/services/cleanSlateTools.js';
+import { decideCleanSlateCommand, NO_CLEANSLATE_COMMAND_RULES, type CleanSlateCommandRuleEffect } from '@cleanslate/sdk/agent/cleanSlateCommandPermissions.js';
+import { getCleanSlateCommandMode } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
+import type { ICleanSlateCommandApprovalInput } from '@cleanslate/sdk/tools/types.js';
+import { isWindows } from '../../../../../base/common/platform.js';
 import { AgentDefinition } from '@cleanslate/sdk/composer/registry/agentSchema.js';
 import { AsyncQueue, CleanSlateStreamPart, IExecutionLoopSettings } from '@cleanslate/sdk/agent/cleanSlateAgentTypes.js';
 import { CleanSlateVisibleText } from '@cleanslate/sdk/agent/cleanSlateVisibleText.js';
@@ -197,15 +201,7 @@ export class CleanSlateAgent {
             recentFocusLines: this.recentFocusLines,
             readFileState: this.readFileState,
 			agentCoordinator: this.agentCoordinator,
-            requestCommandApproval: async (req: { command: string; cwd?: string; reason?: string; toolName?: string; toolCallId?: string }) => {
-                if (this.shouldAutoApproveCommand()) {
-                    return true;
-                }
-                return this.commandApprovalService.requestApproval({
-                    ...req,
-                    sessionId: this.sessionId
-                });
-            }
+            requestCommandApproval: request => this.approveCommand(request)
         };
 
         this.contextHelper = new CleanSlateAgentContextHelper(
@@ -310,11 +306,41 @@ export class CleanSlateAgent {
     }
 
     /**
-     * The approval-mode chip ('auto') promises that file edits AND commands run
-     * without prompts, so command/MCP approval requests resolve immediately.
+     * Applies the approval mode and the project's saved rules, and asks a
+     * person only when they do not settle the command.
      */
-    private shouldAutoApproveCommand(): boolean {
-        return this.configService.getConfiguration().editMode === 'auto';
+    private async approveCommand({ onBlocked, ...request }: ICleanSlateCommandApprovalInput): Promise<boolean> {
+        const roots = this.workspaceContextService.getWorkspace().folders.map(folder => folder.uri.fsPath);
+        // Answers belong to the folder the command runs in. Block rules of every folder apply.
+        const root = (request.cwd ? this.workspaceContextService.getWorkspaceFolder(URI.file(request.cwd))?.uri.fsPath : undefined) ?? roots.at(0);
+        const saved = await Promise.all(roots.map(folder => this.cleanSlateMainService.commandRules({ root: folder })
+            .catch(() => ({ ...NO_CLEANSLATE_COMMAND_RULES, unreadable: true }))));
+        const decision = decideCleanSlateCommand(request, {
+            mode: getCleanSlateCommandMode(this.configService.getConfiguration().editMode),
+            rules: {
+                allow: root ? saved[roots.indexOf(root)].allow : [],
+                block: saved.flatMap(rules => rules.block),
+                unreadable: saved.some(rules => rules.unreadable)
+            },
+            roots, platform: isWindows ? 'win32' : 'posix'
+        });
+        if (decision.action === 'block') {
+            onBlocked?.(decision.reason);
+            return false;
+        }
+        if (decision.action === 'allow') {
+            return true;
+        }
+        let remember: CleanSlateCommandRuleEffect | undefined;
+        const approved = await this.commandApprovalService.requestApproval({
+            ...request, sessionId: this.sessionId, explanation: decision.reason, suggestedRules: decision.suggestedRules,
+            onRemember: root ? effect => { remember = effect; } : undefined
+        });
+        if (remember && root) {
+            await this.cleanSlateMainService.commandRules({ root, change: { action: 'save', effect: remember, rules: decision.suggestedRules } })
+                .catch(error => console.warn('[CleanSlateAgent] Unable to save a command rule:', error));
+        }
+        return approved;
     }
 
 	public getRuntimeSnapshot(): ICleanSlateAgentRuntimeSnapshot | undefined {
@@ -1310,17 +1336,11 @@ export class CleanSlateAgent {
         const toolPromise = tool.run(safeInput, {
             ...this.toolContext,
             signal,
-            requestCommandApproval: async (req) => {
-                if (this.shouldAutoApproveCommand()) {
-                    return true;
-                }
-                return this.commandApprovalService.requestApproval({
-                    ...req,
-                    sessionId: this.sessionId,
-                    toolName: req.toolName || toolName,
-                    toolCallId: req.toolCallId || toolCallId
-                });
-            },
+            requestCommandApproval: request => this.approveCommand({
+                ...request,
+                toolName: request.toolName || toolName,
+                toolCallId: request.toolCallId || toolCallId
+            }),
             onProgress: (p) => queue.push({ type: 'tool_progress', toolName, progress: p, toolCallId })
         }).then(result => {
             if (result?.success === false) {

@@ -7,8 +7,12 @@ import { randomUUID } from 'crypto';
 import { basename, isAbsolute, resolve } from 'path';
 import type { CleanSlateStreamPart } from '../agent/cleanSlateAgentTypes.js';
 import { getCleanSlatePluginToolLabel } from '../protocol/cleanSlatePluginTools.js';
+import { decideCleanSlateCommand, NO_CLEANSLATE_COMMAND_RULES, type CleanSlateCommandRuleEffect, type ICleanSlateCommandRules } from '../agent/cleanSlateCommandPermissions.js';
+import { isCleanSlateProtectedPath } from '../agent/cleanSlateCommandRisk.js';
+import type { ICleanSlateCommandApprovalInput } from '../tools/types.js';
 import {
 	CLEANSLATE_HOSTED_AGENT_OWNER,
+	getCleanSlateCommandMode,
 	type CleanSlateRunOutcome,
 	type ICleanSlateHostedAgentRunRequest,
 	type ICleanSlateHostedApproval,
@@ -25,14 +29,24 @@ export type HostedAgentRuntime = Pick<CleanSlateNodeAgentRuntime,
 	'run' | 'chat' | 'plan' | 'approvePlan' | 'rejectPlan' | 'resumePendingQuestion' | 'getPendingQuestion' |
 	'getSessionSnapshot' | 'restoreSessionSnapshot' | 'configureRun' | 'dispose'> & Partial<Pick<CleanSlateNodeAgentRuntime, 'cancelChildAgent' | 'steer' | 'cancelSteer'>>;
 
+type IApprovalInput = ICleanSlateCommandApprovalInput & Pick<ICleanSlateHostedApproval, 'kind' | 'paths'>;
+
 export interface IHostedAgentHooks {
-	approveCommand(request: { command: string; cwd?: string; reason?: string }): Promise<boolean>;
+	approveCommand(request: ICleanSlateCommandApprovalInput): Promise<boolean>;
 	/** Asks a person to approve a file mutation, not just a command. */
 	approveToolEdit(request: { description: string; reason?: string; paths?: readonly string[] }): Promise<boolean>;
 	getImages(): readonly string[];
 	onArtifact(artifact: ICleanSlateHostedArtifact): void;
 	onAgentEvent(event: ICleanSlateChildAgentEvent): void;
 	onBrowserState(state: { viewId: string; url: string; title: string }): void;
+}
+
+/** Where the host keeps the command rules a person saved. */
+export interface ICleanSlateHostedCommandRules {
+	/** The project folder of a run, or undefined for a chat without a project. */
+	getRoot(request: ICleanSlateHostedAgentRunRequest): string | undefined;
+	read(root: string): ICleanSlateCommandRules;
+	save(root: string, effect: CleanSlateCommandRuleEffect, rules: readonly string[]): void;
 }
 
 interface IHostedEntry {
@@ -70,7 +84,8 @@ export class CleanSlateHostedAgentRuntime {
 
 	constructor(
 		private readonly createRuntime: (request: ICleanSlateHostedAgentRunRequest, hooks: IHostedAgentHooks) => HostedAgentRuntime,
-		private readonly onUpdate: (update: ICleanSlateThreadSessionUpdate) => void
+		private readonly onUpdate: (update: ICleanSlateThreadSessionUpdate) => void,
+		private readonly commandRules?: ICleanSlateHostedCommandRules
 	) { }
 
 	/** Separate host entry point so a stale process cannot silently execute Chat as an agent. */
@@ -216,7 +231,13 @@ export class CleanSlateHostedAgentRuntime {
 			const approval = entry.approvals.get(update.approvalId);
 			if (approval) {
 				entry.approvals.delete(update.approvalId);
+				// The answer counts even when saving it as a rule fails.
 				approval.resolve(update.request === 'approve');
+				// Only rules this host suggested are saved, never text from the view.
+				const root = this.commandRules?.getRoot(entry.request);
+				if (update.rememberRule && root && approval.request.suggestedRules?.length) {
+					this.commandRules!.save(root, update.rememberRule, approval.request.suggestedRules);
+				}
 			}
 		}
 		this.onUpdate(this.snapshot(entry, update.request === 'sync'));
@@ -335,34 +356,49 @@ export class CleanSlateHostedAgentRuntime {
 		}
 	}
 
-	private requestApproval(sessionId: string, command: { command: string; cwd?: string; reason?: string; kind?: 'command' | 'edit'; paths?: readonly string[] }): Promise<boolean> {
+	private requestApproval(sessionId: string, { onBlocked, ...command }: IApprovalInput): Promise<boolean> {
 		const entry = this.entries.get(sessionId);
 		if (!entry || entry.controller.signal.aborted) {
 			return Promise.resolve(false);
 		}
 		const scheduled = entry.request.scheduledRun;
+		const mode = getCleanSlateCommandMode(entry.request.configuration.editMode);
 		if (command.kind === 'edit') {
 			// A file edit only asks when the run is a scheduled occurrence whose
 			// owner chose "Ask for approvals". An interactive chat keeps the
 			// behaviour it has outside the scheduler: "Accept edits" applies
 			// edits without a prompt, so asking here would stall every chat.
 			if (!scheduled) {
-				return Promise.resolve(true);
+				// Edits here would let a later harmless-looking command run code.
+				const explanation = !command.paths?.length ? 'The file this changes is not known yet.'
+					: command.paths.some(isCleanSlateProtectedPath) ? 'Changes files that control Git or permissions.' : undefined;
+				return mode !== 'full' && explanation
+					? this.enqueueApproval(entry, sessionId, { ...command, explanation })
+					: Promise.resolve(true);
 			}
 			// A scheduled run whose mode is unknown is treated as the strictest
 			// mode rather than as permission to write.
 			return scheduled.permissionMode === 'full' ? Promise.resolve(true) : this.enqueueApproval(entry, sessionId, command);
 		}
-		// Only an explicit `auto` edit mode approves a command without a
-		// person. A scheduled run never reaches this branch unless its owner
-		// chose it.
-		if (entry.request.configuration.editMode === 'auto') {
-			return Promise.resolve(true);
+		// The run request decides the mode, so a scheduled run only reaches
+		// `full` when its owner chose it.
+		const project = this.commandRules?.getRoot(entry.request);
+		const root = project ?? command.cwd;
+		const decision = decideCleanSlateCommand(command, {
+			mode, roots: root ? [root] : [],
+			rules: project ? this.commandRules!.read(project) : NO_CLEANSLATE_COMMAND_RULES,
+			platform: process.platform === 'win32' ? 'win32' : 'posix'
+		});
+		if (decision.action === 'block') {
+			onBlocked?.(decision.reason);
+			return Promise.resolve(false);
 		}
-		return this.enqueueApproval(entry, sessionId, command);
+		return decision.action === 'allow' ? Promise.resolve(true) : this.enqueueApproval(entry, sessionId, {
+			...command, explanation: decision.reason, suggestedRules: project ? decision.suggestedRules : []
+		});
 	}
 
-	private enqueueApproval(entry: IHostedEntry, sessionId: string, command: { command: string; cwd?: string; reason?: string; kind?: 'command' | 'edit'; paths?: readonly string[] }): Promise<boolean> {
+	private enqueueApproval(entry: IHostedEntry, sessionId: string, command: Omit<IApprovalInput, 'onBlocked'> & Pick<ICleanSlateHostedApproval, 'explanation' | 'suggestedRules'>): Promise<boolean> {
 		return new Promise(resolve => {
 			const request = { ...command, id: randomUUID(), sessionId, createdAt: Date.now() };
 			entry.approvals.set(request.id, { request, resolve });
