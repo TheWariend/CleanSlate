@@ -189,7 +189,7 @@ test('rules are saved per project, privately, and survive a new process', () => 
 		const reopened = new CleanSlateCommandRuleStore(join(home, 'state'));
 		assert.deepEqual(reopened.read(first), { allow: ['npm test'], block: ['git push'] });
 		assert.deepEqual(reopened.read(join(home, 'second')), { allow: [], block: [] });
-		if (process.platform !== 'win32') { 
+		if (process.platform !== 'win32') {
 			assert.equal(statSync(store.filePath).mode & 0o777, 0o600);
 			assert.equal(statSync(join(home, 'state')).mode & 0o777, 0o700);
 		}
