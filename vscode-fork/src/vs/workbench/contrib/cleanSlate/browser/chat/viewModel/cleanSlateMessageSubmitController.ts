@@ -128,7 +128,7 @@ export class CleanSlateMessageSubmitController {
 			if (annotations.length > 0) {
 				// The queued message carries their text already.
 				composerView.suppressAnnotationReferences();
-				this.releaseAnnotations(sessionId, browserSurface);
+				this.releaseAnnotations(browserSurface);
 			}
 			return;
 		}
@@ -186,7 +186,7 @@ export class CleanSlateMessageSubmitController {
 			console.error(err);
 		}).finally(() => {
 			if (annotations.length > 0) {
-				this.releaseAnnotations(sessionId, browserSurface);
+				this.releaseAnnotations(browserSurface);
 			}
 			if (this.sidebarViewModel.getActiveSessionId() === sessionId) {
 				this.options.onUpdateTitle();
@@ -194,14 +194,13 @@ export class CleanSlateMessageSubmitController {
 		});
 	}
 
-	private releaseAnnotations(sessionId: string, browserSurface: CleanSlateBrowserSurface): void {
+	private releaseAnnotations(browserSurface: CleanSlateBrowserSurface): void {
 		void this.browserAutomationService.clearAnnotations(browserSurface)
 			.catch(() => undefined)
 			.finally(() => {
-				if (this.sidebarViewModel.getActiveSessionId() === sessionId) {
-					this.options.getComposerView().clearAnnotationSuppression(this.browserAutomationService.listCachedAnnotations(browserSurface));
-					this.options.onAnnotationsChanged();
-				}
+				// Chats share the composer, so this also applies after switching to another one.
+				this.options.getComposerView().clearAnnotationSuppression(this.browserAutomationService.listCachedAnnotations(this.resolveBrowserSurface()));
+				this.options.onAnnotationsChanged();
 			});
 	}
 

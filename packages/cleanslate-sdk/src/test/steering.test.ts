@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { Emitter } from '../core/event.js';
-import { CleanSlateSteeringInbox } from '../agent/cleanSlateSteering.js';
+import { CleanSlateContextBudgetManager } from '../agent/cleanSlateContextBudgetManager.js';
+import { buildSteeringChatMessage, CleanSlateSteeringInbox } from '../agent/cleanSlateSteering.js';
 import { CleanSlateHostedAgentRuntime } from '../node/cleanSlateHostedAgentRuntime.js';
 import { CleanSlateNodeAgentRuntime, createNodeProviderConfiguration } from '../node/cleanSlateNodeAgentRuntime.js';
 import type { ICleanSlateThreadSessionUpdate } from '../protocol/cleanSlateAI.js';
@@ -57,14 +58,29 @@ describe('messages sent to a running agent', () => {
 	test('the inbox hands each message over once, in order, until it is taken back', () => {
 		const inbox = new CleanSlateSteeringInbox();
 		inbox.add({ id: 'a', text: 'first' });
-		inbox.add({ id: 'a', text: 'first again' });
+		inbox.add({ id: 'a', text: 'first, edited' });
 		inbox.add({ id: 'b', text: 'second' });
 		inbox.add({ id: 'c', text: 'third' });
 		inbox.add({ id: 'empty', text: '  ' });
 		assert.equal(inbox.remove('b'), true);
-		assert.deepEqual(inbox.take().map(message => message.text), ['first', 'third']);
+		assert.deepEqual(inbox.take().map(message => message.text), ['first, edited', 'third']);
 		assert.deepEqual(inbox.take(), []);
 		assert.equal(inbox.remove('a'), false);
+	});
+
+	test('shrinking a long run keeps the task and every message sent during it', () => {
+		const filler = 'x'.repeat(4000);
+		const { messages } = new CleanSlateContextBudgetManager().projectMessagesForProvider([
+			{ role: 'system', content: 'Rules' },
+			{ role: 'user', content: `Old question ${filler}` },
+			{ role: 'assistant', content: `Old answer ${filler}` },
+			{ role: 'user', content: '[CONTEXT]\nThe task' },
+			buildSteeringChatMessage({ id: 'a', text: 'Use tabs.' }),
+			{ role: 'assistant', content: `Progress ${filler}` },
+			buildSteeringChatMessage({ id: 'b', text: 'Mention [CONTEXT] in the docs.', images: [IMAGE] })
+		], 1000);
+		assert.equal(mentions(messages, 'Old question'), 0);
+		assert.deepEqual(['The task', 'Use tabs.', 'in the docs.'].map(text => mentions(messages, text)), [1, 1, 1]);
 	});
 
 	for (const mode of ['run', 'chat', 'plan'] as const) {

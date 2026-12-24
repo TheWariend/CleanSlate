@@ -263,8 +263,15 @@ test('messages typed during a run are queued, edited, sent now and removed witho
 	await expectUsable(page.getByRole('button', { name: 'Queue message', exact: true }));
 	await expectUsable(page.getByRole('button', { name: 'Stop generation', exact: true }));
 	await input.press('Enter');
+	await expect.poll(() => page.evaluate(() => qa.events.map(e => e.name))).toEqual(['submit']);
+	// An image alone can be queued too.
+	await input.fill('');
+	await expect(page.getByRole('button', { name: 'Queue message', exact: true })).toBeHidden();
+	await page.evaluate(() => qa.composer.renderImagePreviews(['data:image/gif;base64,R0lGODlhAQABAAAAACw=']));
 	await page.getByRole('button', { name: 'Queue message', exact: true }).click();
 	await expect.poll(() => page.evaluate(() => qa.events.map(e => e.name))).toEqual(['submit', 'submit']);
+	await page.evaluate(() => qa.composer.renderImagePreviews([]));
+	await expect(page.getByRole('button', { name: 'Queue message', exact: true })).toBeHidden();
 
 	const messages = [{ id: 'a', text: 'Also update the docs', sending: false }, { id: 'b', text: `Then ${'run every test '.repeat(30)}`, sending: false }];
 	await page.evaluate(messages => {
@@ -289,6 +296,10 @@ test('messages typed during a run are queued, edited, sent now and removed witho
 	await page.evaluate(() => qa.composer.updateQueuedMessages({ ...queueState, editingId: 'a', messages: queueState.messages.slice(0, 1) }));
 	await expect(editor).toHaveValue('Update the README');
 	await expect(editor).toBeFocused();
+	// Editing another message hands over the text of the open one, so it is saved.
+	await page.evaluate(() => qa.composer.updateQueuedMessages({ ...queueState, editingId: 'a' }));
+	await rows.last().getByRole('button', { name: 'Edit queued message' }).click();
+	await expect.poll(() => page.evaluate(() => qa.events.at(-1))).toEqual({ name: 'editQueued', args: ['chat', 'b', 'Update the README'] });
 	await editor.press('Enter');
 	await expect.poll(() => page.evaluate(() => qa.events.at(-1).name)).toBe('finishEdit');
 	await page.evaluate(() => qa.composer.updateQueuedMessages({ ...queueState, paused: true }));

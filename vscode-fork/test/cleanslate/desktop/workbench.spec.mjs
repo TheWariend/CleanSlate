@@ -1031,14 +1031,17 @@ test('provider setup, streaming, cancellation and provider error recovery work t
 	let hold = false;
 	let reject = false;
 	let requests = 0;
+	let lastBody = '';
 	const server = createServer(async (request, response) => {
-		for await (const _chunk of request) { /* Drain the request body. */ }
+		let body = '';
+		for await (const chunk of request) { body += chunk; }
 		if (!request.url.endsWith('/chat/completions')) {
 			response.writeHead(200, { 'Content-Type': 'application/json' });
 			response.end(JSON.stringify({ data: [{ id: model, object: 'model' }] }));
 			return;
 		}
 		requests++;
+		lastBody = body;
 		if (reject) {
 			response.writeHead(401, { 'Content-Type': 'application/json' });
 			response.end(JSON.stringify({ error: { message: 'QA authentication rejected.' } }));
@@ -1095,6 +1098,7 @@ test('provider setup, streaming, cancellation and provider error recovery work t
 		hold = false;
 		await queued.getByRole('button', { name: 'Send now', exact: true }).click();
 		await expect.poll(() => requests).toBeGreaterThan(beforeQueue);
+		expect(JSON.stringify(JSON.parse(lastBody).messages.filter(message => message.role === 'user').at(-1))).toContain('Queued during the run.');
 		await expect(queued).toHaveCount(0);
 		await expect(manager.locator('.cleanSlate-chat-messages')).toContainText('Queued during the run.');
 		await expect(manager.getByRole('button', { name: 'Send message', exact: true })).toBeVisible({ timeout: 20_000 });

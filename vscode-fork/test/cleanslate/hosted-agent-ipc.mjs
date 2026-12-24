@@ -33,8 +33,11 @@ const newClient = () => new CleanSlateMainChannelClient({
 let releaseProvider;
 const released = new Promise(resolve => { releaseProvider = resolve; });
 let providerCalls = 0;
+let markProviderCalled;
+const providerCalled = new Promise(resolve => { markProviderCalled = resolve; });
 service.openAICompatibleChatStream = () => {
 	const call = ++providerCalls;
+	markProviderCalled();
 	const emitter = new Emitter();
 	void released.then(() => setTimeout(() => {
 		if (call === 1) {
@@ -83,6 +86,7 @@ try {
 	assert.equal(accepted.live.isRunning, true);
 	oldSubscription.dispose();
 	const oldCount = oldViewEvents;
+	await providerCalled;
 	const steeringMessage = { id: 'steered', text: 'Also keep it short' };
 	await before.publishThreadSession({ originId: 'view', session, request: 'steer', steeringMessage });
 	releaseProvider();

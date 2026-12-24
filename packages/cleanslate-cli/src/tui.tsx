@@ -2103,8 +2103,8 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		}
 		if (!running) {
 			setQueueSelection(undefined);
-			updateQueue(queueRef.current.filter(item => item.id !== message.id));
-			void dispatch(message.text);
+			setQueueHeld(false);
+			dispatchQueued(message, queueRef.current.filter(item => item.id !== message.id));
 			return;
 		}
 		if (message.text.startsWith('/')) {
@@ -2383,6 +2383,22 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		await executeTask(value);
 	};
 
+	const dispatchQueued = (message: ICliQueuedMessage, rest: ICliQueuedMessage[]) => {
+		sendingQueuedRef.current = true;
+		// What was queued after /new is meant for the new session.
+		updateQueue(message.text === '/new' ? [] : rest);
+		void dispatch(message.text)
+			.catch(error => append(transcriptEntry('error', error instanceof Error ? error.message : String(error))))
+			.finally(() => {
+				if (message.text === '/new') {
+					updateQueue(rest);
+					setQueueHeld(false);
+				}
+				sendingQueuedRef.current = false;
+				setQueueTick(value => value + 1);
+			});
+	};
+
 	// Sends the next queued message once the turn has settled and nothing waits for the user.
 	const queueBlocked = running || queueHeld || !!approval || !!editApproval || !!planApproval || !!modelTermination || !!diffReviews
 		|| showSessions || showProviders || showPermissions || !!models || !!reasoningOptions
@@ -2392,19 +2408,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		if (!next || queueBlocked || sendingQueuedRef.current) {
 			return;
 		}
-		sendingQueuedRef.current = true;
-		// What was queued after /new is meant for the new session.
-		updateQueue(next.text === '/new' ? [] : rest);
-		void dispatch(next.text)
-			.catch(error => append(transcriptEntry('error', error instanceof Error ? error.message : String(error))))
-			.finally(() => {
-				if (next.text === '/new') {
-					updateQueue(rest);
-					setQueueHeld(false);
-				}
-				sendingQueuedRef.current = false;
-				setQueueTick(value => value + 1);
-			});
+		dispatchQueued(next, rest);
 	});
 
 	useInput((inputValue, key) => {

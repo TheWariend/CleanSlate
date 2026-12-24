@@ -548,14 +548,21 @@ export class CleanSlateChatSessionProvider extends Disposable {
         this.continueMessageQueue(sessionId);
     }
 
-    /** The message is not sent while it is being edited. */
-    editQueuedMessage(sessionId: string, id: string): void {
+    /** The message is not sent while it is being edited. `openText` saves the edit that was open before. */
+    editQueuedMessage(sessionId: string, id: string, openText?: string): void {
         this.takeBackSteering(sessionId, id);
+        this.saveQueuedMessageEdit(sessionId, openText);
         this.messageQueue.setEditing(sessionId, id);
-        this._onDidChangeState.fire();
+        this.continueMessageQueue(sessionId);
     }
 
     finishQueuedMessageEdit(sessionId: string, text?: string): void {
+        this.saveQueuedMessageEdit(sessionId, text);
+        this.messageQueue.setEditing(sessionId, undefined);
+        this.continueMessageQueue(sessionId);
+    }
+
+    private saveQueuedMessageEdit(sessionId: string, text: string | undefined): void {
         const id = this.messageQueue.getEditingId(sessionId);
         const message = id ? this.messageQueue.find(sessionId, id) : undefined;
         if (message && text !== undefined) {
@@ -565,8 +572,6 @@ export class CleanSlateChatSessionProvider extends Disposable {
                 this.messageQueue.remove(sessionId, message.id);
             }
         }
-        this.messageQueue.setEditing(sessionId, undefined);
-        this.continueMessageQueue(sessionId);
     }
 
     private findSession(sessionId: string): ICleanSlateLiveSession | undefined {

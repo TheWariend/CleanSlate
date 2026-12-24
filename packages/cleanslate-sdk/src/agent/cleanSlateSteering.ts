@@ -19,8 +19,12 @@ export class CleanSlateSteeringInbox {
 		if (!message.text.trim() && !message.images?.length) {
 			return;
 		}
-		if (!this.messages.some(existing => existing.id === message.id)) {
+		// An edited message comes back with the same id, so the latest text wins.
+		const index = this.messages.findIndex(existing => existing.id === message.id);
+		if (index === -1) {
 			this.messages.push(message);
+		} else {
+			this.messages[index] = message;
 		}
 	}
 
@@ -42,12 +46,14 @@ export class CleanSlateSteeringInbox {
 	}
 }
 
+const STEERING_PREAMBLE = 'The user sent this message while you were working. Take it into account from here on, and keep working on the current task unless it says otherwise.';
+
+export function isSteeringChatText(text: string): boolean {
+	return text.startsWith(STEERING_PREAMBLE);
+}
+
 export function buildSteeringChatMessage(message: ICleanSlateSteeringMessage): IChatMessage {
-	const text = [
-		'The user sent this message while you were working. Take it into account from here on, and keep working on the current task unless it says otherwise.',
-		'',
-		message.text
-	].join('\n');
+	const text = [STEERING_PREAMBLE, '', message.text].join('\n');
 	return {
 		role: 'user',
 		content: message.images?.length

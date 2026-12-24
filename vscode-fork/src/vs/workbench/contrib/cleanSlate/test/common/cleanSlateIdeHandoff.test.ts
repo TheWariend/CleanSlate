@@ -338,6 +338,19 @@ suite('CleanSlate live IDE handoff', () => {
 		assert.deepStrictEqual(texts(), []);
 	});
 
+	test('opening another message for editing saves the one that was open', async () => {
+		const { chat, sent, finishRun, texts } = createQueue();
+		chat.queueMessage({ text: 'First' }, {});
+		chat.queueMessage({ text: 'Second' }, {});
+		const [first, second] = chat.getMessageQueue().messages;
+		chat.editQueuedMessage('chat', first.id);
+		chat.editQueuedMessage('chat', second.id, 'First, edited');
+		assert.deepStrictEqual(texts(), ['First, edited', 'Second']);
+		assert.strictEqual(chat.getMessageQueue().editingId, second.id);
+		await finishRun('completed');
+		assert.deepStrictEqual(sent, ['First, edited']);
+	});
+
 	test('a queued message the host refuses goes back to the queue', async () => {
 		const { chat, finishRun, texts } = createQueue();
 		chat.queueMessage({ text: 'First' }, {});

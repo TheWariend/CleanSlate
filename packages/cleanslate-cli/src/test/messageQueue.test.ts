@@ -110,6 +110,7 @@ async function openTerminal(context: TestContext, configure?: (session: ICliSess
 	await press('');
 	return {
 		requests, store, session, until, press, frame: () => frame,
+		see: (pattern: RegExp) => until(`The screen never showed ${pattern}`, () => pattern.test(frame)),
 		type: async (text: string) => { await press(text); await press('\r'); },
 		say: (content: string) => answer({ role: 'assistant', content }, 'stop'),
 		readNotes: () => callTool('read_file', { file_path: 'notes.txt' }),
@@ -123,14 +124,14 @@ test('messages typed during a turn wait and are sent in order', async context =>
 	await terminal.until('First turn', () => terminal.requests.length === 1);
 	await terminal.type('second task');
 	await terminal.type('third task');
-	assert.match(terminal.frame(), /Queued 2[\s\S]*second task[\s\S]*third task/);
+	await terminal.see(/Queued 2[\s\S]*second task[\s\S]*third task/);
 	assert.equal(terminal.requests.length, 1);
 	assert.deepEqual(terminal.store.load(terminal.session.id)?.queuedMessages?.map(item => item.text), ['second task', 'third task']);
 	await terminal.press('half typed');
 	await terminal.say('Done one.');
 	await terminal.until('Second turn', () => terminal.requests.length === 2);
 	assert.match(terminal.requests[1], /second task/);
-	assert.match(terminal.frame(), /half typed/, 'sending a queued message must not clear the prompt');
+	await terminal.see(/half typed/);
 	await terminal.say('Done two.');
 	await terminal.until('Third turn', () => terminal.requests.length === 3);
 	assert.match(terminal.requests[2], /third task/);
@@ -151,12 +152,17 @@ test('stopping keeps the queue until the user sends a message', async context =>
 	assert.equal(terminal.requests.length, 1);
 	// Select the first message, edit it, then send it.
 	await terminal.press('\u001b[A');
+	await terminal.see(/› third task/);
 	await terminal.press('\u001b[A');
+	await terminal.see(/› second task/);
 	await terminal.press('\r');
+	await terminal.see(/❯ second task/);
 	await terminal.type(' edited');
-	assert.match(terminal.frame(), /second task edited[\s\S]*third task/);
+	await terminal.see(/second task edited[\s\S]*third task/);
 	await terminal.press('\u001b[A');
+	await terminal.see(/› third task/);
 	await terminal.press('\u001b[A');
+	await terminal.see(/› second task edited/);
 	await terminal.press('s');
 	await terminal.until('Edited message', () => terminal.requests.length === 2);
 	assert.match(terminal.requests[1], /second task edited/);
@@ -169,11 +175,13 @@ test('Send now reaches the running turn at its next step, and x removes a messag
 	await terminal.type('drop this');
 	await terminal.type('use tabs please');
 	await terminal.press('\u001b[A');
+	await terminal.see(/› use tabs/);
 	await terminal.press('s');
-	assert.match(terminal.frame(), /use tabs please · sending at the next step/);
+	await terminal.see(/use tabs please · sending at the next step/);
 	await terminal.press('\u001b[A');
+	await terminal.see(/› drop this/);
 	await terminal.press('x');
-	assert.doesNotMatch(terminal.frame(), /drop this/);
+	await terminal.until('The message is removed', () => !/drop this/.test(terminal.frame()));
 	await terminal.readNotes();
 	await terminal.until('Next step', () => terminal.requests.length === 2);
 	assert.match(terminal.requests[1], /use tabs please/);
@@ -190,18 +198,37 @@ test('letters typed as an approval opens do not answer it', async context => {
 	await terminal.until('First turn', () => terminal.requests.length === 1);
 	await terminal.press('also check the t');
 	await terminal.runCommand('touch approved.txt');
-	await terminal.until('Approval opens', () => /Command approval/.test(terminal.frame()));
+	// Still typing when the approval appears.
+	await terminal.until('Approval opens', () => {
+		const open = /Command approval/.test(terminal.frame());
+		if (!open) { void terminal.press('t'); }
+		return open;
+	});
 	await terminal.press('y');
-	assert.match(terminal.frame(), /Command approval/);
+	await terminal.see(/Command approval/);
 	assert.equal(terminal.requests.length, 1);
 	await new Promise(resolve => setTimeout(resolve, 800));
 	await terminal.press('n');
 	await terminal.until('The command is denied', () => /Command cancelled/.test(terminal.frame()));
-	assert.match(terminal.frame(), /also check the t/);
+	await terminal.see(/also check the t/);
 });
 
 test('a reopened session shows its queue and does not send it', async context => {
 	const terminal = await openTerminal(context, session => { session.queuedMessages = [{ id: 'saved', text: 'left over' }]; });
 	await terminal.until('Restored queue', () => /Queued 1 \(paused\)[\s\S]*left over/.test(terminal.frame()));
 	assert.equal(terminal.requests.length, 0);
+});
+
+test('sending a paused command resumes the messages behind it', async context => {
+	const terminal = await openTerminal(context, session => {
+		session.queuedMessages = [{ id: 'command', text: '/help' }, { id: 'task', text: 'next task' }];
+	});
+	await terminal.see(/Queued 2 \(paused\)/);
+	await terminal.press('\u001b[A');
+	await terminal.see(/› next task/);
+	await terminal.press('\u001b[A');
+	await terminal.see(/› \/help/);
+	await terminal.press('s');
+	await terminal.until('The next message is sent', () => terminal.requests.length === 1);
+	assert.match(terminal.requests[0], /next task/);
 });

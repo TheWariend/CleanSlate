@@ -145,8 +145,8 @@ Run `cleanslate` in a terminal to open the TUI. Useful commands:
 - `/exit` — save and quit
 
 You can keep typing while the agent works. Enter queues the message, and queued
-messages are sent in order when the turn finishes. Commands queue too. Press the
-up arrow to select a queued message: Enter edits it, `s` sends it to the running
+messages are sent in order when the turn finishes. Commands queue too, except
+`/workers`, which runs right away. Press the up arrow to select a queued message: Enter edits it, `s` sends it to the running
 agent at its next step, and `x` removes it. Stopping a turn pauses the queue and
 keeps it with the session. `s` sends the selected message and resumes the queue.
 

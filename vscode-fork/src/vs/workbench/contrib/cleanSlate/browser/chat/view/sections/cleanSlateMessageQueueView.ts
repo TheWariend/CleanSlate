@@ -9,7 +9,8 @@ import type { ICleanSlateMessageQueueState, ICleanSlateQueuedMessage } from '../
 
 export interface ICleanSlateMessageQueueHandlers {
 	readonly onSendNow: (sessionId: string, id: string) => void;
-	readonly onEdit: (sessionId: string, id: string) => void;
+	/** `openText` is the text of another message still open for editing, which is saved. */
+	readonly onEdit: (sessionId: string, id: string, openText?: string) => void;
 	/** `text` is undefined when the edit is cancelled. */
 	readonly onFinishEdit: (sessionId: string, text?: string) => void;
 	readonly onRemove: (sessionId: string, id: string) => void;
@@ -18,7 +19,7 @@ export interface ICleanSlateMessageQueueHandlers {
 export function createCleanSlateMessageQueueHandlers(provider: CleanSlateChatSessionProvider): ICleanSlateMessageQueueHandlers {
 	return {
 		onSendNow: (sessionId, id) => void provider.sendQueuedMessageNow(sessionId, id),
-		onEdit: (sessionId, id) => provider.editQueuedMessage(sessionId, id),
+		onEdit: (sessionId, id, openText) => provider.editQueuedMessage(sessionId, id, openText),
 		onFinishEdit: (sessionId, text) => provider.finishQueuedMessageEdit(sessionId, text),
 		onRemove: (sessionId, id) => provider.removeQueuedMessage(sessionId, id)
 	};
@@ -44,7 +45,7 @@ export class CleanSlateMessageQueueView {
 		this.state = state;
 		if (previous?.editingId && previous.sessionId !== state.sessionId) {
 			// A message left open for editing in another chat would hold up that chat's queue.
-			this.handlers.onFinishEdit(previous.sessionId);
+			this.handlers.onFinishEdit(previous.sessionId, this.element.querySelector('textarea')?.value);
 		}
 		const draft = previous?.sessionId === state.sessionId && previous.editingId === state.editingId
 			? this.element.querySelector('textarea') : null;
@@ -83,7 +84,7 @@ export class CleanSlateMessageQueueView {
 			send.textContent = 'Send now';
 			send.classList.add('with-label');
 		}
-		this.renderButton(row, 'Edit queued message', () => this.handlers.onEdit(state.sessionId, message.id), 'edit');
+		this.renderButton(row, 'Edit queued message', () => this.handlers.onEdit(state.sessionId, message.id, this.element.querySelector('textarea')?.value), 'edit');
 		this.renderButton(row, 'Remove queued message', () => {
 			this.handlers.onRemove(state.sessionId, message.id);
 			this.focusInput();

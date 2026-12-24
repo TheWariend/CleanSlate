@@ -59,11 +59,12 @@ suite('CleanSlateMessageSubmitController', () => {
 				return {};
 			}
 		};
+		let suppressionCleared = false;
 		const composerView = {
 			getValue: () => 'Use the attached reference',
 			clearValue: () => undefined,
 			suppressAnnotationReferences: () => undefined,
-			clearAnnotationSuppression: () => undefined,
+			clearAnnotationSuppression: () => { suppressionCleared = true; },
 			setGenerating: () => undefined
 		};
 		const renderer = {
@@ -92,10 +93,13 @@ suite('CleanSlateMessageSubmitController', () => {
 		await new Promise(resolve => setTimeout(resolve, 0));
 
 		assert.deepStrictEqual(clearedSurfaces, [sessionSurface]);
+		assert.strictEqual(suppressionCleared, true);
+		assert.strictEqual(listedSurfaces.at(-1), 'agentManager:session-b');
 	});
 
 	test('Enter during a run queues the message and never stops the agent', async () => {
 		const queued: any[] = [];
+		const cleared: string[] = [];
 		let value = 'Also update the docs';
 		const sidebarViewModel = {
 			answerExternalQuestion: () => false,
@@ -104,8 +108,8 @@ suite('CleanSlateMessageSubmitController', () => {
 			getIsGenerating: () => true,
 			getPendingSelectionReferences: () => [],
 			getPendingImages: () => ['data:image/png;base64,AA=='],
-			clearPendingImages: () => undefined,
-			clearPendingSelectionReferences: () => undefined,
+			clearPendingImages: () => cleared.push('images'),
+			clearPendingSelectionReferences: () => cleared.push('selections'),
 			queueMessage: (content: any) => queued.push(content),
 			abortGeneration: () => assert.fail('Enter must not stop the agent'),
 			sendMessage: () => assert.fail('The message must wait')
@@ -124,6 +128,7 @@ suite('CleanSlateMessageSubmitController', () => {
 		await controller.send();
 		assert.strictEqual(value, '');
 		assert.strictEqual(queued.length, 1);
+		assert.deepStrictEqual(cleared, ['images', 'selections']);
 		assert.strictEqual(queued[0].text, 'Also update the docs');
 		assert.deepStrictEqual(queued[0].images, ['data:image/png;base64,AA==']);
 		assert.deepStrictEqual(queued[0].present('Edited'), { content: 'Edited' });

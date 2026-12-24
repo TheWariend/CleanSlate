@@ -215,7 +215,8 @@ export class CleanSlateComposerView {
 	}
 
 	private updateQueueButton(): void {
-		const visible = this.isGenerating && !!this.options.queue && this.inputElement.value.trim().length > 0 && !this.inputElement.readOnly;
+		const visible = this.isGenerating && !!this.options.queue && !this.inputElement.readOnly
+			&& (this.inputElement.value.trim().length > 0 || this.imagePreviewContainer.childElementCount > 0);
 		this.queueButton.style.display = visible ? '' : 'none';
 	}
 
@@ -404,6 +405,11 @@ export class CleanSlateComposerView {
 	}
 
 	renderImagePreviews(pendingImages: readonly string[]): void {
+		this.drawImagePreviews(pendingImages);
+		this.updateQueueButton();
+	}
+
+	private drawImagePreviews(pendingImages: readonly string[]): void {
 		dom.clearNode(this.imagePreviewContainer);
 		if (pendingImages.length === 0) {
 			this.imagePreviewContainer.style.display = 'none';
