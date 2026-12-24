@@ -1482,6 +1482,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	const projectContext = useMemo(() => new CliProjectContext(args.cwd), [args.cwd]);
 	const proceduralMemory = useMemo(() => new CliProceduralMemory(path.resolve(args.cwd)), [args.cwd]);
 	const workspaceReview = useMemo(() => new CliWorkspaceReview(args.cwd), [args.cwd]);
+	const worktreeBusy = useRef(false);
 	const worktreeHost = useMemo(() => new CleanSlateNodeWorktrees(), []);
 	const worktrees = useMemo(() => new CliWorktrees(worktreeHost, args.cwd), [worktreeHost, args.cwd]);
 	const commandQuery = input.match(/^\/(\S*)$/)?.[1]?.toLowerCase();
@@ -1625,13 +1626,13 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 				args.apiKey = token;
 				onCredentialChange?.('cleanslate', token);
 			},
-			additionalContext: task => withMemory(projectContext.build(task), proceduralMemory, task),
+			additionalContext: (task, rootPath) => withMemory(new CliProjectContext(rootPath).build(task), proceduralMemory, task),
 			onAgentEvent: event => {
 				if (event.type === 'child_agent') {
 					setWorkers(previous => updateWorkers(previous, { type: event.eventType, agent: event.agent, streamPart: event.streamPart, delta: event.delta }));
 				}
 			},
-			resolveAttachments: task => projectContext.imageAttachments(task).map(attachment => ({
+			resolveAttachments: (task, rootPath) => new CliProjectContext(rootPath).imageAttachments(task).map(attachment => ({
 				type: 'image_url',
 				image_url: { url: attachment.dataUrl }
 			})),
@@ -2026,6 +2027,8 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	};
 
 	const submit = async (raw: string) => {
+		// A merge or discard changes files on disk. Keep the typed text until it is done.
+		if (worktreeBusy.current) { return; }
 		const value = raw.trim();
 		setInput('');
 		// The line is gone, so a stale undo snapshot must not resurrect it on Escape.
@@ -2229,6 +2232,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		}
 		if (value === '/worktrees' || value.startsWith('/worktrees ')) {
 			setStatus('worktrees');
+			worktreeBusy.current = true;
 			try {
 				const { review, text } = await worktrees.run(value.slice('/worktrees'.length).trim());
 				if (review) {
@@ -2242,6 +2246,8 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			} catch (error) {
 				append(transcriptEntry('error', error instanceof Error ? error.message : String(error)));
 				setStatus('error');
+			} finally {
+				worktreeBusy.current = false;
 			}
 			return;
 		}

@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -163,16 +164,16 @@ describe('CleanSlate worktrees', () => {
 	test('unsaved files and commits are only deleted after an explicit yes', async () => {
 		const worktree = await create();
 		writeFileSync(join(worktree.path, 'new.txt'), 'work\n');
-		assert.deepEqual(await worktrees.remove(worktree.path), { removed: false, changedFiles: ['new.txt'], unsavedCommits: 0 });
+		assert.deepEqual(await worktrees.remove(worktree.path), { removed: false, changedFiles: ['new.txt'], unsavedCommits: 0, ignoredFiles: false });
 		git(worktree.path, 'add', '.');
 		git(worktree.path, 'commit', '-qm', 'Work');
-		assert.deepEqual(await worktrees.remove(worktree.path), { removed: false, changedFiles: [], unsavedCommits: 1 });
+		assert.deepEqual(await worktrees.remove(worktree.path), { removed: false, changedFiles: [], unsavedCommits: 1, ignoredFiles: false });
 		assert.equal(read(worktree.path, 'new.txt'), 'work\n');
 
 		git(worktree.path, 'switch', '-q', '--detach');
 		writeFileSync(join(worktree.path, 'new.txt'), 'detached\n');
 		git(worktree.path, 'commit', '-qam', 'Detached work');
-		assert.deepEqual(await worktrees.remove(worktree.path), { removed: false, changedFiles: [], unsavedCommits: 2 });
+		assert.deepEqual(await worktrees.remove(worktree.path), { removed: false, changedFiles: [], unsavedCommits: 2, ignoredFiles: false });
 		assert.deepEqual(await worktrees.remove(worktree.path, { discardUnsaved: true }), { removed: true });
 		assert.equal(git(repo, 'branch', '--list', worktree.branch), '');
 	});
@@ -209,6 +210,29 @@ describe('CleanSlate worktrees', () => {
 		assert.deepEqual((await worktrees.finish(edited.path))?.changedFiles, ['shared.txt']);
 		assert.ok(await worktrees.finish(ignored.path));
 		assert.ok(existsSync(join(ignored.path, 'result.log')));
+		assert.deepEqual(await worktrees.remove(ignored.path), { removed: false, changedFiles: [], unsavedCommits: 0, ignoredFiles: true });
+		assert.ok(existsSync(join(ignored.path, 'result.log')));
+		assert.deepEqual(await worktrees.remove(ignored.path, { discardUnsaved: true }), { removed: true });
+	});
+
+	test('a worktree stays while another one still merges into it', async () => {
+		const parent = await create('Parent');
+		const child = await create('Child', parent.path);
+		writeFileSync(join(child.path, 'shared.txt'), 'child\n');
+		assert.ok(await worktrees.finish(parent.path));
+		await assert.rejects(worktrees.remove(parent.path, { discardUnsaved: true }), /Another worktree started from this one/);
+		assert.equal((await worktrees.merge(child.path)).status, 'merged');
+		assert.equal(read(parent.path, 'shared.txt'), 'child\n');
+		assert.deepEqual(await worktrees.remove(child.path), { removed: true });
+		assert.deepEqual(await worktrees.remove(parent.path, { discardUnsaved: true }), { removed: true });
+	});
+
+	test('a failed creation leaves no worktree or branch behind', async () => {
+		const write = fs.promises.writeFile;
+		fs.promises.writeFile = async () => { throw new Error('disk full'); };
+		try { await assert.rejects(create('Broken'), /disk full/); } finally { fs.promises.writeFile = write; }
+		assert.equal(git(repo, 'branch', '--list', 'cleanslate/*'), '');
+		assert.equal(git(repo, 'worktree', 'list').split('\n').length, 1);
 	});
 
 	test('the worker tool runs isolated workers in their folder and reports what they changed', async () => {
@@ -234,6 +258,10 @@ describe('CleanSlate worktrees', () => {
 		}
 		assert.match(formatCleanSlateChildAgentNotification(coordinator.listAgents()[0]), /"changedFiles":\["shared.txt"\]/);
 		assert.equal((await run('read')).waited.worktree.removed, true);
+		await assert.rejects(spawnIsolatedWorkerTool.run({ description: 'Typo', prompt: 'x', isolation: 'work-tree' }, context), /Unsupported child agent isolation/);
+		const crowded = { ...coordinator.listAgents()[0], worktree: { ...coordinator.listAgents()[0].worktree!, changedFiles: Array.from({ length: 60 }, (_, index) => `${'long/'.repeat(80)}${index}`) } };
+		const envelope = formatCleanSlateChildAgentNotification(crowded).replace(/<\/?child_agent_notification>/g, '');
+		assert.equal(JSON.parse(envelope).worktree.changedFileCount, 60);
 
 		const plain = join(root, 'plain');
 		mkdirSync(plain);
@@ -257,9 +285,7 @@ describe('CleanSlate worktrees', () => {
 		const agent = await coordinator.spawnAgent({ description: 'Partial', prompt: 'x', isolation: 'worktree' });
 		await running;
 		coordinator.cancelAgent(agent.id);
-		for (let attempt = 0; attempt < 100 && !coordinator.getAgent(agent.id)?.worktree?.changedFiles; attempt++) {
-			await new Promise(resolve => setTimeout(resolve, 20));
-		}
+		await coordinator.waitForAgent(agent.id);
 		assert.equal(coordinator.getAgent(agent.id)?.status, 'cancelled');
 		assert.deepEqual(coordinator.getAgent(agent.id)?.worktree?.changedFiles, ['shared.txt']);
 		assert.equal(read(agent.worktree!.path, 'shared.txt'), 'partial\n');

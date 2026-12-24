@@ -84,11 +84,14 @@ export interface ICleanSlateWaitForAgentOptions {
 
 /** Model-only completion envelope shared by every host runtime. */
 export function formatCleanSlateChildAgentNotification(agent: ICleanSlateChildAgentSnapshot): string {
+	// Long path lists must not push the envelope past its limit and break the JSON.
+	let pathBudget = 4000;
+	const changedFiles = agent.worktree?.changedFiles?.slice(0, 50).filter(file => (pathBudget -= file.length + 3) >= 0);
 	const payload = JSON.stringify({
 		agentId: agent.id,
 		description: agent.description,
 		status: agent.status,
-		worktree: agent.worktree && { ...agent.worktree, changedFiles: agent.worktree.changedFiles?.slice(0, 50) },
+		worktree: agent.worktree && { ...agent.worktree, changedFiles, changedFileCount: agent.worktree.changedFiles?.length },
 		output: agent.output,
 		error: agent.error
 	});
@@ -209,10 +212,12 @@ export class CleanSlateAgentCoordinator {
 		if (!current) {
 			throw new Error(`Unknown child agent: ${id}`);
 		}
-		if (this.isTerminal(current.status)) {
+		const completion = this.completions.get(id);
+		// A cancelled child still reports what it left in its worktree once it has stopped.
+		const isSettled = (agent: ICleanSlateChildAgentSnapshot) => this.isTerminal(agent.status) && !(agent.worktree && completion);
+		if (isSettled(current)) {
 			return current;
 		}
-		const completion = this.completions.get(id);
 		if (!completion) {
 			return current;
 		}
@@ -240,7 +245,7 @@ export class CleanSlateAgentCoordinator {
 			}
 			options.signal?.addEventListener('abort', onAbort, { once: true });
 			listener = this.onDidChangeAgent(event => {
-				if (event.agent.id === id && this.isTerminal(event.agent.status)) {
+				if (event.agent.id === id && isSettled(event.agent)) {
 					finish(() => resolve(event.agent));
 				}
 			});

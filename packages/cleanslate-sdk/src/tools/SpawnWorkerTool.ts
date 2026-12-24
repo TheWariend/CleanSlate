@@ -35,7 +35,8 @@ export const spawnWorkerTool: CleanSlateTool = {
                 prompt: input.prompt,
                 kind: input.subagent_type === 'researcher' ? 'researcher' : 'worker',
                 parentAgentId: context.sessionId,
-                ...(input.isolation === 'worktree' ? { isolation: 'worktree' as const } : {})
+                // The coordinator rejects unknown values, so a typo never falls back to the shared folder.
+                ...(input.isolation ? { isolation: input.isolation as 'worktree' } : {})
             }, context.signal);
 			return {
 				success: true, agentId: agent.id, status: agent.status, description: agent.description,

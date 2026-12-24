@@ -657,8 +657,8 @@ async function runOneShot(
 			azureEmbeddingApiVersion: args.azureEmbeddingApiVersion,
 			azureEmbeddingDeploymentName: args.azureEmbeddingDeploymentName
 		}),
-		additionalContext: task => withMemory(new CliProjectContext(args.cwd).build(task), memory, task),
-		resolveAttachments: task => new CliProjectContext(args.cwd).imageAttachments(task).map(attachment => ({
+		additionalContext: (task, rootPath) => withMemory(new CliProjectContext(rootPath).build(task), memory, task),
+		resolveAttachments: (task, rootPath) => new CliProjectContext(rootPath).imageAttachments(task).map(attachment => ({
 			type: 'image_url',
 			image_url: { url: attachment.dataUrl }
 		})),

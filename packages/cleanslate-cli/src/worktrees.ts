@@ -54,7 +54,7 @@ export class CliWorktrees {
 				`   Folder: ${worktree.path}`,
 				`   ${describeState(worktree)}`
 			].join('\n')),
-			'/worktrees review <number> · merge <number> · discard <number>'
+			'/worktrees review <number> · merge <number> · resolve <number> · discard <number>'
 		].join('\n\n');
 	}
 
@@ -88,7 +88,7 @@ export class CliWorktrees {
 		const result = await this.host.remove(worktree.path, { discardUnsaved });
 		if (result.removed) { return `Removed ${worktree.branch} and its worktree.`; }
 		return [
-			`Nothing was deleted. ${worktree.branch} has work that is not saved anywhere else: ${count(result.changedFiles.length, 'uncommitted file')} and ${count(result.unsavedCommits, 'commit')}.`,
+			`Nothing was deleted. ${worktree.branch} has work that is not saved anywhere else: ${count(result.changedFiles.length, 'uncommitted file')} and ${count(result.unsavedCommits, 'commit')}${result.ignoredFiles ? ', plus files that Git ignores' : ''}.`,
 			...result.changedFiles.slice(0, 20).map(file => `  ${file}`),
 			`To delete it for good, run /worktrees discard ${number} --force.`
 		].join('\n');

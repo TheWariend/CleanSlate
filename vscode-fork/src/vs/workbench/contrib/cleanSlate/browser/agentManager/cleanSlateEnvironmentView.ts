@@ -124,7 +124,7 @@ export function renderCleanSlateEnvironment(body: HTMLElement, options: ICleanSl
 		dom.clearNode(gitHost);
 		if (!git) { message(gitHost, 'No Git repository'); return; }
 		expandable(gitHost, Codicon.repoForked, git.worktree ? 'Worktree' : 'Local workspace', async host => {
-			const managed = await options.worktrees?.load() ?? [];
+			const managed = options.worktrees ? await options.worktrees.load().catch(() => []) : [];
 			if (!host.isConnected) { return; }
 			if (options.worktrees) { row(host, Codicon.add, 'New chat in a worktree', options.worktrees.onCreate); }
 			for (const worktree of git.worktrees) {

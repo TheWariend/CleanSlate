@@ -44,7 +44,7 @@ export type CleanSlateWorktreeMergeResult =
 export type CleanSlateWorktreeRemoveResult =
 	| { removed: true }
 	/** Nothing was deleted: the caller must ask before repeating with `discardUnsaved`. */
-	| { removed: false; changedFiles: string[]; unsavedCommits: number };
+	| { removed: false; changedFiles: string[]; unsavedCommits: number; ignoredFiles: boolean };
 
 /** Host operations on CleanSlate worktrees. Every failure rejects with a readable message. */
 export interface ICleanSlateWorktreeHost {

@@ -1437,10 +1437,11 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		}
 	}
 
-	private async openWorktree(cwd: string, worktree: ICleanSlateWorktree): Promise<void> {
+	/** False when the user stopped it or moved on to something else. */
+	private async openWorktree(cwd: string, worktree: ICleanSlateWorktree): Promise<boolean> {
 		const folderUri = URI.file(worktree.workspacePath);
 		const request = ++this.workspaceSelectionRequest;
-		if (!await this.instantiationService.invokeFunction(prepareCleanSlateWorktree, URI.file(cwd), folderUri) || request !== this.workspaceSelectionRequest) { return; }
+		if (!await this.instantiationService.invokeFunction(prepareCleanSlateWorktree, URI.file(cwd), folderUri) || request !== this.workspaceSelectionRequest) { return false; }
 		const project = worktree.workspacePath === worktree.path ? worktree.basePath : worktree.workspacePath;
 		await this.startNewChat({
 			id: folderUri.toString(),
@@ -1448,11 +1449,12 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			description: `${worktree.branch}\n${folderUri.fsPath}`,
 			folderUri
 		});
+		return this.isSessionInWorktree(this.sidebarViewModel.getCurrentSessionSnapshot(), worktree);
 	}
 
 	private async reviewWorktree(cwd: string, worktree: ICleanSlateWorktree): Promise<void> {
 		const active = this.sidebarViewModel.getCurrentSessionSnapshot();
-		if (!this.isSessionInWorktree(active, worktree)) { await this.openWorktree(cwd, worktree); }
+		if (!this.isSessionInWorktree(active, worktree) && !await this.openWorktree(cwd, worktree)) { return; }
 		// Commits are only visible when compared with where the branch started.
 		this.setReviewScopeMode(worktree.unmergedCommits > 0 ? 'branch' : 'working');
 		this.selectRightPaneTab('review', true);
@@ -1483,7 +1485,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			if (!resolve) { return true; }
 			result = await this.worktreeHost!.merge(worktree.path, { keepConflicts: true });
 			if (result.status === 'conflicts') {
-				await this.openWorktree(cwd, worktree);
+				if (!await this.openWorktree(cwd, worktree)) { return true; }
 				this.setReviewScopeMode('working');
 				this.selectRightPaneTab('review', true);
 				return true;
@@ -1493,6 +1495,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		if (!this.isSessionInWorktree(this.sidebarViewModel.getCurrentSessionSnapshot(), worktree)) {
 			try {
 				if ((await this.worktreeHost!.remove(worktree.path)).removed) { await this.forgetWorktree(worktree); }
+				else { this.notificationService.info(localize('cleanSlate.agentManager.worktreeKept', 'The worktree of {0} was kept because it still has files that are not in Git.', result.branch)); }
 			} catch (error) { this.notificationService.warn(error instanceof Error ? error.message : String(error)); }
 		}
 		this.notificationService.info(localize('cleanSlate.agentManager.worktreeMerged', 'Merged {0} into {1}.', result.branch, result.into));
@@ -1506,7 +1509,8 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			const { confirmed } = await this.dialogService.confirm({
 				type: 'warning',
 				message: localize('cleanSlate.agentManager.discardWorktree', 'Delete the unsaved work in {0}?', worktree.branch),
-				detail: localize('cleanSlate.agentManager.discardWorktreeDetail', '{0} uncommitted file(s) and {1} commit(s) exist only in this worktree. This cannot be undone.\n\n{2}', result.changedFiles.length, result.unsavedCommits, files),
+				detail: localize('cleanSlate.agentManager.discardWorktreeDetail', '{0} uncommitted file(s) and {1} commit(s) exist only in this worktree. This cannot be undone.\n\n{2}', result.changedFiles.length, result.unsavedCommits,
+					[files, result.ignoredFiles ? localize('cleanSlate.agentManager.discardIgnored', 'Files that Git ignores, such as local settings or installed packages, are deleted too.') : ''].filter(Boolean).join('\n\n')),
 				primaryButton: localize('cleanSlate.agentManager.discardWork', 'Delete Work')
 			});
 			if (!confirmed) { return false; }

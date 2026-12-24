@@ -44,7 +44,7 @@ import type { CleanSlateInteractionMode } from '../agent/cleanSlateChatMode.js';
 import { CleanSlatePluginToolClient, createCleanSlatePluginApiRequest } from '../protocol/cleanSlatePluginTools.js';
 import { CleanSlateVisibleText } from '../agent/cleanSlateVisibleText.js';
 import type { ICleanSlateWorktreeHost } from '../services/cleanSlateWorktreeTypes.js';
-import { spawnIsolatedWorkerTool } from '../tools/SpawnWorkerTool.js';
+import { spawnIsolatedWorkerTool, spawnWorkerTool } from '../tools/SpawnWorkerTool.js';
 import { CleanSlateHeadlessRuntime } from './cleanSlateHeadlessRunner.js';
 import { NodeCleanSlateMainService } from './cleanSlateNodeMainService.js';
 
@@ -87,15 +87,15 @@ export interface ICleanSlateNodeAgentRuntimeOptions {
 	fetcher?: typeof fetch;
 	logger?: Partial<ICleanSlateLogger>;
 	sessionId?: string;
-	/** Deterministic host context such as project instructions and @mentioned files. */
-	additionalContext?: string | ((task: string) => string | Promise<string>);
+	/** Deterministic host context such as project instructions and @mentioned files. `rootPath` is the worktree of an isolated worker. */
+	additionalContext?: string | ((task: string, rootPath: string) => string | Promise<string>);
 	/** Trusted in-process extensions. Each requested capability also requires an explicit host grant. */
 	extensions?: readonly ICleanSlateAgentExtensionV1[];
 	extensionHostOptions?: ICleanSlateAgentExtensionHostOptions;
 	/** Host-owned permission policy evaluated before every native tool. */
 	approveTool?: (request: { toolName: string; category?: string; input: unknown; /** Set when a worker runs in its own worktree. */ rootPath?: string }) => boolean | Promise<boolean>;
 	/** Multimodal parts explicitly attached by the host for a user turn. */
-	resolveAttachments?: (task: string) => IChatMessagePart[] | Promise<IChatMessagePart[]>;
+	resolveAttachments?: (task: string, rootPath: string) => IChatMessagePart[] | Promise<IChatMessagePart[]>;
 	/** Maximum child agents owned by this runtime at once. */
 	maxConcurrentAgents?: number;
 	/**
@@ -324,7 +324,7 @@ export class CleanSlateNodeAgentRuntime {
 			browserAutomationService: options.browserAutomationService,
 			fetcher: options.fetcher,
 			tools: options.worktrees
-				? (options.tools ?? ALL_TOOLS).map(tool => tool.name === 'spawn_worker' ? spawnIsolatedWorkerTool : tool)
+				? (options.tools ?? ALL_TOOLS).map(tool => tool === spawnWorkerTool ? spawnIsolatedWorkerTool : tool)
 				: options.tools ?? ALL_TOOLS,
 			cleanSlateService,
 			contextService: this.contextService,
@@ -397,7 +397,7 @@ export class CleanSlateNodeAgentRuntime {
 		const mode = interactionMode === 'chat' ? 'Chat' : phase === AgentPhase.PLANNING ? 'Planning' : 'Execution';
 		const parsed = parseSlashCommand(objective, mode, this.options.agentDefinition, undefined, undefined, this.options.domainProfile?.id, this.options.progressUpdates);
 		const promptText = `[CONTEXT]\n${await this.buildPromptContext(objective)}\n\nUser Request: ${parsed.userMessage}`;
-		const attachments = await this.options.resolveAttachments?.(objective) ?? [];
+		const attachments = await this.options.resolveAttachments?.(objective, this.rootPath) ?? [];
 		const userContent = attachments.length > 0
 			? [{ type: 'text' as const, text: promptText }, ...attachments]
 			: promptText;
@@ -508,9 +508,9 @@ export class CleanSlateNodeAgentRuntime {
 			managedTokenCoordinator: this.managedTokenCoordinator,
 			sessionId: id,
 			disposeBrowserAutomationService: !this.options.browserAutomationService,
-			additionalContext: async task => {
+			additionalContext: async (task, rootPath) => {
 				const base = typeof parentAdditionalContext === 'function'
-					? await parentAdditionalContext(task)
+					? await parentAdditionalContext(task, rootPath)
 					: parentAdditionalContext;
 				return [
 					base?.trim(),
@@ -715,7 +715,7 @@ export class CleanSlateNodeAgentRuntime {
 			? await this.options.instructions(task)
 			: this.options.instructions;
 		const additional = typeof this.options.additionalContext === 'function'
-			? await this.options.additionalContext(task)
+			? await this.options.additionalContext(task, this.rootPath)
 			: this.options.additionalContext;
 		const extensionContext = this.activeExtensionRun
 			? await this.extensionHost?.provideContext(this.activeExtensionRun)

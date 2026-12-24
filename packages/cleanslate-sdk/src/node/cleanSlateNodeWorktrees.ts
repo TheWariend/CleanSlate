@@ -88,10 +88,18 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 		await fs.promises.mkdir(parent, { recursive: true });
 		await this.git(basePath, ['worktree', 'add', '--no-track', '-b', branch, target, baseCommit]);
 
-		const worktreePath = await this.line(target, ['rev-parse', '--show-toplevel']);
 		const record: IWorktreeRecord = { version: 1, branch, description, basePath, baseCommit, prefix, createdAt: Date.now() };
-		const recordPath = path.join(await this.line(target, ['rev-parse', '--absolute-git-dir']), RECORD_FILE);
-		await fs.promises.writeFile(recordPath, JSON.stringify(record));
+		let worktreePath: string;
+		try {
+			worktreePath = await this.line(target, ['rev-parse', '--show-toplevel']);
+			const recordPath = path.join(await this.line(target, ['rev-parse', '--absolute-git-dir']), RECORD_FILE);
+			await fs.promises.writeFile(recordPath, JSON.stringify(record));
+		} catch (error) {
+			// Without its record nothing could list or remove this new, still unused worktree.
+			await this.git(basePath, ['worktree', 'remove', '--force', target], true);
+			await this.git(basePath, ['update-ref', '-d', `refs/heads/${branch}`, baseCommit], true);
+			throw error;
+		}
 		if (options.busy) { this.busy.add(this.key(worktreePath)); }
 		return {
 			worktree: await this.describe(worktreePath, record),
@@ -126,7 +134,7 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 		return this.exclusive(record.basePath, async () => {
 			const [status, head] = await Promise.all([this.status(root), this.line(root, ['rev-parse', 'HEAD'])]);
 			const untouched = head === record.baseCommit && !status.changedFiles.length && !status.ignored && !status.merging
-				&& (await this.currentBranch(root)) === record.branch;
+				&& (await this.currentBranch(root)) === record.branch && !(await this.isBase(root));
 			if (untouched && (await this.removeWorktree(root, record, false)).removed) { return undefined; }
 			return this.describe(root, record);
 		});
@@ -195,6 +203,9 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 	}
 
 	private async removeWorktree(root: string, record: IWorktreeRecord, discardUnsaved: boolean): Promise<CleanSlateWorktreeRemoveResult> {
+		if (await this.isBase(root)) {
+			throw new Error('Another worktree started from this one. Merge or discard that one first.');
+		}
 		// Only the branch made for this worktree is deleted. Any other branch checked out here is kept.
 		const ref = `refs/heads/${record.branch}`;
 		const created = await this.git(root, ['rev-parse', '--verify', '--quiet', ref], true);
@@ -205,8 +216,9 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 			? Number(await this.line(root, ['rev-list', '--count', ...tips, '--not', `--exclude=${record.branch}`, '--branches', '--remotes', '--tags']))
 			: 0;
 		const status = await this.status(root);
-		if (!discardUnsaved && (status.changedFiles.length || status.merging || unsavedCommits)) {
-			return { removed: false, changedFiles: status.changedFiles, unsavedCommits };
+		// Git itself would delete ignored files, such as local settings, without a word.
+		if (!discardUnsaved && (status.changedFiles.length || status.ignored || status.merging || unsavedCommits)) {
+			return { removed: false, changedFiles: status.changedFiles, unsavedCommits, ignoredFiles: status.ignored };
 		}
 		const cwd = await this.commonDir(root);
 		// Without --force Git checks for new changes once more before deleting.
@@ -214,6 +226,11 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 		if (branchCommit) { await this.git(cwd, ['update-ref', '-d', ref, branchCommit]); }
 		this.busy.delete(this.key(root));
 		return { removed: true };
+	}
+
+	/** Whether another worktree merges into this one. */
+	private async isBase(root: string): Promise<boolean> {
+		return (await this.list(root)).some(worktree => this.key(worktree.basePath) === this.key(root));
 	}
 
 	private async describe(root: string, record: IWorktreeRecord): Promise<ICleanSlateWorktree> {
@@ -299,7 +316,7 @@ export class CleanSlateNodeWorktrees implements ICleanSlateWorktreeHost {
 	}
 
 	private key(value: string): string {
-		return path.normalize(value);
+		return path.resolve(value);
 	}
 
 	/** Merges and removals for one base folder run one after another. */
