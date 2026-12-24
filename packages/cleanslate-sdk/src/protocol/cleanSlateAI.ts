@@ -343,6 +343,19 @@ export interface ICleanSlatePersistedSession {
 	readonly externalAgentSessionId?: string;
 }
 
+/** A user message for an agent that is already running. */
+export interface ICleanSlateSteeringMessage {
+    readonly id: string;
+    readonly text: string;
+    /** What the transcript shows, when it differs from the text the model reads. */
+    readonly displayText?: string;
+    readonly renderPayload?: string;
+    readonly images?: readonly string[];
+}
+
+/** How a run ended. `needs_input` means the agent stopped to wait for the user. */
+export type CleanSlateRunOutcome = 'completed' | 'cancelled' | 'failed' | 'needs_input';
+
 export interface ICleanSlateThreadSessionUpdate {
     readonly originId: string;
     readonly session: ICleanSlatePersistedSession;
@@ -364,9 +377,15 @@ export interface ICleanSlateThreadSessionUpdate {
          * to be visible here for the run to be recorded as failed.
          */
         readonly error?: string;
+        /** Set once the last run has ended. */
+        readonly outcome?: CleanSlateRunOutcome;
     };
     /** View requests are routed to the execution owner and are never persisted. */
-    readonly request?: 'sync' | 'stop' | 'approve' | 'reject' | 'rejectPlan' | 'cancelChild';
+    readonly request?: 'sync' | 'stop' | 'approve' | 'reject' | 'rejectPlan' | 'cancelChild' | 'steer' | 'cancelSteer';
+    /** The message for a `steer` request. */
+    readonly steeringMessage?: ICleanSlateSteeringMessage;
+    /** The message a `cancelSteer` request takes back. */
+    readonly steeringMessageId?: string;
     readonly childAgentId?: string;
     readonly approvalId?: string;
     readonly surface?: 'ide' | 'agentManager';

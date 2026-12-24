@@ -8,6 +8,7 @@ import { CleanSlateComposerView } from '../view/sections/cleanSlateComposerView.
 import { IResponseRenderer } from '../types/cleanSlateChatTypes.js';
 import { buildCleanSlateAnnotationSubmitContext, buildCleanSlateSelectionSubmitContext, createCleanSlateUserSelectionDisplay, formatCleanSlateUserSelectionDisplayText, stringifyCleanSlateUserSelectionDisplay } from './cleanSlateChatViewHelpers.js';
 import { CleanSlateChatSidebarViewModel } from './cleanSlateChatSidebarViewModel.js';
+import { composeCleanSlateQueuedText } from '../providers/cleanSlateMessageQueue.js';
 import type { ICleanSlateEditorSelectionReference } from '../providers/cleanSlateChatComposerProvider.js';
 
 export interface ICleanSlateMessageSubmitControllerOptions {
@@ -83,11 +84,6 @@ export class CleanSlateMessageSubmitController {
 			return;
 		}
 
-		if (this.sidebarViewModel.getIsGenerating()) {
-			this.sidebarViewModel.abortGeneration(this.options.getRenderer());
-			return;
-		}
-
 		const browserSurface = this.resolveBrowserSurface();
 		const annotations = this.browserAutomationService.listCachedAnnotations(browserSurface);
 		const annotationContext = buildCleanSlateAnnotationSubmitContext(annotations);
@@ -99,17 +95,41 @@ export class CleanSlateMessageSubmitController {
 			? [implicitSelectionReference]
 			: pendingSelectionReferences;
 		const selectionContext = buildCleanSlateSelectionSubmitContext(selectionReferences);
-		const baseInput = rawInput
-			|| (selectionReferences.length > 0
-				? 'Use the attached editor selection(s) as context for this request.'
-				: '');
-		const input = [
-			baseInput,
+		const context = [
+			!rawInput && selectionReferences.length > 0 ? 'Use the attached editor selection(s) as context for this request.' : '',
 			selectionContext,
 			annotationContext
 		].filter(part => part.trim().length > 0).join('\n\n');
+		const input = composeCleanSlateQueuedText({ text: rawInput, context });
 		const images = [...this.sidebarViewModel.getPendingImages()];
 		if (!input && images.length === 0) {
+			return;
+		}
+		const annotationDisplay = annotations.length === 1 ? '1 annotation' : `${annotations.length} annotations`;
+
+		if (this.sidebarViewModel.getIsGenerating()) {
+			composerView.clearValue();
+			this.sidebarViewModel.clearPendingImages();
+			this.sidebarViewModel.clearPendingSelectionReferences();
+			this.sidebarViewModel.queueMessage({
+				text: rawInput,
+				context,
+				images,
+				present: text => {
+					const selection = createCleanSlateUserSelectionDisplay(selectionReferences, text);
+					if (displayOverride && text === rawInput) {
+						return { content: displayOverride, renderPayload: options?.userRenderPayload };
+					}
+					return selection
+						? { content: formatCleanSlateUserSelectionDisplayText(selection), renderPayload: stringifyCleanSlateUserSelectionDisplay(selection) }
+						: { content: text || (annotations.length > 0 ? annotationDisplay : '') };
+				}
+			}, this.options.getRenderer());
+			if (annotations.length > 0) {
+				// The queued message carries their text already.
+				composerView.suppressAnnotationReferences();
+				this.releaseAnnotations(browserSurface);
+			}
 			return;
 		}
 
@@ -125,7 +145,6 @@ export class CleanSlateMessageSubmitController {
 		this.sidebarViewModel.clearPendingSelectionReferences();
 		this.options.onBeforeSend();
 
-		const annotationDisplay = annotations.length === 1 ? '1 annotation' : `${annotations.length} annotations`;
 		const selectionDisplay = createCleanSlateUserSelectionDisplay(selectionReferences, rawInput);
 		const displayText = displayOverride ?? (selectionDisplay ? formatCleanSlateUserSelectionDisplayText(selectionDisplay) : rawInput || (annotations.length > 0 ? annotationDisplay : input));
 		const renderer = this.options.getRenderer();
@@ -167,19 +186,22 @@ export class CleanSlateMessageSubmitController {
 			console.error(err);
 		}).finally(() => {
 			if (annotations.length > 0) {
-				void this.browserAutomationService.clearAnnotations(browserSurface)
-					.catch(() => undefined)
-					.finally(() => {
-						if (this.sidebarViewModel.getActiveSessionId() === sessionId) {
-							composerView.clearAnnotationSuppression(this.browserAutomationService.listCachedAnnotations(browserSurface));
-							this.options.onAnnotationsChanged();
-						}
-					});
+				this.releaseAnnotations(browserSurface);
 			}
 			if (this.sidebarViewModel.getActiveSessionId() === sessionId) {
 				this.options.onUpdateTitle();
 			}
 		});
+	}
+
+	private releaseAnnotations(browserSurface: CleanSlateBrowserSurface): void {
+		void this.browserAutomationService.clearAnnotations(browserSurface)
+			.catch(() => undefined)
+			.finally(() => {
+				// Chats share the composer, so this also applies after switching to another one.
+				this.options.getComposerView().clearAnnotationSuppression(this.browserAutomationService.listCachedAnnotations(this.resolveBrowserSurface()));
+				this.options.onAnnotationsChanged();
+			});
 	}
 
 	private shouldAttachCurrentSelection(rawInput: string): boolean {

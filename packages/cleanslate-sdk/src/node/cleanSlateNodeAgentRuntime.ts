@@ -26,6 +26,7 @@ import {
 	ICleanSlateManagedAccount,
 	ICleanSlateManagedEntitlements,
 	ICleanSlatePendingAgentInteraction,
+	ICleanSlateSteeringMessage,
 	IChatMessagePart
 } from '../protocol/cleanSlateAI.js';
 import { getCleanSlateContextDefaults } from '../protocol/cleanSlateModelCapabilities.js';
@@ -43,6 +44,7 @@ import type { AgentDefinition } from '../composer/registry/agentSchema.js';
 import type { CleanSlateInteractionMode } from '../agent/cleanSlateChatMode.js';
 import { CleanSlatePluginToolClient, createCleanSlatePluginApiRequest } from '../protocol/cleanSlatePluginTools.js';
 import { CleanSlateVisibleText } from '../agent/cleanSlateVisibleText.js';
+import { CleanSlateSteeringInbox } from '../agent/cleanSlateSteering.js';
 import { CleanSlateHeadlessRuntime } from './cleanSlateHeadlessRunner.js';
 import { NodeCleanSlateMainService } from './cleanSlateNodeMainService.js';
 
@@ -270,6 +272,7 @@ export class CleanSlateNodeAgentRuntime {
 	private readonly sideChats = new Map<string, ICleanSlateNodeSideChat>();
 	private readonly sessionId: string;
 	private readonly extensionHost: CleanSlateAgentExtensionHost | undefined;
+	private readonly steering = new CleanSlateSteeringInbox();
 	private activeExtensionRun: ICleanSlateAgentExtensionRun | undefined;
 	private readonly contextService = {
 		_serviceBrand: undefined,
@@ -365,6 +368,20 @@ export class CleanSlateNodeAgentRuntime {
 	/** Conversational turn with read tools only; run() retains the existing agent behavior. */
 	async *chat(message: string, signal?: AbortSignal): AsyncIterable<CleanSlateStreamPart> {
 		yield* this.runWithExtensions('chat', message, signal, () => this.runInPhase(message, AgentPhase.EXECUTION, signal, 'chat'));
+	}
+
+	/**
+	 * Passes a message to the running agent, which reads it before its next model turn. The run
+	 * reports that with a `user_message` part. A message the run ends without reading is dropped,
+	 * so the host should send it as a new turn.
+	 */
+	steer(message: ICleanSlateSteeringMessage): void {
+		this.steering.add(message);
+	}
+
+	/** Takes back a message the agent has not read yet. Returns false once it has. */
+	cancelSteer(id: string): boolean {
+		return this.steering.remove(id);
 	}
 
 	async configureRun(configuration: ICleanSlateConfiguration, agentDefinition?: AgentDefinition): Promise<void> {
@@ -563,6 +580,7 @@ export class CleanSlateNodeAgentRuntime {
 			throw caught;
 		} finally {
 			this.activeExtensionRun = undefined;
+			this.steering.clear();
 			await this.extensionHost?.end(run, {
 				status: signal?.aborted ? 'cancelled' : error ? 'failed' : 'completed',
 				endedAt: Date.now(),
@@ -580,7 +598,13 @@ export class CleanSlateNodeAgentRuntime {
 	): AsyncIterable<CleanSlateStreamPart> {
 		const parsingSupport = new CleanSlateAgentParsingSupport(this.configService);
 		const budget = new CleanSlateExecutionBudget(parsingSupport.getExecutionLoopSettings().maxTurns);
-		const assistantText = new CleanSlateVisibleText();
+		let assistantText = new CleanSlateVisibleText();
+		const recordAssistantText = () => {
+			if (assistantText.toString().trim()) {
+				this.threadService.addMessage('assistant', assistantText.toString());
+			}
+			assistantText = new CleanSlateVisibleText();
+		};
 		for await (const part of this.queryRunner.run(
 			messages,
 			objective,
@@ -594,17 +618,21 @@ export class CleanSlateNodeAgentRuntime {
 				interactionMode,
 				executionFlow: phase === AgentPhase.PLANNING ? 'planning' : 'normal',
 				executionBudget: budget,
-				progressUpdates: this.options.progressUpdates
+				progressUpdates: this.options.progressUpdates,
+				takeSteeringMessages: () => this.steering.take()
 			}
 		)) {
-			if (part.type !== 'text') {
+			if (part.type === 'user_message') {
+				// Keep the saved conversation in the order it happened.
+				recordAssistantText();
+				this.threadService.addMessage('user', part.message.text, false, part.message.images);
+				this.taskSessionService.recordUserTurn(part.message.text);
+			} else if (part.type !== 'text') {
 				assistantText.append(part);
 			}
 			yield part;
 		}
-		if (assistantText.toString().trim()) {
-			this.threadService.addMessage('assistant', assistantText.toString());
-		}
+		recordAssistantText();
 	}
 
 	getAvailableToolCount(): number {

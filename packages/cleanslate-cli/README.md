@@ -144,6 +144,12 @@ Run `cleanslate` in a terminal to open the TUI. Useful commands:
 - `/logout` — remove the active provider credential
 - `/exit` — save and quit
 
+You can keep typing while the agent works. Enter queues the message, and queued
+messages are sent in order when the turn finishes. Commands queue too, except
+`/workers`, which runs right away. Press the up arrow to select a queued message: Enter edits it, `s` sends it to the running
+agent at its next step, and `x` removes it. Stopping a turn pauses the queue and
+keeps it with the session. `s` sends the selected message and resumes the queue.
+
 Use Page Up and Page Down for transcript scrollback. Escape cancels the active
 turn. Ctrl-O toggles the detailed tool-activity viewer; the normal transcript
 keeps consecutive calls in a compact summary. Ctrl-C exits when idle.

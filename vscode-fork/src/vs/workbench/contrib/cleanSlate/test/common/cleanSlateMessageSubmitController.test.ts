@@ -59,11 +59,12 @@ suite('CleanSlateMessageSubmitController', () => {
 				return {};
 			}
 		};
+		let suppressionCleared = false;
 		const composerView = {
 			getValue: () => 'Use the attached reference',
 			clearValue: () => undefined,
 			suppressAnnotationReferences: () => undefined,
-			clearAnnotationSuppression: () => undefined,
+			clearAnnotationSuppression: () => { suppressionCleared = true; },
 			setGenerating: () => undefined
 		};
 		const renderer = {
@@ -92,5 +93,63 @@ suite('CleanSlateMessageSubmitController', () => {
 		await new Promise(resolve => setTimeout(resolve, 0));
 
 		assert.deepStrictEqual(clearedSurfaces, [sessionSurface]);
+		assert.strictEqual(suppressionCleared, true);
+		assert.strictEqual(listedSurfaces.at(-1), 'agentManager:session-b');
+	});
+
+	test('Enter during a run queues the message and never stops the agent', async () => {
+		const queued: any[] = [];
+		const cleared: string[] = [];
+		let value = 'Also update the docs';
+		const sidebarViewModel = {
+			answerExternalQuestion: () => false,
+			getActiveSessionId: () => 'session',
+			hasPendingCommandApproval: () => false,
+			getIsGenerating: () => true,
+			getPendingSelectionReferences: () => [],
+			getPendingImages: () => ['data:image/png;base64,AA=='],
+			clearPendingImages: () => cleared.push('images'),
+			clearPendingSelectionReferences: () => cleared.push('selections'),
+			queueMessage: (content: any) => queued.push(content),
+			abortGeneration: () => assert.fail('Enter must not stop the agent'),
+			sendMessage: () => assert.fail('The message must wait')
+		};
+		const controller = new CleanSlateMessageSubmitController(
+			sidebarViewModel as any,
+			{ listCachedAnnotations: () => [] } as any,
+			{
+				getComposerView: () => ({ getValue: () => value, clearValue: () => { value = ''; } }) as any,
+				getRenderer: () => ({}) as any,
+				onBeforeSend: () => undefined,
+				onUpdateTitle: () => undefined,
+				onAnnotationsChanged: () => undefined
+			}
+		);
+		await controller.send();
+		assert.strictEqual(value, '');
+		assert.strictEqual(queued.length, 1);
+		assert.deepStrictEqual(cleared, ['images', 'selections']);
+		assert.strictEqual(queued[0].text, 'Also update the docs');
+		assert.deepStrictEqual(queued[0].images, ['data:image/png;base64,AA==']);
+		assert.deepStrictEqual(queued[0].present('Edited'), { content: 'Edited' });
+	});
+
+	test('an empty Enter during a run does nothing', async () => {
+		const sidebarViewModel = {
+			answerExternalQuestion: () => false,
+			getActiveSessionId: () => 'session',
+			hasPendingCommandApproval: () => false,
+			getIsGenerating: () => true,
+			getPendingSelectionReferences: () => [],
+			getPendingImages: () => [],
+			queueMessage: () => assert.fail('Nothing to queue'),
+			abortGeneration: () => assert.fail('Enter must not stop the agent')
+		};
+		const controller = new CleanSlateMessageSubmitController(
+			sidebarViewModel as any,
+			{ listCachedAnnotations: () => [] } as any,
+			{ getComposerView: () => ({ getValue: () => '' }) as any } as any
+		);
+		await controller.send();
 	});
 });

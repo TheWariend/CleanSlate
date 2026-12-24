@@ -3,7 +3,7 @@
  * Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { URI } from '../core/uri.js';
-import { CleanSlateExecutionFlow, IChatMessage, ICleanSlateContextService, ICleanSlateService } from '../protocol/cleanSlateAI.js';
+import { CleanSlateExecutionFlow, IChatMessage, ICleanSlateContextService, ICleanSlateService, ICleanSlateSteeringMessage } from '../protocol/cleanSlateAI.js';
 import { CleanSlateThreadService } from '../services/cleanSlateThreadService.js';
 import { CleanSlateTaskSessionService } from '../services/cleanSlateTaskSessionService.js';
 import { CleanSlateTool, CleanSlateToolContext } from '../services/cleanSlateTools.js';
@@ -63,6 +63,8 @@ export interface IExecutionRunOptions {
 	progressUpdates?: boolean;
 	/** Warmed semantic context injected into the first turn's context message when ready; never awaited. */
 	deferredSemanticContext?: ICleanSlateDeferredContext;
+	/** Read once before each model turn. Hands over messages the user sent during the run. */
+	takeSteeringMessages?: () => readonly ICleanSlateSteeringMessage[];
 }
 
 export class CleanSlateQueryRunner {
