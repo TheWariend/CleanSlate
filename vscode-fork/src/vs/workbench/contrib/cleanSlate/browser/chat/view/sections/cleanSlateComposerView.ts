@@ -12,7 +12,7 @@ import type { ICleanSlateBrowserAnnotation } from '../../../core/cleanSlateBrows
 import { policy } from '../../runtime/cleanSlateChatController.js';
 import { SLASH_COMMANDS } from '@cleanslate/sdk/composer/commands/slashCommands.js';
 import type { CleanSlateEditMode } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
-import { formatCleanSlateEditMode } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
+import { formatCleanSlateEditMode, getCleanSlateEditModeDescription } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
 import type { ICleanSlateEditorSelectionReference } from '../../providers/cleanSlateChatComposerProvider.js';
 import { setCleanSlateProviderLogo } from '../../providers/cleanSlateProviderLogos.js';
 import type { AIProvider } from '../../../../../../services/cleanSlate/common/core/cleanSlateAI.js';
@@ -326,16 +326,14 @@ export class CleanSlateComposerView {
 
 	updateEditMode(mode: CleanSlateEditMode): void {
 		if (this.modelDropdown.classList.contains('external-runtime')) { return; }
-		const auto = mode === 'auto';
-		this.editModeChip.classList.remove('full-access');
+		const auto = mode === 'auto' || mode === 'full';
+		this.editModeChip.classList.toggle('full-access', mode === 'full');
 		const icon = this.editModeChip.querySelector<HTMLElement>('.approval-mode-icon');
-		if (icon) { renderApprovalIcon(icon, auto ? 'automatic-review' : 'approval-required'); }
+		if (icon) { renderApprovalIcon(icon, mode === 'full' ? 'unrestricted' : auto ? 'automatic-review' : 'approval-required'); }
 		this.editModeChipLabel.textContent = formatCleanSlateEditMode(mode === 'manual' ? 'accept-edits' : mode);
 		this.editModeChip.classList.toggle('active', auto);
 		this.editModeChip.setAttribute('aria-pressed', auto ? 'true' : 'false');
-		this.editModeChip.title = auto
-			? 'File edits and commands are applied automatically. Click to change.'
-			: 'File edits are applied automatically, commands still wait for approval. Click to change.';
+		this.editModeChip.title = `${getCleanSlateEditModeDescription(mode === 'manual' ? 'accept-edits' : mode)}. Click to change.`;
 	}
 
 	updateContextWindowUsage(usage: ICleanSlateContextWindowUsage | null): void {

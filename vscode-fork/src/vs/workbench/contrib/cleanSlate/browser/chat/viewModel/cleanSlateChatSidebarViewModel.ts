@@ -275,6 +275,10 @@ export class CleanSlateChatSidebarViewModel {
 		this.sessionProvider.rejectCommand(blockId);
 	}
 
+	rememberCommand(blockId: string, effect: 'allow' | 'block'): void {
+		this.sessionProvider.rememberCommand(blockId, effect);
+	}
+
 	hasPendingCommandApproval(): boolean {
 		return this.sessionProvider.hasPendingCommandApproval();
 	}

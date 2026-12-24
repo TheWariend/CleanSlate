@@ -9,9 +9,16 @@ import { CLEANSLATE_EDIT_MODES } from '@cleanslate/sdk/protocol/cleanSlateAI.js'
 import { formatCleanSlateEditMode } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
 import { getCleanSlateEditModeDescription } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
 import type { CleanSlateEditMode } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
+import type { CleanSlateCommandRuleEffect, ICleanSlateCommandRules } from '@cleanslate/sdk/agent/cleanSlateCommandPermissions.js';
 import { CleanSlateChatSettingsProvider } from '../providers/cleanSlateChatSettingsProvider.js';
 
 import { isFullAccessMode, renderApprovalIcon } from './cleanSlateApprovalIcons.js';
+
+/** The saved command rules of the open chat's project. */
+export interface ICleanSlateCommandRuleSource {
+    list(): Promise<ICleanSlateCommandRules>;
+    remove(effect: CleanSlateCommandRuleEffect, rule: string): Promise<ICleanSlateCommandRules>;
+}
 
 /**
  * Dropup listing approval modes supported by hosted execution.
@@ -21,7 +28,7 @@ export class CleanSlateEditModeSelectorRenderer {
     private overlay: HTMLElement | undefined;
     private outsideClickListener: IDisposable | undefined;
 
-    constructor(private readonly settingsProvider: CleanSlateChatSettingsProvider) { }
+    constructor(private readonly settingsProvider: CleanSlateChatSettingsProvider, private readonly commandRules?: ICleanSlateCommandRuleSource) { }
 
 	toggleChoices(container: HTMLElement, anchor: HTMLElement, choices: { name: string; current: string; options: readonly { value: string; name: string; description?: string; kind?: string }[] }, select: (value: string) => Promise<void>): void {
 		if (this.overlay) { this.hide(); return; }
@@ -60,7 +67,7 @@ export class CleanSlateEditModeSelectorRenderer {
 			const mode = entry.value;
             const option = dom.append(overlay, dom.$('button.edit-mode-option')) as HTMLButtonElement;
             option.type = 'button';
-			const kind = choices ? ('kind' in entry ? entry.kind : undefined) : mode === 'auto' ? 'automatic-review' : 'approval-required';
+			const kind = choices ? ('kind' in entry ? entry.kind : undefined) : mode === 'full' ? 'unrestricted' : mode === 'auto' ? 'automatic-review' : 'approval-required';
 			option.classList.toggle('full-access', isFullAccessMode(kind ?? ''));
             option.classList.toggle('selected', mode === currentMode);
             option.setAttribute('aria-pressed', mode === currentMode ? 'true' : 'false');
@@ -90,6 +97,14 @@ export class CleanSlateEditModeSelectorRenderer {
         }
 
         this.positionOverlay(overlay, anchor, container);
+        if (!choices && this.commandRules) {
+            const showRules = (rules: ICleanSlateCommandRules) => {
+                if (this.overlay !== overlay) { return; }
+                this.renderRules(overlay, rules, showRules);
+                this.positionOverlay(overlay, anchor, container);
+            };
+            void this.commandRules.list().then(showRules, error => console.warn('[CleanSlate] Unable to read command rules:', error));
+        }
 
         this.outsideClickListener?.dispose();
         this.outsideClickListener = dom.addDisposableListener(document, 'mousedown', (event) => {
@@ -97,6 +112,40 @@ export class CleanSlateEditModeSelectorRenderer {
                 this.hide();
             }
         });
+    }
+
+    private renderRules(overlay: HTMLElement, rules: ICleanSlateCommandRules, update: (rules: ICleanSlateCommandRules) => void): void {
+        for (const element of overlay.querySelectorAll('.edit-mode-rules, .edit-mode-rules-header')) { element.remove(); }
+        const entries = [
+            ...rules.allow.map(rule => ({ effect: 'allow' as const, rule })),
+            ...rules.block.map(rule => ({ effect: 'block' as const, rule }))
+        ];
+        if (!entries.length && !rules.unreadable) { return; }
+        const header = dom.append(overlay, dom.$('.edit-mode-header.edit-mode-rules-header'));
+        dom.append(header, dom.$('.edit-mode-heading')).textContent = 'Rules for this project';
+        const list = dom.append(overlay, dom.$('.edit-mode-rules'));
+        if (rules.unreadable) {
+            dom.append(list, dom.$('.edit-mode-rule')).textContent = 'The saved rules could not be read, so more commands ask.';
+        }
+        for (const { effect, rule } of entries) {
+            const row = dom.append(list, dom.$('.edit-mode-rule'));
+            dom.append(row, dom.$('span')).textContent = effect === 'allow' ? 'Allow' : 'Block';
+            const text = dom.append(row, dom.$('code'));
+            text.textContent = rule;
+            text.title = rule;
+            const remove = dom.append(row, dom.$('button')) as HTMLButtonElement;
+            remove.type = 'button';
+            remove.title = 'Remove rule';
+            remove.setAttribute('aria-label', `Remove rule: ${effect} ${rule}`);
+            dom.append(remove, dom.$('i.codicon.codicon-close'));
+            remove.onclick = () => {
+                remove.disabled = true;
+                void this.commandRules!.remove(effect, rule).then(update, error => {
+                    remove.disabled = false;
+                    remove.title = error instanceof Error ? error.message : 'Unable to remove this rule.';
+                });
+            };
+        }
     }
 
     private positionOverlay(overlay: HTMLElement, anchor: HTMLElement, container: HTMLElement): void {

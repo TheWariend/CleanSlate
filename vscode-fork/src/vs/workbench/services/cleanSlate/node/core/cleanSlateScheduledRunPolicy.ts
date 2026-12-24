@@ -57,7 +57,7 @@ export function resolveCleanSlateScheduledRunConfiguration(
 		// run silently calls whatever model the chat was using.
 		providers: withProviderModel(base.providers, provider, model),
 		// Read-only by default; the scheduler never widens this itself.
-		editMode: task.permissionMode === 'full' ? 'auto' : 'manual',
+		editMode: task.permissionMode === 'full' ? 'full' : 'manual',
 		planMode: false,
 		interactionMode: 'agent'
 	} as ICleanSlateHostedAgentRunRequest['configuration'];

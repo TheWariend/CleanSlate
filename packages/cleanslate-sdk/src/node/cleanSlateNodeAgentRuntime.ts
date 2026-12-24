@@ -71,7 +71,7 @@ export interface ICleanSlateNodeAgentRuntimeOptions {
 	browserAutomationService?: import('../host/browserAutomation.js').ICleanSlateBrowserAutomationService;
 	/** Child runtimes share the parent's desktop browser without owning its lifetime. */
 	disposeBrowserAutomationService?: boolean;
-	approveCommand?: (request: { command: string; cwd?: string; reason?: string }) => Promise<boolean>;
+	approveCommand?: (request: import('../tools/types.js').ICleanSlateCommandApprovalInput) => Promise<boolean>;
 	/** Asks a person to approve a file mutation. Inherited by worker agents. */
 	approveToolEdit?: (request: { description: string; reason?: string; paths?: readonly string[] }) => Promise<boolean>;
 	onProgress?: (event: { type: string; [key: string]: any }) => void;

@@ -20,7 +20,7 @@ CleanSlate is an AI code editor that runs locally. The agent has access to power
 CleanSlate does **not** sandbox the agent. There are safeguards, and they are real, but they are correctness and awareness features rather than a security boundary:
 
 - **Plan mode** removes mutation tools and `execute_command` from the tool list and blocks them again at the call site. These restrictions are not an isolation boundary.
-- **Command approval** — `execute_command` requests user approval before running, and a declined command returns as cancelled.
+- **Command approval** — `execute_command` runs commands that only read the project without a prompt and asks before risky ones or ones it cannot classify. Auto mode also runs everyday project commands such as tests and builds, which execute project code. Full access asks for nothing except what your block rules leave unclear. A declined command returns as cancelled.
 - **Shell-edit blocking** — source edits attempted through shell redirection, `sed -i`, or heredocs are refused and redirected to the edit tools.
 
 In execution mode, an approved command runs with your full user privileges. If you need true isolation, run CleanSlate against a workspace inside a container or VM.

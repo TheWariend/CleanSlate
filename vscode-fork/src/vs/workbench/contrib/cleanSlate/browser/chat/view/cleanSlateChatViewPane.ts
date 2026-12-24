@@ -203,7 +203,10 @@ export class CleanSlateChatViewPane extends ViewPane implements IResponseRendere
             if (this.sidebarViewModel.getActiveSessionId() === event.cleanSlateSessionId) { this.updateModelDropdownState(); }
         }));
         this.reasoningSelectorRenderer = new CleanSlateReasoningSelectorRenderer(this.settingsProvider, this.modelProvider);
-        this.editModeSelectorRenderer = new CleanSlateEditModeSelectorRenderer(this.settingsProvider);
+        this.editModeSelectorRenderer = new CleanSlateEditModeSelectorRenderer(this.settingsProvider, {
+            list: () => this.sessionProvider.commandRules(),
+            remove: (effect, rule) => this.sessionProvider.commandRules({ action: 'remove', effect, rules: [rule] })
+        });
         this.historyOverlayRenderer = new CleanSlateHistoryOverlayRenderer(this.contextViewService);
         this.planApprovalController = new CleanSlatePlanApprovalController(this.sidebarViewModel, this.artifactService);
         this.annotationController = new CleanSlateAnnotationController(
@@ -470,6 +473,10 @@ export class CleanSlateChatViewPane extends ViewPane implements IResponseRendere
                     },
                     onApproveForSession: (blockId) => {
                         this.sidebarViewModel.approveCommandForSession(blockId);
+                        this.updateCommandApprovalVisibility();
+                    },
+                    onRemember: (blockId, effect) => {
+                        this.sidebarViewModel.rememberCommand(blockId, effect);
                         this.updateCommandApprovalVisibility();
                     },
                     onCancel: (blockId) => {

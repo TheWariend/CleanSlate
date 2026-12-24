@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
+import { CleanSlateCommandRuleStore } from '@cleanslate/sdk/node/cleanSlateCommandRuleStore.js';
 import { CleanSlateHostedAgentRuntime } from '@cleanslate/sdk/node/cleanSlateHostedAgentRuntime.js';
 import { CleanSlateNodeAgentRuntime } from '@cleanslate/sdk/node/cleanSlateNodeAgentRuntime.js';
 import { CleanSlateManagedTokenCoordinator } from '@cleanslate/sdk/protocol/cleanSlateManagedTokenCoordinator.js';
@@ -126,6 +127,12 @@ interface IReasoningTagSplitState {
 // so a non-reasoning turn is never withheld unbounded.
 const LEADING_REASONING_HOLD_CAP_CHARS = 8_000;
 
+/** The folder a chat works in, or undefined when it has no project. */
+function hostedProjectRoot(session: { readonly projectRoot?: string; readonly workDir?: string }): string | undefined {
+	const root = session.projectRoot || session.workDir;
+	return root?.startsWith('file:') ? fileURLToPath(root) : root || undefined;
+}
+
 export class NodeCleanSlateMainService extends Disposable implements ICleanSlateMainService {
 
     declare readonly _serviceBrand: undefined;
@@ -188,6 +195,7 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
     private readonly threadPersistenceStore: CleanSlateThreadPersistenceStore;
     private readonly localEmbeddingService: CleanSlateLocalEmbeddingService;
     private readonly agentHost: CleanSlateHostedAgentRuntime;
+    private readonly commandRuleStore = new CleanSlateCommandRuleStore();
 	private readonly externalAgents: ExternalAgentService;
 	private readonly localMemoryHost: CleanSlateLocalMemory;
 	private externalAgentEnvironment?: Promise<NodeJS.ProcessEnv>;
@@ -226,8 +234,8 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
         this.agentHost = this._register(new CleanSlateHostedAgentRuntime((request, hooks) => {
             const sessionKey = createHash('sha256').update(request.session.id).digest('hex');
             const storageHome = path.join(this.environmentService.userDataPath, 'cleanslate-agent-host', sessionKey);
-            const root = request.session.projectRoot || request.session.workDir;
-            const rootPath = root?.startsWith('file:') ? fileURLToPath(root) : root || path.join(storageHome, 'workspace');
+            const root = hostedProjectRoot(request.session);
+            const rootPath = root ?? path.join(storageHome, 'workspace');
             if (!path.isAbsolute(rootPath)) {
                 throw new Error('This workspace cannot be opened by the local agent host.');
             }
@@ -279,6 +287,13 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
         }, update => {
             this._onDidPublishThreadSession.fire(update);
             void this.persistPublishedThreadSession(update.session);
+        }, {
+            getRoot: request => hostedProjectRoot(request.session),
+            read: root => this.commandRuleStore.read(root),
+            save: (root, effect, rules) => {
+                try { this.commandRuleStore.save(root, effect, rules); }
+                catch (error) { this.logService.error('[CleanSlate] Unable to save a command rule:', error); }
+            }
         }));
         // Scheduled runs reuse the hosted agent host: every occurrence is a
         // normal chat, published and persisted like an interactive one.
@@ -380,6 +395,14 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
     getRuntimeConfig(): Promise<ICleanSlateRuntimeConfig> {
         return Promise.resolve(buildCleanSlateRuntimeConfig(this.envLookup));
     }
+
+	async commandRules({ root, change }: import('@cleanslate/sdk/agent/cleanSlateCommandPermissions.js').ICleanSlateCommandRulesRequest): Promise<import('@cleanslate/sdk/agent/cleanSlateCommandPermissions.js').ICleanSlateCommandRules> {
+		const projectRoot = hostedProjectRoot({ projectRoot: root });
+		if (!projectRoot || !path.isAbsolute(projectRoot)) { return { allow: [], block: [] }; }
+		if (change?.action === 'save') { this.commandRuleStore.save(projectRoot, change.effect, change.rules); }
+		if (change?.action === 'remove') { for (const rule of change.rules) { this.commandRuleStore.remove(projectRoot, change.effect, rule); } }
+		return this.commandRuleStore.read(projectRoot);
+	}
 
 	localMemory(request: import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryRequest): Promise<import('@cleanslate/sdk/agent/cleanSlateLocalMemoryTypes.js').ILocalMemoryResponse> { return this.localMemoryHost.handle(request); }
 

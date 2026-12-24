@@ -520,7 +520,10 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			}
 		);
 		this.reasoningSelectorRenderer = new CleanSlateReasoningSelectorRenderer(this.settingsProvider, this.modelProvider);
-		this.editModeSelectorRenderer = new CleanSlateEditModeSelectorRenderer(this.settingsProvider);
+		this.editModeSelectorRenderer = new CleanSlateEditModeSelectorRenderer(this.settingsProvider, {
+			list: () => this.sessionProvider.commandRules(),
+			remove: (effect, rule) => this.sessionProvider.commandRules({ action: 'remove', effect, rules: [rule] })
+		});
 		this.planApprovalController = new CleanSlatePlanApprovalController(this.sidebarViewModel, this.artifactService);
 		this.annotationController = new CleanSlateAnnotationController(
 			this.browserAutomationService,
@@ -1973,6 +1976,10 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 						this.sidebarViewModel.approveCommandForSession(blockId);
 						this.updateCommandApprovalVisibility();
 					},
+					onRemember: (blockId, effect) => {
+						this.sidebarViewModel.rememberCommand(blockId, effect);
+						this.updateCommandApprovalVisibility();
+					},
 					onCancel: blockId => {
 						this.sidebarViewModel.rejectCommand(blockId);
 						this.updateCommandApprovalVisibility();
@@ -2812,6 +2819,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 					onApprove: id => this.commandApprovalService.approve(id),
 					onApproveForSession: id => this.commandApprovalService.approveForSession(id),
 					onCancel: id => this.commandApprovalService.reject(id),
+					onRemember: (id, effect) => this.commandApprovalService.remember(id, effect),
 					onDidChange: () => undefined
 				});
 				const update = () => {

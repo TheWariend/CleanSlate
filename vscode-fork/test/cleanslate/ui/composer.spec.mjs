@@ -49,6 +49,38 @@ test('command approval supports session approval, rejection and re-entry', async
 	await expect.poll(() => page.evaluate(() => qa.events.map(e => e.name))).toEqual(['approveSession', 'cancel']);
 });
 
+test('command approval explains itself and can save the answer for the project', async ({ page }) => {
+	const request = { id: 'rule-1', command: 'npm test', cwd: '/qa/workspace', explanation: 'Runs code from this project.', suggestedRules: ['npm test'] };
+	await page.evaluate(request => qa.command.update(request), request);
+	await expect(page.locator('.cleanSlate-command-approval-explanation')).toHaveText(request.explanation);
+	for (const choice of ['approveProject', 'blockProject']) { await expectUsable(page.locator(`[data-choice="${choice}"].cleanSlate-command-approval-option`)); }
+	await page.locator('textarea').press('3');
+	await page.locator('textarea').press('Enter');
+	await page.evaluate(request => qa.command.update({ ...request, id: 'rule-2' }), request);
+	await page.locator('.cleanSlate-command-approval-option[data-choice="blockProject"]').click();
+	await page.locator('.cleanSlate-command-approval-submit').click();
+	await expect.poll(() => page.evaluate(() => qa.events.map(e => [e.name, e.args[0]]))).toEqual([['remember', 'allow'], ['remember', 'block']]);
+
+	// A command that no rule can describe offers only one-time answers.
+	await page.evaluate(request => qa.command.update({ ...request, id: 'rule-3', suggestedRules: [] }), request);
+	await expect(page.locator('.cleanSlate-command-approval-option[data-choice="approveProject"]')).toBeHidden();
+	await expect(page.locator('.cleanSlate-command-approval-option[data-choice="blockProject"]')).toBeHidden();
+});
+
+test('approval modes offer full access and list removable project rules', async ({ page }) => {
+	await page.evaluate(async () => { document.getElementById('fixture').replaceChildren(); await (await import('/qa/browser-fixtures.mjs')).mountApprovalModes(); });
+	await page.locator('.cleanSlate-edit-mode-chip').click();
+	await expect(page.locator('.edit-mode-option-label')).toHaveText(['Accept edits', 'Auto', 'Full access']);
+	await expect(page.locator('.edit-mode-rule code')).toHaveText(['npm test', 'npm run lint *', 'git push']);
+	const remove = page.getByRole('button', { name: 'Remove rule: block git push', exact: true });
+	await expectUsable(remove);
+	await remove.click();
+	await expect(page.locator('.edit-mode-rule code')).toHaveText(['npm test', 'npm run lint *']);
+	await page.locator('.edit-mode-option', { hasText: 'Full access' }).click();
+	await expect(page.locator('.cleanSlate-edit-mode-overlay')).toHaveCount(0);
+	await expect.poll(() => page.evaluate(() => qa.events.find(e => e.name === 'saveMode')?.args[0])).toBe('full');
+});
+
 test('plan revision requires input and dismiss does not approve', async ({ page }) => {
 	await page.evaluate(() => qa.plan.updateVisibility(true));
 	await page.locator('.cleanSlate-plan-approval-option[data-choice="revise"]').click();
