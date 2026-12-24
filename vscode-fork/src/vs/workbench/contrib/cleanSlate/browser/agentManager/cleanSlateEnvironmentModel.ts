@@ -3,7 +3,7 @@
  * Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { extUri } from '../../../../../base/common/resources.js';
+import { extUriBiasedIgnorePathCase } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import type { ICleanSlateMainService } from '../../../../services/cleanSlate/common/core/cleanSlateAI.js';
 import type { ICleanSlateManagedEntitlements } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
@@ -106,7 +106,7 @@ export async function readCleanSlateEnvironmentGit(service: ICleanSlateMainServi
 		branch: branch?.trim() || 'Detached HEAD',
 		branches: (branches ?? '').split('\n').filter(Boolean),
 		worktrees: trees.map(({ path, branch }) => ({ path, branch })),
-		worktree: trees.find(tree => !tree.main && !!folder && extUri.isEqual(URI.file(tree.path), URI.file(folder)))?.path,
+		worktree: trees.find(tree => !tree.main && !!folder && extUriBiasedIgnorePathCase.isEqual(URI.file(tree.path), URI.file(folder)))?.path,
 		remote: repositoryRemote ? cleanSlateRepositoryUrl(repositoryRemote.trim()) : undefined,
 		staged, changed, remotes: remoteNames, upstream: upstream?.trim() || undefined
 	};

@@ -5,7 +5,7 @@
 
 import * as dom from '../../../../../base/browser/dom.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
-import { extUri } from '../../../../../base/common/resources.js';
+import { extUriBiasedIgnorePathCase } from '../../../../../base/common/resources.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { URI } from '../../../../../base/common/uri.js';
 import type { ICleanSlateWorktree } from '@cleanslate/sdk/services/cleanSlateWorktreeTypes.js';
@@ -128,7 +128,7 @@ export function renderCleanSlateEnvironment(body: HTMLElement, options: ICleanSl
 			if (!host.isConnected) { return; }
 			if (options.worktrees) { row(host, Codicon.add, 'New chat in a worktree', options.worktrees.onCreate); }
 			for (const worktree of git.worktrees) {
-				const agent = managed.find(candidate => extUri.isEqual(URI.file(candidate.path), URI.file(worktree.path)));
+				const agent = managed.find(candidate => extUriBiasedIgnorePathCase.isEqual(URI.file(candidate.path), URI.file(worktree.path)));
 				const current = worktree.path === git.worktree;
 				const item = row(host, Codicon.folder, worktree.branch, () => options.onWorktree(worktree.path), current ? '✓' : '');
 				item.button.title = worktree.path;
