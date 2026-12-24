@@ -1424,15 +1424,21 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	}
 
 	private async startNewChatInWorktree(cwd: string): Promise<void> {
+		const request = this.workspaceSelectionRequest;
 		// A chat started from another worktree still belongs to the project, not to that worktree's branch.
 		const current = (await this.worktreeHost!.list(cwd)).find(worktree => extUriBiasedIgnorePathCase.isEqualOrParent(URI.file(cwd), URI.file(worktree.path)));
 		if (current) {
 			cwd = joinPath(URI.file(current.basePath), relativePath(URI.file(current.path), URI.file(cwd)) ?? '').fsPath;
 		}
 		// Declining to trust the project must not leave an unused worktree behind.
-		if (!await this.instantiationService.invokeFunction(prepareCleanSlateProject, URI.file(cwd))) { return; }
+		if (!await this.instantiationService.invokeFunction(prepareCleanSlateProject, URI.file(cwd)) || request !== this.workspaceSelectionRequest) { return; }
 		const created = await this.worktreeHost!.create({ cwd, description: localize('cleanSlate.agentManager.worktreeChat', 'Chat') });
 		if (!created) { throw new Error(localize('cleanSlate.agentManager.worktreeNoGit', 'This project is not a Git repository.')); }
+		// The user moved on to another chat or project meanwhile.
+		if (request !== this.workspaceSelectionRequest) {
+			await this.worktreeHost!.remove(created.worktree.path);
+			return;
+		}
 		await this.openWorktree(cwd, created.worktree);
 		if (created.uncommittedBaseFiles > 0) {
 			this.notificationService.info(localize('cleanSlate.agentManager.worktreeUncommitted', 'The new worktree starts from your last commit. {0} uncommitted file(s) stay in {1}.', created.uncommittedBaseFiles, created.worktree.basePath));
