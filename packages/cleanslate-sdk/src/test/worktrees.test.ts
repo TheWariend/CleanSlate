@@ -47,10 +47,10 @@ describe('CleanSlate worktrees', () => {
 	test('two worktrees and the main folder keep separate copies of the same file', async () => {
 		const [one, two] = await Promise.all([create('Fix login'), create('Fix login')]);
 		assert.notEqual(one.path, two.path);
-		const listed = await worktrees.list(repo);
+		const current = await worktrees.list(repo);
 		for (const created of [one, two]) {
 			assert.equal(created.basePath, repo);
-			assert.deepEqual(listed.find(item => item.branch === created.branch), created);
+			assert.deepEqual(current.find(item => item.branch === created.branch), created);
 		}
 		assert.notEqual(one.branch, two.branch);
 		assert.match(one.branch, /^cleanslate\/fix-login-[0-9a-f]{6}$/);
