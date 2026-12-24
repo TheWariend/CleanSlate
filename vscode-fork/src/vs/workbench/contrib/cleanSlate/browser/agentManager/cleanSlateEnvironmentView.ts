@@ -16,6 +16,8 @@ export interface ICleanSlateEnvironmentOptions {
 	readonly agent: string;
 	readonly agentIconUrl?: string;
 	readonly agentIconMonochrome?: boolean;
+	/** Sections the user opened. A refresh in the background opens them again. */
+	readonly expanded?: Set<string>;
 	readonly loadGit: () => Promise<ICleanSlateEnvironmentGit | undefined>;
 	readonly loadChanges: () => Promise<{ added: number; deleted: number; count: number }>;
 	readonly loadUsage: () => Promise<string | import('../../../../services/cleanSlate/common/externalAgents/externalAgentTypes.js').IExternalAgentUsage>;
@@ -94,18 +96,23 @@ export function renderCleanSlateEnvironment(body: HTMLElement, options: ICleanSl
 	const expandable = (parent: HTMLElement, icon: ThemeIcon, label: string, render: (host: HTMLElement) => Promise<void> | void) => {
 		const host = dom.$('.cleanSlate-environment-expanded');
 		host.hidden = true;
-		const control = row(parent, icon, label, () => {
-			host.hidden = !host.hidden;
+		const show = (visible: boolean) => {
+			host.hidden = !visible;
 			control.button.setAttribute('aria-expanded', String(!host.hidden));
 			control.meta.textContent = host.hidden ? '⌄' : '⌃';
-			if (!host.hidden) {
+			if (host.hidden) {
+				options.expanded?.delete(icon.id);
+			} else {
+				options.expanded?.add(icon.id);
 				dom.clearNode(host);
 				const content = dom.append(host, dom.$('div'));
 				Promise.resolve().then(() => render(content)).catch(error => { if (content.isConnected) { dom.clearNode(content); message(content, error instanceof Error ? error.message : 'Could not load. Close and reopen to retry.'); } });
 			}
-		}, '⌄');
+		};
+		const control = row(parent, icon, label, () => show(!!host.hidden), '⌄');
 		control.button.setAttribute('aria-expanded', 'false');
 		dom.append(parent, host);
+		if (options.expanded?.has(icon.id)) { show(true); }
 		return control;
 	};
 	const changes = row(card, Codicon.diffMultiple, 'Changes', options.onChanges, '…');

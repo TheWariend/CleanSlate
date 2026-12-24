@@ -1314,6 +1314,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	private environmentRenderVersion = 0;
 	private readonly worktreeHost: ICleanSlateWorktreeHost | undefined;
 	private environmentGitBusy = false;
+	private environmentExpanded: { cwd: string | undefined; sections: Set<string> } | undefined;
 	private renderEnvironment(): void {
 		const version = ++this.environmentRenderVersion;
 		const host = this.environmentHost;
@@ -1322,7 +1323,10 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		host.hidden = !visible;
 		host.parentElement?.classList.toggle('environment-visible', visible);
 		this.environmentToggle?.setAttribute('aria-pressed', String(this.environmentVisible));
-		if (!visible) { return; }
+		if (!visible) {
+			this.environmentExpanded = undefined;
+			return;
+		}
 		const snapshot = this.sidebarViewModel.getCurrentSessionSnapshot();
 		const sessionId = snapshot.id;
 		const root = snapshot.workDir || snapshot.projectRoot || this.selectedWorkspaceEntry?.folderUri?.fsPath;
@@ -1330,8 +1334,16 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		const current = () => this.environmentRenderVersion === version && this.sidebarViewModel.getActiveSessionId() === sessionId;
 		const externalId = snapshot.externalAgent?.agentId;
 		const externalDescriptor = externalId ? this.externalAgentDescriptors.get(externalId) : undefined;
+		const previous = this.environmentExpanded;
+		const expanded = previous && previous.cwd === cwd ? previous : { cwd, sections: new Set<string>() };
+		this.environmentExpanded = expanded;
+		// A refresh while an action runs replaces its row, so its error cannot be shown there.
+		const act = async (action: () => Promise<void>) => {
+			try { await action(); } catch (error) { this.notificationService.error(error instanceof Error ? error.message : String(error)); }
+		};
 		renderCleanSlateEnvironment(host, {
 			cwd,
+			expanded: expanded.sections,
 			agent: externalId ? externalDescriptor?.name ?? externalId : 'CleanSlate',
 			agentIconUrl: FileAccess.asBrowserUri((externalDescriptor?.iconPath ?? 'vs/workbench/contrib/cleanSlate/browser/media/logo.png') as Parameters<typeof FileAccess.asBrowserUri>[0]).toString(true),
 			agentIconMonochrome: externalDescriptor?.monochromeIcon,
@@ -1396,10 +1408,10 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			},
 			worktrees: this.worktreeHost && cwd ? {
 				load: () => this.listWorktrees(cwd),
-				onCreate: async () => { if (current()) { await this.startNewChatInWorktree(cwd); this.renderEnvironment(); } },
-				onReview: async worktree => { if (current()) { await this.reviewWorktree(cwd, worktree); this.renderEnvironment(); } },
-				onMerge: async worktree => { if (current() && await this.mergeWorktree(cwd, worktree)) { this.renderEnvironment(); this.updatePendingEdits(); } },
-				onDiscard: async worktree => { if (current() && await this.discardWorktree(worktree)) { this.renderEnvironment(); } }
+				onCreate: () => act(async () => { if (current()) { await this.startNewChatInWorktree(cwd); this.renderEnvironment(); } }),
+				onReview: worktree => act(async () => { if (current()) { await this.reviewWorktree(cwd, worktree); this.renderEnvironment(); } }),
+				onMerge: worktree => act(async () => { if (current() && await this.mergeWorktree(cwd, worktree)) { this.renderEnvironment(); this.updatePendingEdits(); } }),
+				onDiscard: worktree => act(async () => { if (current() && await this.discardWorktree(worktree)) { this.renderEnvironment(); } })
 			} : undefined,
 			onChanges: () => { if (current()) { this.setReviewScopeMode('working'); this.selectRightPaneTab('review', true); } },
 			onOpenUrl: url => openCleanSlateEnvironmentUrl(url, href => this.openerService.open(URI.parse(href), {
@@ -1436,7 +1448,9 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		if (!created) { throw new Error(localize('cleanSlate.agentManager.worktreeNoGit', 'This project is not a Git repository.')); }
 		// The user moved on to another chat or project meanwhile.
 		if (request !== this.workspaceSelectionRequest) {
-			await this.worktreeHost!.remove(created.worktree.path);
+			if (!(await this.worktreeHost!.remove(created.worktree.path)).removed) {
+				this.notificationService.info(localize('cleanSlate.agentManager.unusedWorktreeKept', 'The unused worktree {0} was kept because it has files that are not in Git.', created.worktree.path));
+			}
 			return;
 		}
 		await this.openWorktree(cwd, created.worktree);

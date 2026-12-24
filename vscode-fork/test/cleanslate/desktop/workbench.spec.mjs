@@ -1078,9 +1078,11 @@ test('a chat gets its own worktree, and its changes are reviewed, merged or disc
 	await environment.getByRole('button', { name: 'New chat in a worktree' }).click();
 	await expect.poll(worktrees).toHaveLength(1);
 	const [first] = await worktrees();
-	await expect(environment.getByRole('button', { name: /Worktree/ })).toBeVisible();
 	const branch = await git(first, 'branch', '--show-current');
 	expect(branch).toMatch(/^cleanslate\//);
+	// Opening the chat runs many Git commands, which takes a while on a busy machine.
+	await expect(environment).toContainText(branch, { timeout: 20_000 });
+	await expect(environment.getByRole('button', { name: /Worktree/ })).toBeVisible();
 	await expect(environment.getByRole('button', { name: branch }).first()).toBeVisible();
 
 	// Edits in the worktree stay out of the main folder until they are merged.
@@ -1088,6 +1090,11 @@ test('a chat gets its own worktree, and its changes are reviewed, merged or disc
 	expect(await readFile(join(workspace, 'qa.txt'), 'utf8')).toBe(mainText);
 	await reopen(/Worktree/);
 	await expect(environment).toContainText('1 changed file');
+	// A change on disk refreshes the panel, which keeps the section open.
+	await writeFile(join(first, 'second.txt'), 'Another file.\n');
+	await expect(environment).toContainText('2 changed files', { timeout: 20_000 });
+	await rm(join(first, 'second.txt'));
+	await expect(environment).toContainText('1 changed file', { timeout: 20_000 });
 	await screenshot('worktree in Environment');
 	await environment.getByRole('button', { name: /Review$/ }).click();
 	await expect(manager.locator('.cleanSlate-agent-manager-right-pane')).toContainText('qa.txt');
@@ -1173,6 +1180,7 @@ test('two agents edit the same file at the same time, each in its own worktree',
 			await expect.poll(async () => (await git(workspace, 'branch', '--list', 'cleanslate/*', '--format=%(refname:short)')).split('\n').filter(Boolean).length).toBe(branches.length + 1);
 			const branch = (await git(workspace, 'branch', '--list', 'cleanslate/*', '--format=%(refname:short)')).split('\n').find(name => !branches.includes(name));
 			branches.push(branch);
+			await expect(environment).toContainText(branch, { timeout: 20_000 });
 			await expect(environment.getByRole('button', { name: branch }).first()).toBeVisible();
 			await manager.locator('textarea.cleanSlate-chat-input').first().fill(`Write as ${agent} in qa.txt.`);
 			await manager.getByRole('button', { name: 'Send message', exact: true }).click();
