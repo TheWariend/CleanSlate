@@ -1093,6 +1093,12 @@ function sessionCommandKey(request: { command: string; cwd?: string }): string {
 	return `${request.cwd ?? ''}\n${request.command}`;
 }
 
+/** Whether an edit restores a history entry without naming the file. */
+export function restoresUnknownFile(input: unknown): boolean {
+	const { historyEntryId, path } = (input ?? {}) as { historyEntryId?: unknown; path?: unknown };
+	return !!historyEntryId && !path;
+}
+
 /** Whether an edit names a file that could change later permissions, wherever the tool puts the path. */
 export function editsProtectedPath(input: unknown): boolean {
 	if (!input || typeof input !== 'object') { return false; }
@@ -1662,7 +1668,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 				if (runtimeRef.current?.getSessionSnapshot().task?.awaitingApproval) {
 					return false;
 				}
-				if (modeRef.current === 'auto' && (activePermissionMode === 'full' || !editsProtectedPath(request.input))) {
+				if (modeRef.current === 'auto' && (activePermissionMode === 'full' || (!editsProtectedPath(request.input) && !restoresUnknownFile(request.input)))) {
 					return true;
 				}
 				if (modeRef.current === 'planning') {

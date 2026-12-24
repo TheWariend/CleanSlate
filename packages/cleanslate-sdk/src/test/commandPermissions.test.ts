@@ -61,7 +61,7 @@ test('risky commands are recognised with a reason', () => {
 test('everyday project work is routine, and additions to it are not', () => {
 	expectRisk('routine', ['npm test', 'npm test -- --grep login', 'npm run build', 'npm run test:unit', 'npm ci', 'pnpm install --frozen-lockfile', 'npx tsc --noEmit', 'npx tsc -p tsconfig.json',
 		'python3 -m pytest -k login', 'cargo test', 'go test -run TestLogin ./...', 'make build', 'mkdir -p src/new', 'git add -A', 'git commit -m "Add login"', 'git commit -am x', 'git switch -c feat/x', 'git fetch origin']);
-	expectRisk('unclear', ['npm install left-pad', 'npm run deploy', 'npm run clean', 'npm run wipe', 'npm run test-and-deploy', 'npx some-package', 'npm test --script-shell=./x', 'go test -exec ./x', 'go build -toolexec ./x', 'make test CC=./x',
+	expectRisk('unclear', ['npm install left-pad', 'npm run deploy', 'npm run clean', 'npm run wipe', 'touch .git/config', 'mkdir -p .git/hooks', 'npm run test-and-deploy', 'npx some-package', 'npm test --script-shell=./x', 'go test -exec ./x', 'go build -toolexec ./x', 'make test CC=./x',
 		'cargo test --config x', 'git fetch ext::sh', 'git fetch --upload-pack=./x', 'git commit --no-verify -m x', 'git checkout main', 'git merge x', 'python -m pytest -p evil']);
 });
 
@@ -124,6 +124,14 @@ test('a tool request that is not a shell command always asks outside full access
 	assert.equal(decide('{\n  "tool": "delete"\n}', 'auto').action, 'ask');
 });
 
+test('commands with spaces can be saved as rules on Windows', () => {
+	const options = { mode: 'ask' as const, roots: ['C:\\work'], platform: 'win32' as const };
+	const request = { command: 'python "my file.py"', cwd: 'C:\\work' };
+	const { suggestedRules } = decideCleanSlateCommand(request, { ...options, rules: { allow: [], block: [] } });
+	assert.deepEqual(suggestedRules, ['python "my file.py"']);
+	assert.equal(decideCleanSlateCommand(request, { ...options, rules: { allow: suggestedRules, block: [] } }).action, 'allow');
+});
+
 test('an allow rule covers its command and nothing chained to it', () => {
 	const rules = { allow: ['npm test', 'python script.py *', 'rm -rf build'] };
 	assert.equal(decide('npm test', 'ask', rules).action, 'allow');
@@ -151,6 +159,9 @@ test('a block rule wins in every mode and over an allow rule', () => {
 	assert.equal(decide('$(echo git) "push"', 'full', rules).action, 'ask');
 	assert.equal(decide('sh -c "$CMD"', 'full', rules).action, 'ask');
 	assert.equal(decide('sh -c "$CMD"', 'full').action, 'allow');
+	for (const command of ['xargs -a list git push', 'sudo -u me -h host git push', 'timeout -s KILL 5 git push', 'xargs -a list sh -c "git push"', 'env -S x nice -n 5 git push']) {
+		assert.equal(decide(command, 'full', rules).action, 'block', command);
+	}
 });
 
 test('unreadable rules never widen access', () => {
@@ -209,7 +220,7 @@ test('a damaged rule file is reported and left alone', () => {
 	const home = mkdtempSync(join(tmpdir(), 'cleanslate-rules-'));
 	try {
 		const store = new CleanSlateCommandRuleStore(home);
-		for (const text of ['{', '{"version":2}', '{"version":1,"projects":{"/a":{"allow":"npm test"}}}', '{"version":1,"projects":{"/a":5}}', '{"version":1,"projects":{"/a":[]}}', '{"version":1,"projects":[]}']) {
+		for (const text of ['{', '{"version":2}', '{"version":1,"projects":{"/a":{"block":["git push &&"]}}}', '{"version":1,"projects":{"/a":{"allow":"npm test"}}}', '{"version":1,"projects":{"/a":5}}', '{"version":1,"projects":{"/a":[]}}', '{"version":1,"projects":[]}']) {
 			writeFileSync(store.filePath, text);
 			assert.equal(store.read('/a').unreadable, true, text);
 			assert.throws(() => store.save('/a', 'allow', ['npm test']));

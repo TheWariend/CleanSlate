@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CleanSlateCommandRuleStore } from '@cleanslate/sdk/node';
 import { CliPermissionPolicy, runRulesCommand } from '../permissions.js';
-import { commandApprovalOptions, editsProtectedPath } from '../tui.js';
+import { commandApprovalOptions, editsProtectedPath, restoresUnknownFile } from '../tui.js';
 
 function withRules(run: (store: CleanSlateCommandRuleStore, root: string) => void): void {
 	const root = mkdtempSync(join(tmpdir(), 'cleanslate-cli-rules-'));
@@ -78,4 +78,6 @@ test('auto mode still asks before edits that control Git or permissions', () => 
 	assert.equal(editsProtectedPath({ file_path: '/app/.git/config', content: 'x' }), true);
 	assert.equal(editsProtectedPath({ files: [{ file_path: '/app/a.ts' }, { path: '/app/.git/hooks/pre-commit' }] }), true);
 	assert.equal(editsProtectedPath({ file_path: '/app/a.ts', content: '/app/.git/config' }), false);
+	assert.equal(restoresUnknownFile({ historyEntryId: '1' }), true);
+	assert.equal(restoresUnknownFile({ historyEntryId: '1', path: '/app/a.ts' }), false);
 });

@@ -217,6 +217,7 @@ function readVariable(command: string, index: number): number | undefined {
 }
 
 /** Quotes a word so that parsing it again gives the same text. */
-export function quoteCleanSlateCommandWord(text: string): string {
+export function quoteCleanSlateCommandWord(text: string, platform?: CleanSlateCommandPlatform): string {
+	if (platform === 'win32') { return /^[\w@+=:,.\\/-]+$/.test(text) ? text : `"${text}"`; }
 	return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
 }

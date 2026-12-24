@@ -114,6 +114,10 @@ export function splitUnreadableCommand(command: string): string[][] {
 /** Commands handed to another shell or program, such as `sh -c '...'` and `find -exec ...`. */
 export function nestedCleanSlateCommands(words: readonly string[]): string[][] {
 	const [program, ...args] = unwrapCleanSlateCommand(words);
+	if (WRAPPERS.has(programName(words[0] ?? '')) && words.length > 1) {
+		// Which options take a value differs per wrapper, so the wrapped command may start at any word.
+		return [words.slice(1)].concat(nestedCleanSlateCommands(words.slice(1)), words.slice(2).map((_word, index) => words.slice(index + 2)));
+	}
 	if (program === 'eval') { return splitUnreadableCommand(args.join(' ')); }
 	if (/^(?:sh|bash|zsh|dash|ksh|fish|cmd|powershell|pwsh)$/.test(program ?? '')) {
 		const index = args.findIndex(arg => /^(?:-[a-z]*c|-command|\/[ck])$/i.test(arg));
@@ -336,7 +340,7 @@ const BUILD_TOOLS: Record<string, RegExp> = Object.assign(Object.create(null), {
 function isRoutine(program: string, args: readonly string[]): boolean {
 	const safeOptions = (values: readonly string[], traps = TOOL_TRAPS) => values.every(value => !traps.test(value));
 	switch (program) {
-		case 'mkdir': case 'touch': return true;
+		case 'mkdir': case 'touch': return !args.some(isCleanSlateProtectedPath);
 		case 'npm': case 'pnpm': case 'yarn': case 'bun': {
 			const [action = '', ...rest] = args;
 			if (action === 'ci' || action === 'install' || action === 'i') {

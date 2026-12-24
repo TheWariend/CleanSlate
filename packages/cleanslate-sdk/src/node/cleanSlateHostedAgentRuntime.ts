@@ -216,12 +216,13 @@ export class CleanSlateHostedAgentRuntime {
 			const approval = entry.approvals.get(update.approvalId);
 			if (approval) {
 				entry.approvals.delete(update.approvalId);
+				// The answer counts even when saving it as a rule fails.
+				approval.resolve(update.request === 'approve');
 				// Only rules this host suggested are saved, never text from the view.
 				const root = this.commandRules?.getRoot(entry.request);
 				if (update.rememberRule && root && approval.request.suggestedRules?.length) {
 					this.commandRules!.save(root, update.rememberRule, approval.request.suggestedRules);
 				}
-				approval.resolve(update.request === 'approve');
 			}
 		}
 		this.onUpdate(this.snapshot(entry, update.request === 'sync'));
@@ -329,8 +330,10 @@ export class CleanSlateHostedAgentRuntime {
 			// edits without a prompt, so asking here would stall every chat.
 			if (!scheduled) {
 				// Edits here would let a later harmless-looking command run code.
-				return mode !== 'full' && command.paths?.some(isCleanSlateProtectedPath)
-					? this.enqueueApproval(entry, sessionId, { ...command, explanation: 'Changes files that control Git or permissions.' })
+				const explanation = !command.paths?.length ? 'The file this changes is not known yet.'
+					: command.paths.some(isCleanSlateProtectedPath) ? 'Changes files that control Git or permissions.' : undefined;
+				return mode !== 'full' && explanation
+					? this.enqueueApproval(entry, sessionId, { ...command, explanation })
 					: Promise.resolve(true);
 			}
 			// A scheduled run whose mode is unknown is treated as the strictest

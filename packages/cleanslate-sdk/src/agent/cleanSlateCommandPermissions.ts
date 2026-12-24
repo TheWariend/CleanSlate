@@ -96,14 +96,14 @@ export function normalizeCleanSlateCommandRule(text: string, platform?: CleanSla
 	const open = words.length > 1 && isWildcard(words.at(-1)!);
 	const fixed = open ? words.slice(0, -1) : words;
 	if (redirects.length || fixed.some(word => word.dynamic || word.glob)) { return undefined; }
-	const rule = fixed.map(word => quoteCleanSlateCommandWord(word.text)).join(' ') + (open ? ' *' : '');
+	const rule = fixed.map(word => quoteCleanSlateCommandWord(word.text, platform)).join(' ') + (open ? ' *' : '');
 	return parseCleanSlateCommand(rule, platform).ok ? rule : undefined;
 }
 
 function suggestRules(parts: readonly ICleanSlateCommandPart[], platform?: CleanSlateCommandPlatform): string[] {
 	const rules = parts.map(part => part.command.words.some(word => word.glob)
 		? undefined
-		: normalizeCleanSlateCommandRule(part.command.words.map(word => quoteCleanSlateCommandWord(word.text)).join(' '), platform));
+		: normalizeCleanSlateCommandRule(part.command.words.map(word => quoteCleanSlateCommandWord(word.text, platform)).join(' '), platform));
 	return rules.every((rule): rule is string => !!rule) ? [...new Set(rules)] : [];
 }
 

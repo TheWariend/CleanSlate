@@ -1324,12 +1324,18 @@ export class CleanSlateChatSessionProvider extends Disposable {
             // The approval promise belongs to this view only. Detaching the view
             // leaves the host's pending decision intact for the next subscriber.
             let rememberRule: CleanSlateCommandRuleEffect | undefined;
-            void this.commandApprovalService.requestApproval({ ...request, onRemember: effect => { rememberRule = effect; } }).then(approved => {
+            void this.commandApprovalService.requestApproval({ ...request, onRemember: effect => { rememberRule = effect; } }).then(async approved => {
                 if (!this.hostedApprovals.delete(request.id)) { return; }
-                return this.cleanSlateMainService.publishThreadSession({
+                await this.cleanSlateMainService.publishThreadSession({
                     originId: this.providerId, session: update.session,
                     request: approved ? 'approve' : 'reject', approvalId: request.id, rememberRule
                 });
+                if (rememberRule) {
+                    const saved = await this.cleanSlateMainService.commandRules({ root: update.session.projectRoot || update.session.workDir || '' });
+                    if (!request.suggestedRules?.every(rule => saved[rememberRule!].includes(rule))) {
+                        this.notificationService.warn('Your answer was used this time, but the rule for this project could not be saved.');
+                    }
+                }
             }).catch(error => console.warn('[CleanSlate] Failed to resolve hosted approval:', error));
         }
     }

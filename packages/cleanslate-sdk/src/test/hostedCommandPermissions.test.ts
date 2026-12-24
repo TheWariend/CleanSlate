@@ -14,7 +14,7 @@ import { executeCommandTool, startBackgroundCommandTool } from '../tools/Execute
 import type { CleanSlateEditMode, ICleanSlateHostedAgentRunRequest } from '../protocol/cleanSlateAI.js';
 
 /** A run that stays open, so approvals can be requested as a tool would. */
-async function openRun(editMode: CleanSlateEditMode | undefined, options: { project?: boolean; scheduled?: 'ask' | 'full' } = {}) {
+async function openRun(editMode: CleanSlateEditMode | undefined, options: { project?: boolean; scheduled?: 'default' | 'full' } = {}) {
 	const root = await mkdtemp(join(tmpdir(), 'cleanslate-permissions-'));
 	const store = new CleanSlateCommandRuleStore(join(root, 'home'));
 	let hooks!: IHostedAgentHooks;
@@ -113,11 +113,16 @@ test('edits apply without a prompt except where they would control Git or permis
 		assert.match(run.pending()[0].explanation ?? '', /Git/);
 		run.answer('reject');
 		assert.equal(await answer, false);
+		// Restoring a history entry names no file.
+		const unknown = run.hooks.approveToolEdit({ description: 'Restore history entry 1' });
+		assert.equal(run.pending().length, 1);
+		run.answer('reject');
+		assert.equal(await unknown, false);
 	} finally { await run.close(); }
 });
 
 test('a scheduled run asks unless its owner chose full access', async () => {
-	const asking = await openRun('manual', { scheduled: 'ask' });
+	const asking = await openRun('manual', { scheduled: 'default' });
 	const full = await openRun('full', { scheduled: 'full' });
 	try {
 		const answer = asking.ask('rm -rf build');
