@@ -75,6 +75,16 @@ suite('CleanSlate Environment actions', () => {
 		assert.strictEqual(await fs.readFile(path.join(repository, 'file.txt'), 'utf8'), 'local edit\n');
 	});
 
+	test('tells a linked worktree from the main checkout, also in a subfolder', async () => {
+		const linked = path.join(directory, 'linked checkout');
+		await git('worktree', 'add', '-b', 'linked', linked);
+		await fs.mkdir(path.join(linked, 'nested'));
+		assert.strictEqual((await readCleanSlateEnvironmentGit(service, repository))?.worktree, undefined);
+		const state = await readCleanSlateEnvironmentGit(service, path.join(linked, 'nested'));
+		assert.deepStrictEqual({ branch: state?.branch, worktree: state?.worktree }, { branch: 'linked', worktree: linked });
+		assert.deepStrictEqual(state?.worktrees, [{ path: repository, branch: 'main' }, { path: linked, branch: 'linked' }]);
+	});
+
 	test('publishes to a local bare remote, then pushes to the existing upstream', async () => {
 		const remote = path.join(directory, 'remote.git');
 		await git('init', '--bare', remote); await git('remote', 'add', 'origin', remote);

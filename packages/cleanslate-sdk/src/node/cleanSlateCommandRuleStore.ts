@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { findCleanSlateWorktreeProject } from './cleanSlateNodeWorktrees.js';
 import { normalizeCleanSlateCommandRule, type CleanSlateCommandRuleEffect, type ICleanSlateCommandRules } from '../agent/cleanSlateCommandPermissions.js';
 
 const RULE_PLATFORM = process.platform === 'win32' ? 'win32' : 'posix';
@@ -30,7 +31,7 @@ export class CleanSlateCommandRuleStore {
 
 	read(root: string): ICleanSlateCommandRules {
 		try {
-			const project = this.load().projects[projectKey(root)];
+			const project = this.load().projects[this.projectKey(root)];
 			return { allow: project?.allow ?? [], block: project?.block ?? [] };
 		} catch {
 			return { allow: [], block: [], unreadable: true };
@@ -55,9 +56,19 @@ export class CleanSlateCommandRuleStore {
 			: { allow, block: block.filter(saved => saved !== rule) });
 	}
 
+	/** One key per project, however its folder was reached. An agent's worktree follows the rules of its project. */
+	private projectKey(root: string): string {
+		const project = findCleanSlateWorktreeProject(root, path.join(path.dirname(this.filePath), 'worktrees')) ?? root;
+		try {
+			return fs.realpathSync.native(project);
+		} catch {
+			return path.resolve(project);
+		}
+	}
+
 	private update(root: string, change: (rules: ICleanSlateCommandRules) => ICleanSlateCommandRules): ICleanSlateCommandRules {
 		const projects = new Map(Object.entries(this.load().projects));
-		const key = projectKey(root);
+		const key = this.projectKey(root);
 		const saved = projects.get(key);
 		const rules = change({ allow: saved?.allow ?? [], block: saved?.block ?? [] });
 		if (rules.allow.length || rules.block.length) {
@@ -95,13 +106,4 @@ export class CleanSlateCommandRuleStore {
 function getCommandRuleHome(env: NodeJS.ProcessEnv = process.env): string {
 	const configured = env['CLEANSLATE_HOME']?.trim();
 	return configured ? path.resolve(configured) : path.join(os.homedir(), '.cleanslate');
-}
-
-/** One key per folder, however it was reached. */
-function projectKey(root: string): string {
-	try {
-		return fs.realpathSync.native(root);
-	} catch {
-		return path.resolve(root);
-	}
 }

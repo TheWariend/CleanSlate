@@ -1075,7 +1075,10 @@ export class CleanSlateChatSessionProvider extends Disposable {
 		if (!presentation) {
 			return;
 		}
-		if (event.type === 'progress' && event.streamPart) {
+		const { worktree } = event.agent;
+		if (event.type === 'started' && worktree) {
+			presentation.queue.push({ type: 'chat_text', kind: 'commentary', content: `Working in its own worktree on branch \`${worktree.branch}\`\n\n\`${worktree.path}\`\n\n` });
+		} else if (event.type === 'progress' && event.streamPart) {
 			presentation.queue.push(event.streamPart);
 		} else if (event.type === 'completed' || event.type === 'failed' || event.type === 'cancelled') {
 			if (event.type === 'failed') {
@@ -1088,6 +1091,9 @@ export class CleanSlateChatSessionProvider extends Disposable {
 				presentation.queue.push({ type: 'chat_text', kind: 'final_answer', content: 'Worker cancelled.' });
 			} else if (event.type === 'completed' && !event.agent.output?.trim()) {
 				presentation.queue.push({ type: 'chat_text', kind: 'final_answer', content: 'Worker completed without a response.' });
+			}
+			if (worktree && !worktree.removed && (worktree.changedFiles?.length || worktree.unmergedCommits)) {
+				presentation.queue.push({ type: 'chat_text', kind: 'final_answer', content: `\n\nChanges are on branch \`${worktree.branch}\`. Open Environment to review, merge or discard them.` });
 			}
 			presentation.queue.push(undefined);
 		}
@@ -2430,6 +2436,21 @@ export class CleanSlateChatSessionProvider extends Disposable {
 		} finally { this.externalHostCalls.delete(event.requestId); }
 	}
 
+	/** Services scoped to one folder, so an agent there does not see another project's files. */
+	private createFolderServices(metadata: Required<ICleanSlateSessionWorkspaceMetadata>, store: DisposableStore, browserChat = false): { instantiationService: IInstantiationService; workspaceContextService: IWorkspaceContextService } {
+		const workspaceContextService = new CleanSlateSessionWorkspaceContextService(this.workspaceContextService, metadata);
+		const contextService = new CleanSlateSessionContextService(this.cleanSlateContextService, workspaceContextService, browserChat);
+		const instantiationService = this.instantiationService.createChild(
+			new ServiceCollection(
+				[IWorkspaceContextService, workspaceContextService],
+				[ICleanSlateContextService, contextService],
+				[ICleanSlateIndexService, new SyncDescriptor(CleanSlateIndexServiceProxy)]
+			),
+			store
+		);
+		return { instantiationService, workspaceContextService };
+	}
+
     private createLiveSession(
         sessionId: string = this.createSessionId(),
         planMode = false,
@@ -2439,17 +2460,8 @@ export class CleanSlateChatSessionProvider extends Disposable {
         browserChat = false
     ): ICleanSlateLiveSession {
 		const workspaceMetadata = this.normalizeWorkspaceMetadata(metadata);
-		const workspaceContextService = new CleanSlateSessionWorkspaceContextService(this.workspaceContextService, workspaceMetadata);
-		const contextService = new CleanSlateSessionContextService(this.cleanSlateContextService, workspaceContextService, browserChat);
 		const instantiationStore = new DisposableStore();
-		const sessionInstantiationService = this.instantiationService.createChild(
-			new ServiceCollection(
-				[IWorkspaceContextService, workspaceContextService],
-				[ICleanSlateContextService, contextService],
-				[ICleanSlateIndexService, new SyncDescriptor(CleanSlateIndexServiceProxy)]
-			),
-			instantiationStore
-		);
+		const { instantiationService: sessionInstantiationService, workspaceContextService } = this.createFolderServices(workspaceMetadata, instantiationStore, browserChat);
         const threadService = new CleanSlateThreadService();
         const taskSessionService = new CleanSlateTaskSessionService();
         let agent: CleanSlateAgent;
@@ -2460,6 +2472,9 @@ export class CleanSlateChatSessionProvider extends Disposable {
             agent.setSessionId(sessionId);
             agent.setToolSurface(this.surface);
             agent.setBrowserChatMode(browserChat);
+            agent.setFolderInstantiation((folder, store) => this.createFolderServices(this.normalizeWorkspaceMetadata({
+                workspaceId: folder.toString(), projectRoot: folder.toString(), workDir: folder.fsPath, workspaceName: basename(folder)
+            }), store).instantiationService);
             // The agent's injected IWorkspaceContextService is the session-scoped override; give it
             // the real IDE-open workspace too so tools can tell same-project from cross-project
             // before revealing files/artifacts in the editor.

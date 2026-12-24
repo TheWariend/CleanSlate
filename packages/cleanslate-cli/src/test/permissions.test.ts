@@ -51,6 +51,18 @@ test('commands ask by risk, and auto mode adds everyday project work', () => wit
 	assert.match(policy.decideCommand({ command: 'rm -rf build', cwd: root }, root).reason, /Deletes files/);
 }));
 
+test('a worker in its own worktree may only treat that folder as its project', () => withRules((store, root) => {
+	const project = join(root, 'project');
+	const worktree = join(root, 'worktree');
+	store.save(project, 'block', ['npm publish']);
+	const action = (command: string) => new CliPermissionPolicy('default', store)
+		.decideCommand({ command, cwd: worktree, rootPath: worktree, toolName: 'execute_command' }, project, true).action;
+	assert.equal(action('npm test'), 'allow');
+	assert.equal(action('mkdir src'), 'allow');
+	assert.equal(action('mkdir ../project/src'), 'ask');
+	assert.equal(action('npm publish'), 'block');
+}));
+
 test('/rules saves, lists and removes rules that commands then follow', () => withRules((store, root) => {
 	const decide = (command: string, mode: 'default' | 'full' = 'default') => new CliPermissionPolicy(mode, store).decideCommand({ command, cwd: root }, root).action;
 	assert.match(runRulesCommand('', root, store), /No command rules/);

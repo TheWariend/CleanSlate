@@ -3,6 +3,8 @@
  * Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { extUriBiasedIgnorePathCase } from '../../../../../base/common/resources.js';
+import { URI } from '../../../../../base/common/uri.js';
 import type { ICleanSlateMainService } from '../../../../services/cleanSlate/common/core/cleanSlateAI.js';
 import type { ICleanSlateManagedEntitlements } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
 import type { IExternalAgentUsage } from '@cleanslate/sdk/externalAgents/externalAgentTypes.js';
@@ -36,6 +38,8 @@ export interface ICleanSlateEnvironmentGit {
 	readonly branch: string;
 	readonly branches: readonly string[];
 	readonly worktrees: readonly { path: string; branch: string }[];
+	/** Set when this folder is a linked worktree instead of the main checkout. */
+	readonly worktree?: string;
 	readonly remote?: string;
 	readonly staged: number;
 	readonly changed: number;
@@ -66,14 +70,15 @@ export async function readCleanSlateEnvironmentGit(service: ICleanSlateMainServi
 		throw new Error(inside.stderr || 'Could not read repository state.');
 	}
 	if (inside.stdout.trim() !== 'true') { return undefined; }
-	const [branch, branches, worktrees, remote, status, remotes, upstream] = await Promise.all([
+	const [branch, branches, worktrees, remote, status, remotes, upstream, root] = await Promise.all([
 		run('git symbolic-ref --quiet --short HEAD', true),
 		run('git for-each-ref --format="%(refname:short)" refs/heads/'),
 		run('git worktree list --porcelain -z'),
 		run('git remote get-url origin', true),
 		run('git status --porcelain=v1 -z'),
 		run('git remote'),
-		run('git rev-parse --abbrev-ref --symbolic-full-name @{upstream}', true)
+		run('git rev-parse --abbrev-ref --symbolic-full-name @{upstream}', true),
+		run('git rev-parse --show-toplevel')
 	]);
 	let staged = 0;
 	let changed = 0;
@@ -89,15 +94,19 @@ export async function readCleanSlateEnvironmentGit(service: ICleanSlateMainServi
 	const repositoryRemote = remote || (remoteNames.length === 1
 		? await run(`git remote get-url -- '${remoteNames[0].replace(/'/g, `'\\''`)}'`, true)
 		: undefined);
+	const folder = root?.replace(/\r?\n$/, '');
+	// Git always lists the main checkout first.
+	const trees = (worktrees ?? '').split('\0\0').flatMap((block, index) => {
+		const fields = block.split('\0');
+		const worktreePath = fields.find(field => field.startsWith('worktree '))?.slice(9);
+		const name = fields.find(field => field.startsWith('branch refs/heads/'))?.slice(18);
+		return worktreePath && !fields.includes('bare') ? [{ path: worktreePath, branch: name ?? 'Detached HEAD', main: index === 0 }] : [];
+	});
 	return {
 		branch: branch?.trim() || 'Detached HEAD',
 		branches: (branches ?? '').split('\n').filter(Boolean),
-		worktrees: (worktrees ?? '').split('\0\0').flatMap(block => {
-			const fields = block.split('\0');
-			const worktreePath = fields.find(field => field.startsWith('worktree '))?.slice(9);
-			const name = fields.find(field => field.startsWith('branch refs/heads/'))?.slice(18);
-			return worktreePath && !fields.includes('bare') ? [{ path: worktreePath, branch: name ?? 'Detached HEAD' }] : [];
-		}),
+		worktrees: trees.map(({ path, branch }) => ({ path, branch })),
+		worktree: trees.find(tree => !tree.main && !!folder && extUriBiasedIgnorePathCase.isEqual(URI.file(tree.path), URI.file(folder)))?.path,
 		remote: repositoryRemote ? cleanSlateRepositoryUrl(repositoryRemote.trim()) : undefined,
 		staged, changed, remotes: remoteNames, upstream: upstream?.trim() || undefined
 	};

@@ -14,7 +14,7 @@ import { Codicon } from '../../../../../base/common/codicons.js';
 import { hash } from '../../../../../base/common/hash.js';
 import * as json from '../../../../../base/common/json.js';
 import { Disposable, DisposableStore, IDisposable, IReference, MutableDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
-import { basename, dirname, extUri, isEqualOrParent } from '../../../../../base/common/resources.js';
+import { basename, dirname, extUri, extUriBiasedIgnorePathCase, isEqualOrParent, joinPath, relativePath } from '../../../../../base/common/resources.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { generateUuid } from '../../../../../base/common/uuid.js';
@@ -31,7 +31,8 @@ import { ILabelService } from '../../../../../platform/label/common/label.js';
 import { showCleanSlateChatImport } from '../settings/cleanSlateChatImport.js';
 import { createCleanSlatePluginsServices } from '../settings/cleanSlatePluginsActions.js';
 import { CleanSlatePluginsView } from '../settings/cleanSlatePluginsView.js';
-import { prepareCleanSlateProject } from '../settings/cleanSlateProjectOpen.js';
+import { createCleanSlateWorktreeClient, type ICleanSlateWorktree, type ICleanSlateWorktreeHost } from '@cleanslate/sdk/services/cleanSlateWorktreeTypes.js';
+import { prepareCleanSlateProject, prepareCleanSlateWorktree } from '../settings/cleanSlateProjectOpen.js';
 import { IMarkdownRendererService } from '../../../../../platform/markdown/browser/markdownRenderer.js';
 import { IMarkerService } from '../../../../../platform/markers/common/markers.js';
 import { INotificationService, Severity } from '../../../../../platform/notification/common/notification.js';
@@ -430,6 +431,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			this.recordWorkspaceLocation();
 			this.composerView?.focus();
 		}));
+		this.worktreeHost = cleanSlateMainService.worktree ? createCleanSlateWorktreeClient(request => cleanSlateMainService.worktree!(request)) : undefined;
 		this.sessionRepository = new CleanSlateAgentManagerSessionRepository(cleanSlateMainService, this.sessionMapper, this.projectProvider);
 
 		for (const sessionId of loadCleanSlateDeletedSessionIds(this.storageService)) {
@@ -934,6 +936,7 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.shellDisposables.add(toDisposable(() => environmentToggle.remove()));
 		this.environmentToggle.onclick = () => {
 			this.environmentVisible = !this.environmentVisible;
+			this.environmentExpanded = undefined;
 			this.renderEnvironment();
 		};
 		this.bindNavResize(shell.navResizeHandle);
@@ -1310,7 +1313,9 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 	}
 
 	private environmentRenderVersion = 0;
+	private readonly worktreeHost: ICleanSlateWorktreeHost | undefined;
 	private environmentGitBusy = false;
+	private environmentExpanded: { sessionId: string; sections: Set<string> } | undefined;
 	private renderEnvironment(): void {
 		const version = ++this.environmentRenderVersion;
 		const host = this.environmentHost;
@@ -1327,8 +1332,16 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		const current = () => this.environmentRenderVersion === version && this.sidebarViewModel.getActiveSessionId() === sessionId;
 		const externalId = snapshot.externalAgent?.agentId;
 		const externalDescriptor = externalId ? this.externalAgentDescriptors.get(externalId) : undefined;
+		const previous = this.environmentExpanded;
+		const expanded = previous && previous.sessionId === sessionId ? previous : { sessionId, sections: new Set<string>() };
+		this.environmentExpanded = expanded;
+		// A refresh while an action runs replaces its row, so its error cannot be shown there.
+		const act = async (action: () => Promise<void>) => {
+			try { await action(); } catch (error) { this.notificationService.error(error instanceof Error ? error.message : String(error)); }
+		};
 		renderCleanSlateEnvironment(host, {
 			cwd,
+			expanded: expanded.sections,
 			agent: externalId ? externalDescriptor?.name ?? externalId : 'CleanSlate',
 			agentIconUrl: FileAccess.asBrowserUri((externalDescriptor?.iconPath ?? 'vs/workbench/contrib/cleanSlate/browser/media/logo.png') as Parameters<typeof FileAccess.asBrowserUri>[0]).toString(true),
 			agentIconMonochrome: externalDescriptor?.monochromeIcon,
@@ -1384,12 +1397,164 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 				finally { this.environmentGitBusy = false; }
 				if (current()) { this.renderEnvironment(); this.updatePendingEdits(); }
 			},
-			onWorktree: async path => { if (current()) { await this.startNewChatInProject({ id: URI.file(path).toString(), label: basename(URI.file(path)), folderUri: URI.file(path), description: path }); this.renderEnvironment(); } },
+			onWorktree: async path => {
+				if (!current() || !cwd) { return; }
+				const managed = (await this.worktreeHost?.list(cwd))?.find(worktree => extUriBiasedIgnorePathCase.isEqual(URI.file(worktree.path), URI.file(path)));
+				if (managed) { await this.openWorktree(cwd, managed); }
+				else { await this.startNewChatInProject({ id: URI.file(path).toString(), label: basename(URI.file(path)), folderUri: URI.file(path), description: path }); }
+				this.renderEnvironment();
+			},
+			worktrees: this.worktreeHost && cwd ? {
+				load: () => this.listWorktrees(cwd),
+				onCreate: () => act(async () => { if (current()) { await this.startNewChatInWorktree(cwd); this.renderEnvironment(); } }),
+				onReview: worktree => act(async () => { if (current()) { await this.reviewWorktree(cwd, worktree); this.renderEnvironment(); } }),
+				onMerge: worktree => act(async () => { if (current() && await this.mergeWorktree(cwd, worktree)) { this.renderEnvironment(); this.updatePendingEdits(); } }),
+				onDiscard: worktree => act(async () => { if (current() && await this.discardWorktree(worktree)) { this.renderEnvironment(); } })
+			} : undefined,
 			onChanges: () => { if (current()) { this.setReviewScopeMode('working'); this.selectRightPaneTab('review', true); } },
 			onOpenUrl: url => openCleanSlateEnvironmentUrl(url, href => this.openerService.open(URI.parse(href), {
 				openExternal: true, allowContributedOpeners: false, fromUserGesture: true, fromWorkspace: true
 			}))
 		});
+	}
+
+	/** The host's worktrees, described by the chat that works in them when there is one. */
+	private async listWorktrees(cwd: string): Promise<ICleanSlateWorktree[]> {
+		const [worktrees, sessions] = await Promise.all([this.worktreeHost!.list(cwd), this.getWorkspaceSessions()]);
+		return worktrees.map(worktree => {
+			const chats = sessions.filter(session => this.isSessionInWorktree(session, worktree));
+			const titled = chats.find(session => this.sessionMapper.hasVisibleSessionContent(session));
+			return { ...worktree, description: titled?.title || worktree.description, busy: worktree.busy || chats.some(session => this.isRunningSession(session)) };
+		});
+	}
+
+	private isSessionInWorktree(session: ICleanSlateSessionSnapshot, worktree: ICleanSlateWorktree): boolean {
+		const uri = this.projectProvider.getSessionWorkspaceUri(session);
+		return !!uri && extUriBiasedIgnorePathCase.isEqualOrParent(uri, URI.file(worktree.path));
+	}
+
+	private async startNewChatInWorktree(cwd: string): Promise<void> {
+		const request = this.workspaceSelectionRequest;
+		// A chat started from another worktree still belongs to the project, not to that worktree's branch.
+		const current = (await this.worktreeHost!.list(cwd)).find(worktree => extUriBiasedIgnorePathCase.isEqualOrParent(URI.file(cwd), URI.file(worktree.path)));
+		if (current) {
+			cwd = joinPath(URI.file(current.basePath), relativePath(URI.file(current.path), URI.file(cwd)) ?? '').fsPath;
+		}
+		// Declining to trust the project must not leave an unused worktree behind.
+		if (!await this.instantiationService.invokeFunction(prepareCleanSlateProject, URI.file(cwd)) || request !== this.workspaceSelectionRequest) { return; }
+		const created = await this.worktreeHost!.create({ cwd, description: localize('cleanSlate.agentManager.worktreeChat', 'Chat') });
+		if (!created) { throw new Error(localize('cleanSlate.agentManager.worktreeNoGit', 'This project is not a Git repository.')); }
+		// The user moved on to another chat or project meanwhile.
+		if (request !== this.workspaceSelectionRequest) {
+			if (!(await this.worktreeHost!.remove(created.worktree.path)).removed) {
+				this.notificationService.info(localize('cleanSlate.agentManager.unusedWorktreeKept', 'The unused worktree {0} was kept because it has files that are not in Git.', created.worktree.path));
+			}
+			return;
+		}
+		await this.openWorktree(cwd, created.worktree);
+		if (created.uncommittedBaseFiles > 0) {
+			this.notificationService.info(localize('cleanSlate.agentManager.worktreeUncommitted', 'The new worktree starts from your last commit. {0} uncommitted file(s) stay in {1}.', created.uncommittedBaseFiles, created.worktree.basePath));
+		}
+	}
+
+	/** False when the user stopped it or moved on to something else. */
+	private async openWorktree(cwd: string, worktree: ICleanSlateWorktree): Promise<boolean> {
+		const folderUri = URI.file(worktree.workspacePath);
+		const request = ++this.workspaceSelectionRequest;
+		if (!await this.instantiationService.invokeFunction(prepareCleanSlateWorktree, URI.file(cwd), folderUri) || request !== this.workspaceSelectionRequest) { return false; }
+		const project = worktree.workspacePath === worktree.path ? worktree.basePath : worktree.workspacePath;
+		await this.startNewChat({
+			id: folderUri.toString(),
+			label: `${basename(URI.file(project))} · ${basename(URI.file(worktree.path))}`,
+			description: `${worktree.branch}\n${folderUri.fsPath}`,
+			folderUri
+		});
+		return this.isSessionInWorktree(this.sidebarViewModel.getCurrentSessionSnapshot(), worktree);
+	}
+
+	private async reviewWorktree(cwd: string, worktree: ICleanSlateWorktree): Promise<void> {
+		const active = this.sidebarViewModel.getCurrentSessionSnapshot();
+		if (!this.isSessionInWorktree(active, worktree) && !await this.openWorktree(cwd, worktree)) { return; }
+		// Commits are only visible when compared with where the branch started.
+		this.setReviewScopeMode(worktree.unmergedCommits > 0 ? 'branch' : 'working');
+		this.selectRightPaneTab('review', true);
+	}
+
+	private async mergeWorktree(cwd: string, worktree: ICleanSlateWorktree): Promise<boolean> {
+		const { confirmed } = await this.dialogService.confirm({
+			message: localize('cleanSlate.agentManager.mergeWorktree', 'Merge {0} into {1}?', worktree.branch, worktree.baseBranch ?? worktree.basePath),
+			detail: localize('cleanSlate.agentManager.mergeWorktreeDetail', 'Uncommitted changes in the worktree are committed first. The merge goes into {0}.', worktree.basePath),
+			primaryButton: localize('cleanSlate.agentManager.merge', 'Merge')
+		});
+		if (!confirmed) { return false; }
+		let result = await this.worktreeHost!.merge(worktree.path, { message: worktree.description });
+		if (result.status === 'conflicts') {
+			const files = result.files.join('\n');
+			if (result.inWorktree) {
+				await this.dialogService.warn(
+					localize('cleanSlate.agentManager.conflictsLeft', 'Some conflicts are not resolved yet'),
+					localize('cleanSlate.agentManager.conflictsLeftDetail', '{0}\n\nFix them in {1}, stage the files, then merge again. Nothing was merged.', files, worktree.path));
+				return true;
+			}
+			const { confirmed: resolve } = await this.dialogService.confirm({
+				type: 'warning',
+				message: localize('cleanSlate.agentManager.mergeConflicts', '{0} conflicts with {1}', result.branch, result.into),
+				detail: localize('cleanSlate.agentManager.mergeConflictsDetail', '{0}\n\nNothing was merged and your main folder was not changed. You can put the conflicts in the worktree and fix them there.', files),
+				primaryButton: localize('cleanSlate.agentManager.resolveInWorktree', 'Resolve in Worktree')
+			});
+			if (!resolve) { return true; }
+			result = await this.worktreeHost!.merge(worktree.path, { keepConflicts: true });
+			if (result.status === 'conflicts') {
+				if (!await this.openWorktree(cwd, worktree)) { return true; }
+				this.setReviewScopeMode('working');
+				this.selectRightPaneTab('review', true);
+				return true;
+			}
+		}
+		// The open chat keeps its folder. Any other finished worktree is cleaned up.
+		if (!this.isSessionInWorktree(this.sidebarViewModel.getCurrentSessionSnapshot(), worktree)) {
+			try {
+				if ((await this.worktreeHost!.remove(worktree.path)).removed) { await this.forgetWorktree(worktree); }
+				else { this.notificationService.info(localize('cleanSlate.agentManager.worktreeKept', 'The worktree of {0} was kept because it still has files that are not in Git.', result.branch)); }
+			} catch (error) { this.notificationService.warn(error instanceof Error ? error.message : String(error)); }
+		}
+		this.notificationService.info(localize('cleanSlate.agentManager.worktreeMerged', 'Merged {0} into {1}.', result.branch, result.into));
+		return true;
+	}
+
+	private async discardWorktree(worktree: ICleanSlateWorktree): Promise<boolean> {
+		const result = await this.worktreeHost!.remove(worktree.path);
+		if (!result.removed) {
+			const files = result.changedFiles.slice(0, 10).join('\n') + (result.changedFiles.length > 10 ? '\n…' : '');
+			const { confirmed } = await this.dialogService.confirm({
+				type: 'warning',
+				message: localize('cleanSlate.agentManager.discardWorktree', 'Delete the unsaved work in {0}?', worktree.branch),
+				detail: localize('cleanSlate.agentManager.discardWorktreeDetail', '{0} uncommitted file(s) and {1} commit(s) exist only in this worktree. This cannot be undone.\n\n{2}', result.changedFiles.length, result.unsavedCommits,
+					[files, result.ignoredFiles ? localize('cleanSlate.agentManager.discardIgnored', 'Files that Git ignores, such as local settings or installed packages, are deleted too.') : ''].filter(Boolean).join('\n\n')),
+				primaryButton: localize('cleanSlate.agentManager.discardWork', 'Delete Work')
+			});
+			if (!confirmed) { return false; }
+			await this.worktreeHost!.remove(worktree.path, { discardUnsaved: true });
+		}
+		if (this.isSessionInWorktree(this.sidebarViewModel.getCurrentSessionSnapshot(), worktree)) {
+			const folderUri = URI.file(worktree.basePath);
+			await this.startNewChatInProject({ id: folderUri.toString(), label: basename(folderUri), folderUri, description: folderUri.fsPath });
+		}
+		await this.forgetWorktree(worktree);
+		return true;
+	}
+
+	/** Drops the project entry and unused chats of a removed worktree. Conversations stay in history. */
+	private async forgetWorktree(worktree: ICleanSlateWorktree): Promise<void> {
+		const sessions = new Map((await this.getWorkspaceSessions()).map(session => [session.id, session]));
+		// A chat without messages is only known to its tab.
+		for (const id of this.openWorkspaceTabIds) {
+			const session = this.sessionCache.get(id);
+			if (session) { sessions.set(id, session); }
+		}
+		const unused = [...sessions.values()].filter(session => this.isSessionInWorktree(session, worktree) && !this.sessionMapper.hasVisibleSessionContent(session));
+		await this.deleteSessions(unused);
+		await this.removeWorkspaceEntry({ id: worktree.workspacePath, label: worktree.branch, folderUri: URI.file(worktree.workspacePath) });
 	}
 
 	private openRightPaneTab(tab: CleanSlateAgentManagerRightTab): void {
@@ -3145,8 +3310,12 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			return cleanSlateChanges;
 		}
 		const reviewScopeRoots = await this.getActiveReviewScopeRoots();
+		const branchBase = mode === 'branch' && reviewScopeRoots.length === 1 && reviewScopeRoots[0].scheme === 'file'
+			? (await this.worktreeHost?.list(reviewScopeRoots[0].fsPath).catch(() => []))
+				?.find(worktree => extUriBiasedIgnorePathCase.isEqualOrParent(reviewScopeRoots[0], URI.file(worktree.path)))?.mergeBase
+			: undefined;
 		const gitChanges = reviewScopeRoots.length > 0
-			? await collectGitReviewChanges(this.cleanSlateMainService, this.fileService, { roots: reviewScopeRoots, mode })
+			? await collectGitReviewChanges(this.cleanSlateMainService, this.fileService, { roots: reviewScopeRoots, mode, branchBase })
 			: [];
 		// The staged/unstaged/branch scopes are precise git comparisons — mixing
 		// in SCM-provider or session edits would break their meaning.
@@ -4705,7 +4874,12 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		if (!root || !this.isNewChatActive()) {
 			return;
 		}
-		const entries = await this.getSelectableWorkspaceEntries();
+		const selected = this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry();
+		const cwd = selected.folderUri?.scheme === 'file' ? selected.folderUri.fsPath : undefined;
+		const [entries, canUseWorktree] = await Promise.all([
+			this.getSelectableWorkspaceEntries(),
+			!!this.worktreeHost && !!cwd && this.cleanSlateMainService.executeCommand({ command: 'git rev-parse --verify HEAD', cwd, timeoutMs: 8000 }).then(result => result.success, () => false)
+		]);
 		this.workspacePickerView.show({
 			targetWindow: this.targetWindow,
 			root,
@@ -4714,6 +4888,9 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 			selectedEntry: this.selectedWorkspaceEntry ?? this.getCurrentWorkspaceEntry(),
 			projectProvider: this.projectProvider,
 			onSelectWorkspace: entry => void this.startNewChatInProject(entry),
+			onNewWorktree: canUseWorktree
+				? () => void this.startNewChatInWorktree(cwd!).catch(error => this.notificationService.error(error instanceof Error ? error.message : String(error)))
+				: undefined,
 			onAddProject: () => void this.addNewProject()
 		});
 	}

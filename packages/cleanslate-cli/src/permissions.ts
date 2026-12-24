@@ -49,7 +49,7 @@ export class CliPermissionPolicy {
 	decideCommand(request: ICleanSlateCommandApprovalInput, root: string, auto = false): ICleanSlateCommandDecision {
 		return decideCleanSlateCommand(request, {
 			mode: this.mode === 'full' ? 'full' : auto ? 'auto' : 'ask',
-			rules: this.rules.read(root), roots: [root],
+			rules: this.rules.read(root), roots: [request.rootPath ?? root],
 			platform: process.platform === 'win32' ? 'win32' : 'posix'
 		});
 	}

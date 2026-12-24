@@ -383,7 +383,7 @@ export class CleanSlateHostedAgentRuntime {
 		// The run request decides the mode, so a scheduled run only reaches
 		// `full` when its owner chose it.
 		const project = this.commandRules?.getRoot(entry.request);
-		const root = project ?? command.cwd;
+		const root = command.rootPath ?? project ?? command.cwd;
 		const decision = decideCleanSlateCommand(command, {
 			mode, roots: root ? [root] : [],
 			rules: project ? this.commandRules!.read(project) : NO_CLEANSLATE_COMMAND_RULES,

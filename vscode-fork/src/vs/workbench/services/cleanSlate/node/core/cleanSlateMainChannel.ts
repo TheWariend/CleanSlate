@@ -157,6 +157,9 @@ export class CleanSlateMainChannel implements IServerChannel {
 				return this.service.getExternalAgentUsage(arg);
 			case 'listExternalAgents':
 				return this.service.listExternalAgents();
+			case 'worktree':
+				if (!this.service.worktree) { throw new Error('Worktrees are unavailable. Quit and reopen CleanSlate.'); }
+				return this.service.worktree(arg[0]);
 			case 'commandRules':
 				return this.service.commandRules(arg[0]);
 			case 'localMemory':
@@ -352,6 +355,10 @@ export class CleanSlateMainChannelClient implements ICleanSlateMainService {
     localEmbeddings(options: ICleanSlateLocalEmbeddingOptions, token: CancellationToken): Promise<ICleanSlateLocalEmbeddingResponse> {
         return this.channel.call('localEmbeddings', [options], token);
     }
+
+	worktree(request: import('@cleanslate/sdk/services/cleanSlateWorktreeTypes.js').CleanSlateWorktreeRequest): Promise<unknown> {
+		return this.channel.call('worktree', [request]);
+	}
 
     executeCommand(options: ICleanSlateCommandExecutionOptions) {
         return this.channel.call('executeCommand', [options]);

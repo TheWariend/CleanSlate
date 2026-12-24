@@ -9,6 +9,7 @@ import { Box, type DOMElement, measureElement, Static, Text, useApp, useInput, u
 import {
 	CleanSlateCommandRuleStore,
 	CleanSlateNodeAgentRuntime,
+	CleanSlateNodeWorktrees,
 	createNodeProviderConfiguration
 } from '@cleanslate/sdk/node';
 import { apiKeyFromEnvironment, CliProvider, ICliArguments, SUPPORTED_PROVIDERS } from './argv.js';
@@ -16,6 +17,7 @@ import { CLEANSLATE_BANNER_ROWS, CleanSlateBanner, CleanSlateCenteredLogo } from
 import { LiveTurnBuffer } from './liveTurn.js';
 import { ApprovalQueue } from './approvalQueue.js';
 import { updateWorkers, type CliWorker } from './workers.js';
+import { CliWorktrees } from './worktrees.js';
 import { CleanSlateStreamReveal, REVEAL_TICK_MS } from '@cleanslate/sdk/agent/cleanSlateStreamReveal.js';
 import { sanitizeToolResultForRenderer } from '@cleanslate/sdk/agent/cleanSlateToolResultPromptSerializer.js';
 import { getCleanSlateContextDefaults, resolveCleanSlateReasoningLevelOptions } from '@cleanslate/sdk/protocol/cleanSlateModelCapabilities.js';
@@ -200,6 +202,7 @@ const COMMAND_PALETTE_ITEMS: readonly ICommandPaletteItem[] = [
 	{ id: '/new', label: 'New session', description: 'Start a clean session' },
 	{ id: '/sessions', label: 'Sessions', description: 'Browse saved sessions' },
 	{ id: '/workers', label: 'Workers', description: 'Inspect background workers and their output' },
+	{ id: '/worktrees', label: 'Worktrees', description: 'Review, merge or discard work agents did in separate worktrees' },
 	{ id: '/resume', label: 'Resume', description: 'Resume a session by ID', requiresArguments: true },
 	{ id: '/status', label: 'Status', description: 'Show provider and execution status' },
 	{ id: '/usage', label: 'Usage', description: 'Show managed plan limits and credits' },
@@ -1553,6 +1556,9 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	const projectContext = useMemo(() => new CliProjectContext(args.cwd), [args.cwd]);
 	const proceduralMemory = useMemo(() => new CliProceduralMemory(path.resolve(args.cwd)), [args.cwd]);
 	const workspaceReview = useMemo(() => new CliWorkspaceReview(args.cwd), [args.cwd]);
+	const worktreeBusy = useRef(false);
+	const worktreeHost = useMemo(() => new CleanSlateNodeWorktrees(), []);
+	const worktrees = useMemo(() => new CliWorktrees(worktreeHost, args.cwd), [worktreeHost, args.cwd]);
 	const commandQuery = input.match(/^\/(\S*)$/)?.[1]?.toLowerCase();
 	const commandPaletteFilter = useMemo(
 		() => filterCommandPaletteItems(input, mode),
@@ -1675,6 +1681,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			rootPath: args.cwd,
 			workspaceStorageHome: getCleanSlateWorkspaceStorageHome(),
 			browserHeadless: false,
+			worktrees: worktreeHost,
 			sessionId: targetSession.id,
 			configuration: createNodeProviderConfiguration({
 				provider: args.provider,
@@ -1701,13 +1708,13 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 				args.apiKey = token;
 				onCredentialChange?.('cleanslate', token);
 			},
-			additionalContext: task => withMemory(projectContext.build(task), proceduralMemory, task),
+			additionalContext: (task, rootPath) => withMemory(new CliProjectContext(rootPath).build(task), proceduralMemory, task),
 			onAgentEvent: event => {
 				if (event.type === 'child_agent') {
 					setWorkers(previous => updateWorkers(previous, { type: event.eventType, agent: event.agent, streamPart: event.streamPart, delta: event.delta }));
 				}
 			},
-			resolveAttachments: task => projectContext.imageAttachments(task).map(attachment => ({
+			resolveAttachments: (task, rootPath) => new CliProjectContext(rootPath).imageAttachments(task).map(attachment => ({
 				type: 'image_url',
 				image_url: { url: attachment.dataUrl }
 			})),
@@ -1730,7 +1737,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 				}
 				let preview: ICliEditPreview | undefined;
 				try {
-					preview = createEditPreview(args.cwd, request);
+					preview = createEditPreview(request.rootPath ?? args.cwd, request);
 				} catch {
 					// Approval remains available with the structured tool input when a
 					// local preview cannot be computed safely.
@@ -2139,7 +2146,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	const takeBackQueued = (message: ICliQueuedMessage) => !message.sending || runtimeRef.current?.cancelSteer(message.id) === true;
 
 	const sendQueuedNow = (message: ICliQueuedMessage) => {
-		if (message.sending) {
+		if (message.sending || worktreeBusy.current) {
 			return;
 		}
 		if (!running) {
@@ -2162,6 +2169,8 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	};
 
 	const submit = async (raw: string) => {
+		// A merge or discard changes files on disk. Keep the typed text until it is done.
+		if (worktreeBusy.current) { return; }
 		const value = raw.trim();
 		if (queueEdit) {
 			updateQueue(editQueuedText(queueRef.current, queueEdit.id, value));
@@ -2230,7 +2239,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			return;
 		}
 		if (value === '/help') {
-			append(transcriptEntry('system', '/setup · /new · /sessions · /resume <id> · /models · /model <id> · /provider <name> <model> · /provider reset · /reasoning <level> · /plan · /auto · /manual · shift+tab mode · /permissions read-only|default|full · /rules allow|block|remove <command> · /context · /changes · /diff · /details · /usage · /memory on|off|status|dashboard|online|online-off|online-delete|delete · /doctor · /logout · /clear · /exit'));
+			append(transcriptEntry('system', '/setup · /new · /sessions · /resume <id> · /models · /model <id> · /provider <name> <model> · /provider reset · /reasoning <level> · /plan · /auto · /manual · shift+tab mode · /permissions read-only|default|full · /rules allow|block|remove <command> · /context · /changes · /diff · /worktrees · /details · /usage · /memory on|off|status|dashboard|online|online-off|online-delete|delete · /doctor · /logout · /clear · /exit'));
 			return;
 		}
 		if (value === '/details') {
@@ -2387,6 +2396,28 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			setDiffScrollOffset(0);
 			return;
 		}
+		if (value === '/worktrees' || value.startsWith('/worktrees ')) {
+			setStatus('worktrees');
+			worktreeBusy.current = true;
+			try {
+				const { review, text } = await worktrees.run(value.slice('/worktrees'.length).trim());
+				if (review) {
+					setDiffReviews([review]);
+					setDiffReviewIndex(0);
+					setDiffFileIndex(0);
+					setDiffScrollOffset(0);
+				}
+				if (text) { append(transcriptEntry('system', text)); }
+				setStatus('ready');
+			} catch (error) {
+				append(transcriptEntry('error', error instanceof Error ? error.message : String(error)));
+				setStatus('error');
+			} finally {
+				worktreeBusy.current = false;
+				setQueueTick(value => value + 1);
+			}
+			return;
+		}
 		if (value === '/memory' || value.startsWith('/memory ')) {
 			setStatus('memory');
 			try {
@@ -2454,7 +2485,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		|| queueSelection !== undefined || queueEdit?.id === queue[0]?.id;
 	useEffect(() => {
 		const [next, ...rest] = queueRef.current;
-		if (!next || queueBlocked || sendingQueuedRef.current) {
+		if (!next || queueBlocked || sendingQueuedRef.current || worktreeBusy.current) {
 			return;
 		}
 		dispatchQueued(next, rest);
@@ -2760,10 +2791,11 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 						{workerDetail && workers[workerSelection]
 							? <>
 								<Text>{workers[workerSelection].agent.description} · {workers[workerSelection].agent.status}</Text>
-								{visibleTranscriptLines(workers[workerSelection].transcript, contentWidth, Math.max(3, contentRows - 4), workerScroll, workerToolsExpanded).map(line => <TranscriptViewportLine key={line.key} line={line} width={contentWidth} />)}
+								{workers[workerSelection].agent.worktree && <Text color={COLORS.muted}>Worktree: {workers[workerSelection].agent.worktree.branch}{workers[workerSelection].agent.worktree.removed ? ' (no changes, removed)' : ` · ${workers[workerSelection].agent.worktree.path}`}</Text>}
+								{visibleTranscriptLines(workers[workerSelection].transcript, contentWidth, Math.max(3, contentRows - (workers[workerSelection].agent.worktree ? 5 : 4)), workerScroll, workerToolsExpanded).map(line => <TranscriptViewportLine key={line.key} line={line} width={contentWidth} />)}
 								{!workers[workerSelection].transcript.some(entry => entry.kind === 'assistant') && <Text color={COLORS.muted}>{workers[workerSelection].agent.status === 'running' ? 'Worker is still running; no reply text received yet.' : 'No reply text returned.'}</Text>}
 							</>
-							: workers.slice(Math.max(0, workerSelection - 5), Math.max(0, workerSelection - 5) + Math.max(1, contentRows - 3)).map(worker => <Text key={worker.agent.id} inverse={workers[workerSelection]?.agent.id === worker.agent.id}>{workers.indexOf(worker) + 1}. {worker.agent.description} · {worker.agent.kind} · {worker.agent.status} · {Math.floor(((worker.agent.completedAt ?? Date.now()) - worker.agent.createdAt) / 1000)}s</Text>)}
+							: workers.slice(Math.max(0, workerSelection - 5), Math.max(0, workerSelection - 5) + Math.max(1, contentRows - 3)).map(worker => <Text key={worker.agent.id} inverse={workers[workerSelection]?.agent.id === worker.agent.id}>{workers.indexOf(worker) + 1}. {worker.agent.description} · {worker.agent.kind} · {worker.agent.status} · {Math.floor(((worker.agent.completedAt ?? Date.now()) - worker.agent.createdAt) / 1000)}s{worker.agent.worktree ? ` · ${worker.agent.worktree.branch}` : ''}</Text>)}
 						<Text color={COLORS.muted}>↑/↓ {workerDetail ? 'scroll' : 'select'} · Enter open · Ctrl+O tool details · x cancel worker · Esc back</Text>
 					</> : activeDiffReview && diffReviews
 						? <DiffViewer

@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import type { ICliTranscriptEntry } from './sessions.js';
 
 export type CliDiffLineKind = 'header' | 'hunk' | 'context' | 'addition' | 'deletion';
-export type CliDiffScope = 'staged' | 'unstaged' | 'untracked' | 'turn';
+export type CliDiffScope = 'staged' | 'unstaged' | 'untracked' | 'turn' | 'branch';
 
 export interface ICliDiffLine {
 	kind: CliDiffLineKind;
@@ -241,6 +241,17 @@ export class CliWorkspaceReview {
 			}
 		}
 		return createReview('Current changes', files, branch);
+	}
+
+	/** Committed and uncommitted work together, compared with an earlier commit. */
+	reviewSince(commit: string, label: string): ICliDiffReview {
+		const files = [
+			...this.names(['diff', '--name-only', '--no-renames', '-z', commit]).map(filePath =>
+				parseCliDiffFile(filePath, 'branch', this.git(['diff', '--no-ext-diff', '--no-color', '--no-renames', commit, '--', filePath]))),
+			...this.names(['ls-files', '--others', '--exclude-standard', '-z']).map(filePath =>
+				parseCliDiffFile(filePath, 'untracked', this.git(['diff', '--no-index', '--no-color', '--', '/dev/null', filePath], [0, 1])))
+		];
+		return createReview(label, files, this.git(['branch', '--show-current']) || 'detached HEAD');
 	}
 
 	diff(): string {

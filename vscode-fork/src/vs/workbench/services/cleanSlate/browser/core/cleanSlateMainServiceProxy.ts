@@ -109,6 +109,8 @@ export class CleanSlateMainServiceProxy extends Disposable implements ICleanSlat
 	getExternalAgentUsage(agentId: string): Promise<import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentUsage> { return this.channel.call('getExternalAgentUsage', agentId); }
 	registerExternalAgent(value: import('../../common/externalAgents/externalAgentTypes.js').IExternalAgentRegistration): Promise<void> { return this.channel.call('registerExternalAgent', value); }
 
+	worktree(request: import('@cleanslate/sdk/services/cleanSlateWorktreeTypes.js').CleanSlateWorktreeRequest): Promise<unknown> { return this.channel.call('worktree', [request]); }
+
 	listExternalAgents(): Promise<IExternalAgentDescriptor[]> {
 		return this.channel.call('listExternalAgents');
 	}

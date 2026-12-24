@@ -803,6 +803,9 @@ registerThemingParticipant((_theme, collector) => {
 		.cleanSlate-environment-caption { color: var(--cleanSlate-agent-manager-text-muted); font-size: 11px; padding: 0 7px 6px; }
 		.cleanSlate-environment-expanded { margin: 3px 5px 8px; padding: 6px; border-radius: 7px; background: var(--vscode-editor-background); }
 		.cleanSlate-environment-expanded[hidden] { display: none; }
+		.cleanSlate-environment-worktree-actions { display: flex; flex-wrap: wrap; margin-bottom: 6px; }
+		.cleanSlate-environment-worktree-actions > .cleanSlate-environment-row { width: auto; min-height: 28px; gap: 5px; padding: 4px 6px; font-size: 12px; }
+		.cleanSlate-environment-worktree-actions > .cleanSlate-environment-detail { flex-basis: 100%; }
 		.cleanSlate-environment-detail { padding: 5px 7px; color: var(--cleanSlate-agent-manager-text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
 		.cleanSlate-environment-input { width: 100%; box-sizing: border-box; padding: 7px; border: 1px solid var(--vscode-input-border, var(--cleanSlate-agent-manager-border)); border-radius: 5px; background: var(--vscode-input-background); color: var(--vscode-input-foreground); }
 		.cleanSlate-environment summary { cursor: pointer; padding: 5px 7px; color: var(--cleanSlate-agent-manager-text-muted); }

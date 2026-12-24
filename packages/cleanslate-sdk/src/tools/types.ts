@@ -39,6 +39,8 @@ export interface ICleanSlateCommandApprovalInput {
     reason?: string;
     toolName?: string;
     toolCallId?: string;
+    /** Set when a worker runs in its own worktree: the only folder it may treat as its project. */
+    rootPath?: string;
     /** Called when a saved rule refuses the command, so the agent is not told a person did. */
     onBlocked?: (reason: string) => void;
 }

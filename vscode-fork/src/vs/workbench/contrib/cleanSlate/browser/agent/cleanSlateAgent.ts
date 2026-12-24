@@ -33,7 +33,7 @@ import {
 	buildWorkspaceMemoryPrompt
 } from '@cleanslate/sdk/agent/cleanSlateRuntimePromptBuilder.js';
 import { CleanSlateThreadService } from '@cleanslate/sdk/services/cleanSlateThreadService.js';
-import { CleanSlateReadFileState, CleanSlateTool, CleanSlateToolContext, CleanSlateToolSurface, ALL_TOOLS } from '@cleanslate/sdk/services/cleanSlateTools.js';
+import { CleanSlateReadFileState, CleanSlateTool, CleanSlateToolContext, CleanSlateToolSurface, ALL_TOOLS, createCleanSlateWorktreeClient, formatCleanSlateWorktreeInstructions, spawnIsolatedWorkerTool, spawnWorkerTool } from '@cleanslate/sdk/services/cleanSlateTools.js';
 import { decideCleanSlateCommand, NO_CLEANSLATE_COMMAND_RULES, type CleanSlateCommandRuleEffect } from '@cleanslate/sdk/agent/cleanSlateCommandPermissions.js';
 import { getCleanSlateCommandMode } from '@cleanslate/sdk/protocol/cleanSlateAI.js';
 import type { ICleanSlateCommandApprovalInput } from '@cleanslate/sdk/tools/types.js';
@@ -69,6 +69,7 @@ import { buildBrowserAnnotationTaskContext } from './cleanSlateBrowserAnnotation
 import { CleanSlateAgentSession } from '@cleanslate/sdk/agent/cleanSlateAgentSession.js';
 import { CleanSlateToolDispatcher } from './cleanSlateToolDispatcher.js';
 import { composeTurnReminder } from '@cleanslate/sdk/composer/promptComposer.js';
+import { DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { CleanSlateAgentCoordinator, formatCleanSlateChildAgentNotification, type ICleanSlateChildAgentExecutionContext, type ICleanSlateSpawnAgentRequest } from '@cleanslate/sdk/services/cleanSlateAgentCoordinator.js';
 
 interface ICleanSlateTurnControlDecision {
@@ -117,6 +118,7 @@ export class CleanSlateAgent {
     private mcpToolsLoadPromise: Promise<void> | undefined;
 	private activeExecutionBudget: ICleanSlateExecutionBudget | undefined;
 	private readonly agentCoordinator: CleanSlateAgentCoordinator;
+	private createFolderInstantiation: ((folder: URI, store: DisposableStore) => IInstantiationService) | undefined;
 
     constructor(
         private threadService: CleanSlateThreadService,
@@ -155,7 +157,16 @@ export class CleanSlateAgent {
         this.textFileHost = new CleanSlateTextFileHost(this.textFileService);
 		this.agentCoordinator = new CleanSlateAgentCoordinator(
 			(request, context) => this.executeChildAgent(request, context),
-			{ maxConcurrentAgents: 4 }
+			{
+				maxConcurrentAgents: 4,
+				worktrees: this.cleanSlateMainService.worktree && {
+					host: createCleanSlateWorktreeClient(request => this.cleanSlateMainService.worktree!(request)),
+					cwd: () => {
+						const folder = this.workspaceContextService.getWorkspace().folders[0]?.uri;
+						return folder?.scheme === 'file' ? folder.fsPath : undefined;
+					}
+				}
+			}
 		);
 		this.agentCoordinator.onDidChangeAgent(event => {
 			if (event.agent.parentAgentId !== this.sessionId
@@ -165,10 +176,7 @@ export class CleanSlateAgent {
 			// Completion is model context, not a visible user message. This lets a
 			// later parent turn consume an unattended background result while the
 			// existing Side Chat remains the user-facing lifecycle surface.
-			this.agentSession.appendMessage({
-				role: 'system',
-				content: formatCleanSlateChildAgentNotification(event.agent)
-			});
+			this.agentSession.appendNotice(formatCleanSlateChildAgentNotification(event.agent));
 		});
         this.toolContext = {
             surface: 'ide',
@@ -222,7 +230,7 @@ export class CleanSlateAgent {
         );
         this.dialogueContextService = new CleanSlateDialogueContextService(this.configService);
         this.queryRunner = new CleanSlateQueryRunner(this.createExecutionRunnerOptions());
-        this.registeredTools = [...ALL_TOOLS];
+        this.registeredTools = this.getNativeTools();
 
     }
 
@@ -360,8 +368,19 @@ export class CleanSlateAgent {
         // Enforce the boundary at dispatch as well as in the advertised tools.
         this.registeredTools = enabled
             ? ALL_TOOLS.filter(tool => (tool.name.startsWith('browser_') && tool.name !== 'browser_upload') || tool.name === 'web_search' || tool.name === 'web_fetch')
-            : [...ALL_TOOLS];
+            : this.getNativeTools();
     }
+
+	private getNativeTools(): CleanSlateTool[] {
+		return this.cleanSlateMainService.worktree
+			? ALL_TOOLS.map(tool => tool === spawnWorkerTool ? spawnIsolatedWorkerTool : tool)
+			: [...ALL_TOOLS];
+	}
+
+	/** Lets workers run in another folder with the same kind of services as a chat opened there. */
+	public setFolderInstantiation(create: (folder: URI, store: DisposableStore) => IInstantiationService): void {
+		this.createFolderInstantiation = create;
+	}
 
     public isBrowserChatMode(): boolean { return this.browserChatMode; }
 
@@ -1453,23 +1472,37 @@ export class CleanSlateAgent {
 		// topology explicit until nested lineage is supported.
 		const childThreadService = new CleanSlateThreadService();
 		const childTaskSessionService = new CleanSlateTaskSessionService();
-		const childAgent = this.instantiationService.createInstance(CleanSlateAgent, childThreadService, childTaskSessionService);
-		childAgent.setSessionId(context.id);
-		childAgent.progressUpdates = false;
-		childAgent.setToolSurface(this.toolContext.surface);
-		childAgent.setIdeWorkspaceContextService(this.workspaceContextService);
-		childAgent.registeredTools = childAgent.registeredTools.filter(tool =>
-			tool.name !== 'spawn_worker'
-			&& tool.name !== 'wait_worker'
-			&& tool.name !== 'list_workers'
-			&& tool.name !== 'cancel_worker'
-		);
-		const output = new CleanSlateVisibleText();
-		for await (const part of childAgent.runWorkerSubagent(request.prompt, request.description, context.signal)) {
-			context.emitStreamPart(part);
-			output.append(part);
+		const { worktree } = context;
+		if (worktree && !this.createFolderInstantiation) {
+			throw new Error('This chat cannot run a worker in a separate worktree.');
 		}
-		return output.toString().trim();
+		const store = new DisposableStore();
+		const output = new CleanSlateVisibleText();
+		try {
+			const instantiationService = worktree
+				? this.createFolderInstantiation!(URI.file(worktree.workspacePath), store)
+				: this.instantiationService;
+			const mainFolder = this.workspaceContextService.getWorkspace().folders[0]?.uri.fsPath ?? '';
+			const prompt = worktree ? `${formatCleanSlateWorktreeInstructions(mainFolder, worktree)}\n\n${request.prompt}` : request.prompt;
+			const childAgent = instantiationService.createInstance(CleanSlateAgent, childThreadService, childTaskSessionService);
+			childAgent.setSessionId(context.id);
+			childAgent.progressUpdates = false;
+			childAgent.setToolSurface(this.toolContext.surface);
+			childAgent.setIdeWorkspaceContextService(this.workspaceContextService);
+			childAgent.registeredTools = childAgent.registeredTools.filter(tool =>
+				tool.name !== 'spawn_worker'
+				&& tool.name !== 'wait_worker'
+				&& tool.name !== 'list_workers'
+				&& tool.name !== 'cancel_worker'
+			);
+			for await (const part of childAgent.runWorkerSubagent(prompt, request.description, context.signal)) {
+				context.emitStreamPart(part);
+				output.append(part);
+			}
+			return output.toString().trim();
+		} finally {
+			store.dispose();
+		}
 	}
 
 	private createExecutionRunnerOptions(runtimeSession: CleanSlateAgentSession = this.agentSession): IExecutionRunnerOptions {

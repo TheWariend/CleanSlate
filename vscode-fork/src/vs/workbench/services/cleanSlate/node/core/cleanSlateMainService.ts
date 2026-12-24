@@ -10,6 +10,8 @@ import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
 import { CleanSlateCommandRuleStore } from '@cleanslate/sdk/node/cleanSlateCommandRuleStore.js';
 import { CleanSlateHostedAgentRuntime } from '@cleanslate/sdk/node/cleanSlateHostedAgentRuntime.js';
+import { CleanSlateNodeWorktrees } from '@cleanslate/sdk/node/cleanSlateNodeWorktrees.js';
+import { handleCleanSlateWorktreeRequest, type CleanSlateWorktreeRequest } from '@cleanslate/sdk/services/cleanSlateWorktreeTypes.js';
 import { CleanSlateNodeAgentRuntime } from '@cleanslate/sdk/node/cleanSlateNodeAgentRuntime.js';
 import { CleanSlateManagedTokenCoordinator } from '@cleanslate/sdk/protocol/cleanSlateManagedTokenCoordinator.js';
 import { CleanSlateNodeBrowserAutomation, type ICleanSlateNodeBrowserAutomationOptions } from '@cleanslate/sdk/node/cleanSlateNodeBrowserAutomation.js';
@@ -198,6 +200,8 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
     private readonly commandRuleStore = new CleanSlateCommandRuleStore();
 	private readonly externalAgents: ExternalAgentService;
 	private readonly localMemoryHost: CleanSlateLocalMemory;
+	/** One instance for every window and hosted agent, so nobody can remove a worktree in use. */
+	private readonly worktrees = new CleanSlateNodeWorktrees();
 	private externalAgentEnvironment?: Promise<NodeJS.ProcessEnv>;
 	readonly onDidEmitExternalAgentEvent: Event<IExternalAgentEvent>;
     private hostedBrowserViews?: { create(id: string, sessionId: string): Promise<void>; release(id: string): Promise<void>; pointer?(id: string, x: number, y: number, click: boolean): Promise<void> };
@@ -250,7 +254,7 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
             const runtime = new CleanSlateNodeAgentRuntime({
                 additionalContext: task => memory.context(task),
                 rootPath, workspaceStorageHome: storageHome, sessionId: request.session.id,
-                mainService: this, configuration: { ...request.configuration },
+                mainService: this, worktrees: this.worktrees, configuration: { ...request.configuration },
                 managedTokenCoordinator: this.managedTokens,
                 managedSessionExpiredMessage: 'Your CleanSlate session expired. Sign in again.',
                 agentDefinition: request.session.agent as AgentDefinition | undefined, approveCommand: hooks.approveCommand,
@@ -396,6 +400,7 @@ export class NodeCleanSlateMainService extends Disposable implements ICleanSlate
         return Promise.resolve(buildCleanSlateRuntimeConfig(this.envLookup));
     }
 
+	worktree(request: CleanSlateWorktreeRequest): Promise<unknown> { return handleCleanSlateWorktreeRequest(this.worktrees, request); }
 	async commandRules({ root, change }: import('@cleanslate/sdk/agent/cleanSlateCommandPermissions.js').ICleanSlateCommandRulesRequest): Promise<import('@cleanslate/sdk/agent/cleanSlateCommandPermissions.js').ICleanSlateCommandRules> {
 		const projectRoot = hostedProjectRoot({ projectRoot: root });
 		if (!projectRoot || !path.isAbsolute(projectRoot)) { return { allow: [], block: [] }; }

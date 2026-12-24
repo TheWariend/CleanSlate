@@ -5,7 +5,10 @@
 
 import * as dom from '../../../../../base/browser/dom.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
+import { extUriBiasedIgnorePathCase } from '../../../../../base/common/resources.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
+import { URI } from '../../../../../base/common/uri.js';
+import type { ICleanSlateWorktree } from '@cleanslate/sdk/services/cleanSlateWorktreeTypes.js';
 import type { ICleanSlateEnvironmentGit, CleanSlateEnvironmentGitAction } from './cleanSlateEnvironmentModel.js';
 
 export interface ICleanSlateEnvironmentOptions {
@@ -13,13 +16,23 @@ export interface ICleanSlateEnvironmentOptions {
 	readonly agent: string;
 	readonly agentIconUrl?: string;
 	readonly agentIconMonochrome?: boolean;
+	/** Sections the user opened. A refresh in the background opens them again. */
+	readonly expanded?: Set<string>;
 	readonly loadGit: () => Promise<ICleanSlateEnvironmentGit | undefined>;
 	readonly loadChanges: () => Promise<{ added: number; deleted: number; count: number }>;
 	readonly loadUsage: () => Promise<string | import('../../../../services/cleanSlate/common/externalAgents/externalAgentTypes.js').IExternalAgentUsage>;
 	readonly loadServers: () => Promise<readonly { label: string; url?: string }[]>;
 	readonly loadPullRequest: () => Promise<{ title: string; url: string; state: string } | undefined>;
 	readonly onGit: (action: CleanSlateEnvironmentGitAction, value?: string) => Promise<void>;
-	readonly onWorktree: (path: string) => void;
+	readonly onWorktree: (path: string) => void | Promise<void>;
+	/** Worktrees CleanSlate made for agents. Absent on hosts that cannot create them. */
+	readonly worktrees?: {
+		readonly load: () => Promise<readonly ICleanSlateWorktree[]>;
+		readonly onCreate: () => Promise<void>;
+		readonly onReview: (worktree: ICleanSlateWorktree) => Promise<void>;
+		readonly onMerge: (worktree: ICleanSlateWorktree) => Promise<void>;
+		readonly onDiscard: (worktree: ICleanSlateWorktree) => Promise<void>;
+	};
 	readonly onChanges: () => void;
 	readonly onOpenUrl: (url: string) => Promise<void>;
 }
@@ -83,18 +96,23 @@ export function renderCleanSlateEnvironment(body: HTMLElement, options: ICleanSl
 	const expandable = (parent: HTMLElement, icon: ThemeIcon, label: string, render: (host: HTMLElement) => Promise<void> | void) => {
 		const host = dom.$('.cleanSlate-environment-expanded');
 		host.hidden = true;
-		const control = row(parent, icon, label, () => {
-			host.hidden = !host.hidden;
+		const show = (visible: boolean) => {
+			host.hidden = !visible;
 			control.button.setAttribute('aria-expanded', String(!host.hidden));
 			control.meta.textContent = host.hidden ? '⌄' : '⌃';
-			if (!host.hidden) {
+			if (host.hidden) {
+				options.expanded?.delete(icon.id);
+			} else {
+				options.expanded?.add(icon.id);
 				dom.clearNode(host);
 				const content = dom.append(host, dom.$('div'));
 				Promise.resolve().then(() => render(content)).catch(error => { if (content.isConnected) { dom.clearNode(content); message(content, error instanceof Error ? error.message : 'Could not load. Close and reopen to retry.'); } });
 			}
-		}, '⌄');
+		};
+		const control = row(parent, icon, label, () => show(!!host.hidden), '⌄');
 		control.button.setAttribute('aria-expanded', 'false');
 		dom.append(parent, host);
+		if (options.expanded?.has(icon.id)) { show(true); }
 		return control;
 	};
 	const changes = row(card, Codicon.diffMultiple, 'Changes', options.onChanges, '…');
@@ -112,11 +130,25 @@ export function renderCleanSlateEnvironment(body: HTMLElement, options: ICleanSl
 		if (!card.isConnected) { return; }
 		dom.clearNode(gitHost);
 		if (!git) { message(gitHost, 'No Git repository'); return; }
-		expandable(gitHost, Codicon.repoForked, git.worktrees.length > 1 ? 'Worktree' : 'Local workspace', host => {
+		expandable(gitHost, Codicon.repoForked, git.worktree ? 'Worktree' : 'Local workspace', async host => {
+			const managed = options.worktrees ? await options.worktrees.load().catch(() => []) : [];
+			if (!host.isConnected) { return; }
+			if (options.worktrees) { row(host, Codicon.add, 'New chat in a worktree', options.worktrees.onCreate); }
 			for (const worktree of git.worktrees) {
-				const item = row(host, Codicon.folder, worktree.branch, () => options.onWorktree(worktree.path));
+				const agent = managed.find(candidate => extUriBiasedIgnorePathCase.isEqual(URI.file(candidate.path), URI.file(worktree.path)));
+				const current = worktree.path === git.worktree;
+				const item = row(host, Codicon.folder, worktree.branch, () => options.onWorktree(worktree.path), current ? '✓' : '');
 				item.button.title = worktree.path;
-				message(host, worktree.path);
+				message(host, agent ? `${agent.description} · ${describeWorktree(agent)}\n${worktree.path}` : worktree.path);
+				if (!agent || !options.worktrees) { continue; }
+				const { onReview, onMerge, onDiscard } = options.worktrees;
+				const actions = dom.append(host, dom.$('.cleanSlate-environment-worktree-actions'));
+				actions.setAttribute('role', 'group');
+				actions.setAttribute('aria-label', worktree.branch);
+				const changed = agent.changedFiles.length > 0 || agent.unmergedCommits > 0;
+				row(actions, Codicon.diffMultiple, 'Review', () => onReview(agent)).button.disabled = !changed;
+				row(actions, Codicon.gitMerge, 'Merge', () => onMerge(agent)).button.disabled = agent.busy || !changed;
+				row(actions, Codicon.trash, changed ? 'Discard' : 'Remove', () => onDiscard(agent)).button.disabled = agent.busy;
 			}
 		});
 		expandable(gitHost, Codicon.gitBranch, git.branch, host => {
@@ -185,4 +217,14 @@ export function renderCleanSlateEnvironment(body: HTMLElement, options: ICleanSl
 		}
 	});
 	applyAgentLogo(usageRow.button);
+}
+
+function describeWorktree(worktree: ICleanSlateWorktree): string {
+	const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`;
+	if (worktree.busy) { return 'Agent working'; }
+	if (worktree.conflicts.length) { return `Conflicts to fix: ${worktree.conflicts.join(', ')}`; }
+	return [
+		...(worktree.changedFiles.length ? [count(worktree.changedFiles.length, 'changed file')] : []),
+		...(worktree.unmergedCommits ? [`${count(worktree.unmergedCommits, 'commit')} to merge`] : [])
+	].join(' · ') || 'No changes';
 }

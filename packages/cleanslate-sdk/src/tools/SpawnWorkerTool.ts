@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { CleanSlateTool, CleanSlateToolContext } from './types.js';
+import type { ICleanSlateChildAgentSnapshot } from '../services/cleanSlateAgentCoordinator.js';
 
 /**
  * Tool: spawn_worker
@@ -17,7 +18,7 @@ export const spawnWorkerTool: CleanSlateTool = {
         subagent_type: "string - The type of subagent to spawn (default: 'worker')"
     },
     category: "system",
-    async run(input: { description: string; prompt: string; subagent_type?: string }, context: CleanSlateToolContext): Promise<any> {
+    async run(input: { description: string; prompt: string; subagent_type?: string; isolation?: string }, context: CleanSlateToolContext): Promise<any> {
         if (!context.agentCoordinator) {
             return {
                 success: false,
@@ -33,14 +34,63 @@ export const spawnWorkerTool: CleanSlateTool = {
                 description: input.description,
                 prompt: input.prompt,
                 kind: input.subagent_type === 'researcher' ? 'researcher' : 'worker',
-                parentAgentId: context.sessionId
+                parentAgentId: context.sessionId,
+                // The coordinator rejects unknown values, so a typo never falls back to the shared folder.
+                ...(input.isolation ? { isolation: input.isolation as 'worktree' } : {})
             }, context.signal);
-			return { success: true, agentId: agent.id, status: agent.status, description: agent.description };
+			return {
+				success: true, agentId: agent.id, status: agent.status, description: agent.description,
+				...(input.isolation === 'worktree' ? describeStartedWorktree(agent) : {})
+			};
         } finally {
             subscription.dispose();
         }
     }
 };
+
+/** `spawn_worker` for hosts that can give a worker its own Git worktree. */
+export const spawnIsolatedWorkerTool: CleanSlateTool = {
+	...spawnWorkerTool,
+	description: `${spawnWorkerTool.description} Set isolation to "worktree" to run the worker in its own Git worktree and branch. Use it whenever several workers may edit files at the same time, or when the user asks for separate worktrees. An isolated worker starts from the last commit, so it does not see uncommitted changes, and its edits stay out of the main folder. The user reviews them and then merges or discards them; do not merge, copy or delete that work yourself unless the user asks.`,
+	parametersSchema: {
+		...spawnWorkerTool.parametersSchema,
+		isolation: 'string - Optional. "worktree" gives the worker its own Git worktree and branch; omit it to share the current folder'
+	}
+};
+
+function describeStartedWorktree(agent: ICleanSlateChildAgentSnapshot) {
+	const { worktree } = agent;
+	if (!worktree) {
+		return { note: 'No separate worktree was created because this folder is not a Git repository. The worker shares the current folder.' };
+	}
+	return {
+		worktree: { path: worktree.path, branch: worktree.branch },
+		message: `${agent.description} (worktree branch ${worktree.branch})`,
+		...(worktree.uncommittedBaseFiles
+			? { note: `${worktree.uncommittedBaseFiles} uncommitted file(s) in the main folder are not in this worktree.` }
+			: {})
+	};
+}
+
+function describeFinishedWorktree(agent: ICleanSlateChildAgentSnapshot) {
+	const { worktree } = agent;
+	if (!worktree) {
+		return {};
+	}
+	if (worktree.removed) {
+		return { worktree: { branch: worktree.branch, removed: true, note: 'The worker changed no files, so its worktree was removed.' } };
+	}
+	return {
+		worktree: {
+			path: worktree.path,
+			branch: worktree.branch,
+			changedFiles: worktree.changedFiles?.slice(0, 50),
+			changedFileCount: worktree.changedFiles?.length,
+			unmergedCommits: worktree.unmergedCommits,
+			note: 'These changes are only in the worktree. Tell the user the branch, and that they can review, merge or discard it.'
+		}
+	};
+}
 
 export const waitWorkerTool: CleanSlateTool = {
 	name: 'wait_worker',
@@ -65,7 +115,7 @@ export const waitWorkerTool: CleanSlateTool = {
 				signal: context.signal
 			});
 			if (agent.status === 'completed') {
-				return { success: true, agentId: agent.id, status: agent.status, result: agent.output ?? '' };
+				return { success: true, agentId: agent.id, status: agent.status, result: agent.output ?? '', ...describeFinishedWorktree(agent) };
 			}
 			if (agent.status === 'running' || agent.status === 'queued') {
 				return { success: true, agentId: agent.id, status: agent.status };
@@ -76,10 +126,11 @@ export const waitWorkerTool: CleanSlateTool = {
 					code: 'user_cancelled',
 					agentId: agent.id,
 					status: agent.status,
+					...describeFinishedWorktree(agent),
 					error: 'The user cancelled this worker. Do not restart or replace it unless the user explicitly requests that.'
 				};
 			}
-			return { success: false, agentId: agent.id, status: agent.status, error: agent.error ?? 'Child agent did not complete.' };
+			return { success: false, agentId: agent.id, status: agent.status, error: agent.error ?? 'Child agent did not complete.', ...describeFinishedWorktree(agent) };
 		} catch (error) {
 			return { success: false, agentId: input.agent_id, error: error instanceof Error ? error.message : String(error) };
 		} finally {

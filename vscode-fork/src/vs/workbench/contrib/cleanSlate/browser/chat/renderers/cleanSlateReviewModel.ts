@@ -39,6 +39,8 @@ export type CleanSlateReviewDisplayScopeMode = CleanSlateReviewScopeMode | 'turn
 export interface ICleanSlateReviewScope {
 	readonly roots?: readonly URI[];
 	readonly mode?: CleanSlateReviewScopeMode;
+	/** Commit the `branch` mode compares with, when the caller knows where the branch started. */
+	readonly branchBase?: string;
 }
 
 export function mergeCleanSlateReviewChanges(
@@ -129,7 +131,7 @@ export async function collectGitReviewChanges(
 			continue;
 		}
 
-		const trackedOutput = await collectTrackedGitPaths(mainService, cwd, mode);
+		const trackedOutput = await collectTrackedGitPaths(mainService, cwd, mode, scope.branchBase);
 		for (const relativePath of parseGitNulList(trackedOutput.paths)) {
 			const diff = await collectTrackedGitDiff(mainService, cwd, mode, trackedOutput.branchBase, relativePath);
 			if (!diff.trim()) {
@@ -182,7 +184,8 @@ export async function collectGitReviewChanges(
 async function collectTrackedGitPaths(
 	mainService: ICleanSlateMainService,
 	cwd: string,
-	mode: CleanSlateReviewScopeMode
+	mode: CleanSlateReviewScopeMode,
+	knownBranchBase?: string
 ): Promise<{ readonly paths: string; readonly branchBase: string }> {
 	switch (mode) {
 		case 'unstaged':
@@ -190,7 +193,7 @@ async function collectTrackedGitPaths(
 		case 'staged':
 			return { paths: await runGitReviewCommand(mainService, cwd, 'git diff --name-only -z --cached -- .'), branchBase: '' };
 		case 'branch': {
-			const branchBase = await resolveGitBranchBase(mainService, cwd);
+			const branchBase = knownBranchBase ?? await resolveGitBranchBase(mainService, cwd);
 			if (branchBase) {
 				return { paths: await runGitReviewCommand(mainService, cwd, `git diff --name-only -z ${branchBase} -- .`), branchBase };
 			}

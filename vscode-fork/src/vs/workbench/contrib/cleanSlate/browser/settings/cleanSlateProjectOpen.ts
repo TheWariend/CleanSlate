@@ -78,6 +78,18 @@ export function prepareCleanSlateProject(accessor: ServicesAccessor, uri: URI, c
 	return operation;
 }
 
+/** A worktree CleanSlate made holds the same project, so it inherits the answers already given for it. */
+export async function prepareCleanSlateWorktree(accessor: ServicesAccessor, project: URI, worktree: URI): Promise<boolean> {
+	const trust = accessor.get(IWorkspaceTrustManagementService);
+	const storage = accessor.get(IStorageService);
+	if (!await prepareCleanSlateProject(accessor, project)) { return false; }
+	await trust.setUrisTrust([worktree], true);
+	for (const key of [CLEANSLATE_PROJECT_TRUST_KEY, CLEANSLATE_PROJECT_IMPORT_PROMPT_KEY]) {
+		storage.store(key + worktree.toString(), true, StorageScope.PROFILE, StorageTarget.MACHINE);
+	}
+	return true;
+}
+
 class CleanSlateProjectOpenContribution extends Disposable implements IWorkbenchContribution {
 	static readonly ID = 'workbench.contrib.cleanSlateProjectOpen';
 	constructor(

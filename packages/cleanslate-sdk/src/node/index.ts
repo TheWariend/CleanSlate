@@ -51,6 +51,14 @@ export type {
 	ICleanSlateAgentExtensionRunOutcome,
 	ICleanSlateAgentExtensionV1
 } from '../agent/cleanSlateAgentExtensions.js';
+export { CleanSlateNodeWorktrees, getCleanSlateWorktreesHome } from './cleanSlateNodeWorktrees.js';
+export type {
+	CleanSlateWorktreeMergeResult,
+	CleanSlateWorktreeRemoveResult,
+	ICleanSlateCreateWorktreeResult,
+	ICleanSlateWorktree,
+	ICleanSlateWorktreeHost
+} from '../services/cleanSlateWorktreeTypes.js';
 export { CleanSlateAgentCoordinator, formatCleanSlateChildAgentNotification } from '../services/cleanSlateAgentCoordinator.js';
 export type {
 	ICleanSlateSpawnAgentRequest,
