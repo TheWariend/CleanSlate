@@ -104,6 +104,11 @@ test('the controls are real buttons, keyboard reachable and keep focus on a redr
 	expect(await page.evaluate(() => document.querySelectorAll('button button').length), 'no button may be nested inside another button').toBe(0);
 
 	const row = page.locator('[data-task-id="task-1"]');
+	// Hidden actions cannot be pressed by a tap on the next run in front of them.
+	expect(await row.getByRole('button', { name: 'Delete' }).evaluate(button => {
+		const { x, y, width, height } = button.getBoundingClientRect();
+		return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+	})).toBe(false);
 	await row.locator('.cleanSlate-scheduled-open').focus();
 	await page.keyboard.press('Enter');
 	for (const label of ['Run now', 'Pause', 'Edit', 'Delete']) {

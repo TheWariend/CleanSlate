@@ -915,6 +915,9 @@ export class CleanSlateAgentWorkspaceOverlay extends Disposable implements IResp
 		this.shellDisposables.add(this.cleanSlateMainService.onDidFinishScheduledRun(event => this.notifyScheduledRunFinished(event)));
 		// Signing in or changing provider settings must reach the next run too.
 		this.shellDisposables.add(this.cleanSlateConfigService.onDidChangeConfiguration(() => void this.pushScheduledRunConfiguration()));
+		// Changes made while this surface was closed were not heard, so an older
+		// list must not show until the current one arrives.
+		this.scheduledTasks = undefined;
 		void this.loadScheduledTasks();
 		this.threadTabsElement = shell.threadTabs;
 		this.bindUpdateButton(shell.updateButton);

@@ -1611,11 +1611,14 @@ registerThemingParticipant((_theme, collector) => {
 				gap: 2px;
 				margin-right: -6px;
 				opacity: 0;
+				/* A tap on the next run must not press a button nobody can see. */
+				pointer-events: none;
 			}
 
 			.cleanSlate-scheduled-task:hover .cleanSlate-scheduled-actions,
 			.cleanSlate-scheduled-task:focus-within .cleanSlate-scheduled-actions {
 				opacity: 1;
+				pointer-events: auto;
 			}
 
 			.cleanSlate-scheduled-task:hover .cleanSlate-scheduled-next,
