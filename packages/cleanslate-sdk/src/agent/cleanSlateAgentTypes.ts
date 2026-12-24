@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { CleanSlateExecutionFlow, CleanSlateReasoningLevel, ICleanSlateTransportStatus } from '../protocol/cleanSlateAI.js';
+import { CleanSlateExecutionFlow, CleanSlateReasoningLevel, ICleanSlateSteeringMessage, ICleanSlateTransportStatus } from '../protocol/cleanSlateAI.js';
 
 export type CleanSlateStreamPart =
     | { type: 'assistant_turn_start'; phase: string; turnId: string; turnIndex?: number }
@@ -11,6 +11,8 @@ export type CleanSlateStreamPart =
     | { type: 'context_compaction_start'; turnId: string }
     | { type: 'context_compaction_complete'; turnId: string; compacted: boolean }
     | { type: 'context_usage'; turnId: string; estimatedInputTokens: number; contextWindowTokens: number; autoCompactThresholdTokens: number; percentage: number }
+    /** A message sent during the run, reported when the agent reads it. */
+    | { type: 'user_message'; message: ICleanSlateSteeringMessage }
     | { type: 'text'; content: string }
     | { type: 'reasoning'; content: string }
     | { type: 'reasoning_reset' }

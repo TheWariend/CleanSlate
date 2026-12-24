@@ -34,6 +34,7 @@ import { CliPermissionMode, CliPermissionPolicy } from './permissions.js';
 import { getCleanSlateWorkspaceStorageHome } from './config.js';
 import { nextPromptAnchor, promptAnchorFitsViewport, promptAnchorMinHeight, settlePromptAnchor, wrappedRowCount, type IPromptAnchor } from './promptAnchor.js';
 import { clearInteractiveScreen, eraseVisibleRows, isTerminalMouseEvent, terminalMouseEvent, terminalMouseWheelDirection } from './terminalScreen.js';
+import { editQueuedText, markSending, queuedMessage, queueRowCount, restoreQueue, visibleQueue, type ICliQueuedMessage } from './messageQueue.js';
 import { displayPath } from './displayPath.js';
 import { useTerminalSize } from './useTerminalSize.js';
 import {
@@ -258,6 +259,9 @@ const FOOTER_HELP = 'shift+tab mode · ctrl+o details · / commands';
 const TRANSCRIPT_FIRST_ROW = 6;
 const START_HINTS = ['What are we building?', 'Describe a task.', 'Type /help for commands.'];
 const PROMPT_PLACEHOLDER = 'Ask CleanSlate…';
+const QUEUE_PLACEHOLDER = 'Queue a message…';
+/** An approval that opens while the user types must not take the next letter as an answer. */
+const TYPING_GUARD_MS = 700;
 
 function PromptInput(props: {
 	value: string;
@@ -333,6 +337,22 @@ function PromptInput(props: {
 			{focus && <Text inverse>{cursor < value.length ? value[cursor] : ' '}</Text>}
 			{value.slice(cursor + (focus && cursor < value.length ? 1 : 0))}
 		</Text>
+	);
+}
+
+function MessageQueue({ queue, held, selected }: { queue: readonly ICliQueuedMessage[]; held: boolean; selected: number | undefined }) {
+	const { start, messages } = visibleQueue(queue, selected);
+	const hint = selected === undefined ? '↑ edit, send now or remove' : '↑/↓ select · enter edit · s send now · x remove · esc back';
+	return (
+		<Box flexDirection="column" paddingX={1}>
+			<Text color={COLORS.muted} wrap="truncate-end">Queued {queue.length}{held ? ' (paused)' : ''} · {hint}</Text>
+			{messages.map((message, index) => (
+				<Text key={message.id} inverse={selected === start + index} wrap="truncate-end">
+					{selected === start + index ? '› ' : '  '}{message.text.replace(/\s+/g, ' ')}
+					{message.sending && <Text color={COLORS.muted}> · sending at the next step</Text>}
+				</Text>
+			))}
+		</Box>
 	);
 }
 
@@ -1078,14 +1098,18 @@ function DiffViewer(props: {
 	);
 }
 
-function ApprovalBox({ approval, decide, topRow }: {
+function ApprovalBox({ approval, decide, topRow, isTyping }: {
 	approval: IPendingApproval;
+	isTyping: () => boolean;
 	decide: (approved: boolean, session?: boolean) => void;
 	topRow: number;
 }) {
 	useInput((input, key) => {
 		const mouse = terminalMouseEvent(input);
 		const optionRow = topRow + 4 + (approval.request.reason ? 1 : 0);
+		if (!mouse && isTyping()) {
+			return;
+		}
 		if (mouse?.action === 'press' && mouse.button === 0 && mouse.y === optionRow) {
 			if (mouse.x < 14) {
 				decide(true);
@@ -1113,8 +1137,9 @@ function ApprovalBox({ approval, decide, topRow }: {
 	);
 }
 
-function EditApprovalBox({ approval, decide, maxDiffRows, topRow }: {
+function EditApprovalBox({ approval, decide, maxDiffRows, topRow, isTyping }: {
 	approval: IPendingEditApproval;
+	isTyping: () => boolean;
 	decide: (approved: boolean, session?: boolean) => void;
 	maxDiffRows: number;
 	topRow: number;
@@ -1133,6 +1158,9 @@ function EditApprovalBox({ approval, decide, maxDiffRows, topRow }: {
 	useInput((input, key) => {
 		const mouse = terminalMouseEvent(input);
 		const optionStartRow = topRow + 3 + diffRows.length;
+		if (!mouse && isTyping()) {
+			return;
+		}
 		if (mouse?.action === 'wheel' && mouse.wheelDirection < 0) {
 			setDiffOffset(value => Math.max(0, value - 3));
 		} else if (mouse?.action === 'wheel' && mouse.wheelDirection > 0) {
@@ -1425,6 +1453,24 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		const timer = setInterval(() => setShimmerFrame(frame => frame + 1), SHIMMER_TICK_MS);
 		return () => clearInterval(timer);
 	}, [running]);
+	const [queue, setQueue] = useState<ICliQueuedMessage[]>(() => restoreQueue(initialSession.queuedMessages));
+	const queueRef = useRef(queue);
+	// A stopped or failed run, and a restored session, leave the queue for the user to resume.
+	const [queueHeld, setQueueHeld] = useState(queue.length > 0);
+	const [queueSelection, setQueueSelection] = useState<number | undefined>();
+	/** The queued message in the prompt, and what the prompt held before. */
+	const [queueEdit, setQueueEdit] = useState<{ id: string; draft: string } | undefined>();
+	const sendingQueuedRef = useRef(false);
+	const [, setQueueTick] = useState(0);
+	const lastTypedAtRef = useRef(0);
+	const isTyping = () => {
+		const now = Date.now();
+		if (now - lastTypedAtRef.current >= TYPING_GUARD_MS) {
+			return false;
+		}
+		lastTypedAtRef.current = now;
+		return true;
+	};
 	const [approval, setApproval] = useState<IPendingApproval | undefined>();
 	const [editApproval, setEditApproval] = useState<IPendingEditApproval | undefined>();
 	const approvalQueue = useMemo(() => new ApprovalQueue<
@@ -1517,6 +1563,14 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		current.transcript = nextTranscript ?? current.transcript;
 		current.runtimeSnapshot = runtimeRef.current?.getSessionSnapshot();
 		store.save(current);
+	};
+
+	const updateQueue = (next: ICliQueuedMessage[]) => {
+		queueRef.current = next;
+		setQueue(next);
+		setQueueSelection(current => current === undefined || next.length === 0 ? undefined : Math.min(current, next.length - 1));
+		sessionRef.current.queuedMessages = next.length > 0 ? next.map(({ id, text }) => ({ id, text })) : undefined;
+		persist();
 	};
 
 	const replaceTranscript = (updater: (entries: ICliTranscriptEntry[]) => ICliTranscriptEntry[]) => {
@@ -1712,6 +1766,8 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	const runStream = async (stream: AsyncIterable<any>, streamMode: 'execution' | 'planning') => {
 		let responseFinished = false;
 		let modelTerminated = false;
+		let completed = false;
+		const signal = abortRef.current?.signal;
 		try {
 			for await (const part of stream) {
 				switch (part.type) {
@@ -1739,6 +1795,11 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 						break;
 					case 'chat_text_reset':
 						updateLiveText(liveTurnRef.current.resetText().text);
+						break;
+					case 'user_message':
+						flushWorkingTurn();
+						append(transcriptEntry('user', part.message.displayText ?? part.message.text));
+						updateQueue(queueRef.current.filter(item => item.id !== part.message.id));
 						break;
 					case 'tool_start':
 						flushWorkingTurn();
@@ -1802,12 +1863,15 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			} else {
 				setPlanApproval(undefined);
 				setStatus('ready');
+				completed = true;
 			}
 		} catch (error) {
 			flushWorkingTurn();
 			append(transcriptEntry('error', error instanceof Error ? error.message : String(error)));
 			setStatus('error');
 		} finally {
+			setQueueHeld(!completed || signal?.aborted === true);
+			updateQueue(queueRef.current.map(({ id, text }) => ({ id, text })));
 			setRunning(false);
 			persist();
 		}
@@ -1888,6 +1952,11 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		persist();
 		clearInteractiveScreen(stdout);
 		sessionRef.current = next;
+		queueRef.current = restoreQueue(next.queuedMessages);
+		setQueue(queueRef.current);
+		setQueueHeld(queueRef.current.length > 0);
+		setQueueSelection(undefined);
+		setQueueEdit(undefined);
 		setSession(next);
 		setTranscript(next.transcript);
 		setTranscriptEpoch(value => value + 1);
@@ -2019,8 +2088,45 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		}
 	};
 
+	/** Closes the edit and gives the prompt back what it held before. */
+	const finishQueueEdit = () => {
+		setInput(queueEdit?.draft ?? '');
+		setQueueEdit(undefined);
+	};
+
+	/** Takes a message back from the running agent. False when the agent has already read it. */
+	const takeBackQueued = (message: ICliQueuedMessage) => !message.sending || runtimeRef.current?.cancelSteer(message.id) === true;
+
+	const sendQueuedNow = (message: ICliQueuedMessage) => {
+		if (message.sending) {
+			return;
+		}
+		if (!running) {
+			setQueueSelection(undefined);
+			updateQueue(queueRef.current.filter(item => item.id !== message.id));
+			void dispatch(message.text);
+			return;
+		}
+		if (message.text.startsWith('/')) {
+			append(transcriptEntry('system', 'Commands run when the current turn finishes.'));
+			return;
+		}
+		updateQueue(markSending(queueRef.current, message.id));
+		setQueueSelection(undefined);
+		runtimeRef.current?.steer({
+			id: message.id,
+			text: message.text,
+			images: projectContext.imageAttachments(message.text).map(attachment => attachment.dataUrl)
+		});
+	};
+
 	const submit = async (raw: string) => {
 		const value = raw.trim();
+		if (queueEdit) {
+			updateQueue(editQueuedText(queueRef.current, queueEdit.id, value));
+			finishQueueEdit();
+			return;
+		}
 		setInput('');
 		// The line is gone, so a stale undo snapshot must not resurrect it on Escape.
 		setPaletteUndo(undefined);
@@ -2039,9 +2145,20 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			else { append(transcriptEntry('error', 'Choose a worker number from /workers.')); }
 			return;
 		}
-		if (running || approval || editApproval) {
+		if (approval || editApproval) {
 			return;
 		}
+		if (running) {
+			if (value) {
+				updateQueue([...queueRef.current, queuedMessage(value)]);
+			}
+			return;
+		}
+		await dispatch(value);
+	};
+
+	/** Runs a command or starts a turn. Only while no turn is running. */
+	const dispatch = async (value: string) => {
 		if (planApproval || isAwaitingPlanApproval()) {
 			if (!value) {
 				syncPlanApprovalFromRuntime();
@@ -2266,6 +2383,30 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		await executeTask(value);
 	};
 
+	// Sends the next queued message once the turn has settled and nothing waits for the user.
+	const queueBlocked = running || queueHeld || !!approval || !!editApproval || !!planApproval || !!modelTermination || !!diffReviews
+		|| showSessions || showProviders || showPermissions || !!models || !!reasoningOptions
+		|| queueSelection !== undefined || queueEdit?.id === queue[0]?.id;
+	useEffect(() => {
+		const [next, ...rest] = queueRef.current;
+		if (!next || queueBlocked || sendingQueuedRef.current) {
+			return;
+		}
+		sendingQueuedRef.current = true;
+		// What was queued after /new is meant for the new session.
+		updateQueue(next.text === '/new' ? [] : rest);
+		void dispatch(next.text)
+			.catch(error => append(transcriptEntry('error', error instanceof Error ? error.message : String(error))))
+			.finally(() => {
+				if (next.text === '/new') {
+					updateQueue(rest);
+					setQueueHeld(false);
+				}
+				sendingQueuedRef.current = false;
+				setQueueTick(value => value + 1);
+			});
+	});
+
 	useInput((inputValue, key) => {
 		if (key.ctrl && inputValue === 'w' && !approval && !editApproval) {
 			setWorkersOpen(value => !value);
@@ -2288,7 +2429,8 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		const wheelDirection = terminalMouseWheelDirection(inputValue);
 		if (planApproval || isAwaitingPlanApproval()) {
 			syncPlanApprovalFromRuntime();
-			if (key.return) {
+			// With text in the prompt, Enter sends it as a change to the plan.
+			if (key.return && !input.trim()) {
 				void approvePlan();
 			} else if (key.escape) {
 				setPlanApproval(undefined);
@@ -2350,6 +2492,36 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 		if (approval || editApproval || showSessions || models) {
 			return;
 		}
+		if (queueSelection !== undefined) {
+			const message = queueRef.current[queueSelection];
+			if (key.escape || !message) {
+				setQueueSelection(undefined);
+			} else if (key.upArrow) {
+				setQueueSelection(Math.max(0, queueSelection - 1));
+			} else if (key.downArrow) {
+				setQueueSelection(queueSelection + 1 < queueRef.current.length ? queueSelection + 1 : undefined);
+			} else if (key.return) {
+				if (takeBackQueued(message)) {
+					updateQueue(queueRef.current.map(item => item.id === message.id ? { id: item.id, text: item.text } : item));
+					setQueueEdit({ id: message.id, draft: input });
+					setInput(message.text);
+				}
+				setQueueSelection(undefined);
+			} else if (inputValue === 's') {
+				sendQueuedNow(message);
+			} else if (inputValue === 'x') {
+				if (takeBackQueued(message)) {
+					updateQueue(queueRef.current.filter(item => item.id !== message.id));
+				}
+			} else if (inputValue === 'c' && key.ctrl) {
+				setQueueSelection(undefined);
+			}
+			return;
+		}
+		if (queueEdit && key.escape) {
+			finishQueueEdit();
+			return;
+		}
 		const paletteSize = commandItems.length;
 		// No wheel/arrow/page scrolling for the transcript: settled turns live in the terminal's
 		// own scrollback now, so the terminal scrolls them.
@@ -2373,6 +2545,12 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			setCommandSelection(value => (value - 1 + paletteSize) % paletteSize);
 		} else if (paletteSize > 0 && key.downArrow) {
 			setCommandSelection(value => (value + 1) % paletteSize);
+		} else if (key.upArrow && queue.length > 0 && !queueEdit) {
+			setQueueSelection(queue.length - 1);
+		} else if (running && key.escape && paletteSize > 0) {
+			// Esc closes the command list first; the next one stops the turn.
+			setInput('');
+			setCommandSelection(0);
 		} else if (!running && key.escape) {
 			if (paletteUndo) {
 				// Undo the last palette pick: restore the original query and reopen the
@@ -2419,7 +2597,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 	// The streaming activity row above the composer is fixed chrome, so the live transcript
 	// area gives up a row for it instead of pushing the prompt frame off-screen.
 	const activityVisible = running && !approval && !editApproval && !showSessions && !showProviders && !showPermissions && !modelTermination && !diffReviews;
-	const contentRows = Math.max(1, viewportRows - 9 - footerRows - overlayRows - (modelTermination ? 1 : 0) - (activityVisible ? 1 : 0));
+	const contentRows = Math.max(1, viewportRows - 9 - footerRows - overlayRows - (modelTermination ? 1 : 0) - (activityVisible ? 1 : 0) - queueRowCount(queue));
 	// Settled turns: safe to flush once into the terminal's real scrollback and never repaint.
 	// While a turn runs, entries at/after turnStartIndexRef are still mutating and stay out.
 	const staticEntries = useMemo<ICliTranscriptEntry[]>(
@@ -2499,6 +2677,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 			- START_HINTS.reduce((rows, hint) => rows + wrappedRowCount(hint, contentWidth), 0)
 			- 1 // model line
 			- 2 // prompt frame
+			- queueRowCount(queue)
 			- wrappedRowCount(input ? `${input}_` : PROMPT_PLACEHOLDER, promptTextWidth)
 			- wrappedRowCount(` ${headerModeLabel} · ${FOOTER_HELP}`, viewportColumns);
 
@@ -2558,8 +2737,8 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 						</>}
 				</Box>
 
-				{approval && <ApprovalBox approval={approval} decide={decideApproval} topRow={TRANSCRIPT_FIRST_ROW + contentRows + 1} />}
-				{editApproval && <EditApprovalBox approval={editApproval} decide={decideEditApproval} maxDiffRows={editPreviewRows} topRow={TRANSCRIPT_FIRST_ROW + contentRows} />}
+				{approval && <ApprovalBox approval={approval} decide={decideApproval} isTyping={isTyping} topRow={TRANSCRIPT_FIRST_ROW + contentRows + 1} />}
+				{editApproval && <EditApprovalBox approval={editApproval} decide={decideEditApproval} isTyping={isTyping} maxDiffRows={editPreviewRows} topRow={TRANSCRIPT_FIRST_ROW + contentRows} />}
 				{planApproval && <PlanApprovalNotice message={planApproval.message} />}
 				{showSessions && <SessionPicker sessions={store.list()} onSelect={switchSession} onDelete={deleteSessionFromPicker} onCancel={() => setShowSessions(false)} />}
 				{showProviders && <ProviderPicker current={args.provider} reset={resetProviderSelection} getModel={provider => getConfiguredModel?.(provider) ?? (provider === args.provider ? args.model : undefined)} onSelect={resetProviderSelection ? resetProvider : selectProvider} onCancel={() => { setShowProviders(false); setResetProviderSelection(false); }} />}
@@ -2590,6 +2769,10 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 					</Box>
 				)}
 
+				{!approval && !editApproval && !showSessions && !showProviders && !showPermissions && !models && !modelTermination && !diffReviews && queue.length > 0 && (
+					<MessageQueue queue={queue} held={queueHeld && !running} selected={queueSelection} />
+				)}
+
 				{!approval && !editApproval && !showSessions && !showProviders && !showPermissions && !models && !modelTermination && (
 					<Box borderStyle="round" borderColor={running ? COLORS.muted : COLORS.accent} paddingX={1} justifyContent="space-between">
 						<Box flexGrow={1} flexShrink={1}>
@@ -2600,9 +2783,11 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 							: <>
 								<Text color={running ? COLORS.muted : COLORS.accent}>❯ </Text>
 								<PromptInput
+									key={queueEdit?.id ?? 'prompt'}
 									value={input}
-									focus={!running && !workersOpen}
+									focus={!workersOpen && queueSelection === undefined}
 									onChange={value => {
+										lastTypedAtRef.current = Date.now();
 										setInput(value);
 										if (!value) {
 											// Backspacing the pick away reopens the dropup where it was.
@@ -2625,7 +2810,7 @@ export function CleanSlateTui({ args, store, initialSession, initialTask, onConf
 										}
 										void submit(value);
 									}}
-									placeholder={PROMPT_PLACEHOLDER}
+									placeholder={running ? QUEUE_PLACEHOLDER : PROMPT_PLACEHOLDER}
 								/>
 							</>}
 						</Box>

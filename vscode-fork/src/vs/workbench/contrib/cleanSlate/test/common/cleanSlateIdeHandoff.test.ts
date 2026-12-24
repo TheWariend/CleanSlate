@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as assert from 'assert';
+import { CleanSlateMessageQueue } from '../../browser/chat/providers/cleanSlateMessageQueue.js';
 import { CleanSlateChatSessionProvider } from '../../browser/chat/providers/cleanSlateChatSessionProvider.js';
 import { CleanSlateChatSessionSnapshotCodec } from '../../browser/chat/providers/cleanSlateChatSessionSnapshotCodec.js';
 import { CLEANSLATE_HOSTED_AGENT_OWNER, type ICleanSlateThreadSessionUpdate } from '../../../../services/cleanSlate/common/core/cleanSlateAI.js';
@@ -252,6 +253,102 @@ suite('CleanSlate live IDE handoff', () => {
 		assert.strictEqual(ide.getIsGenerating(), false);
 	});
 
+	test('queued messages are sent in order, one run at a time', async () => {
+		const { chat, sent, finishRun, texts } = createQueue();
+		chat.queueMessage({ text: 'First' }, {});
+		chat.queueMessage({ text: 'Second', context: 'Selected code' }, {});
+		assert.deepStrictEqual(sent, []);
+		await finishRun('completed');
+		assert.deepStrictEqual(sent, ['First']);
+		assert.deepStrictEqual(texts(), ['Second']);
+		assert.strictEqual(chat.getTranscriptHistory().at(-1)?.content, 'First');
+		await finishRun('completed');
+		assert.deepStrictEqual(sent, ['First', 'Second\n\nSelected code']);
+		assert.strictEqual(chat.getTranscriptHistory().at(-1)?.content, 'Second');
+		await finishRun('completed');
+		assert.strictEqual(sent.length, 2);
+	});
+
+	test('stopping, failing or asking the user keeps queued messages until the user sends one', async () => {
+		for (const outcome of ['cancelled', 'failed', 'needs_input', undefined] as const) {
+			const { chat, sent, finishRun, texts } = createQueue();
+			chat.queueMessage({ text: 'First' }, {});
+			chat.queueMessage({ text: 'Second' }, {});
+			if (outcome === 'cancelled') { chat.abortGeneration({}); }
+			await finishRun(outcome);
+			assert.deepStrictEqual(sent, []);
+			assert.deepStrictEqual(texts(), ['First', 'Second']);
+			assert.strictEqual(chat.getMessageQueue().paused, true);
+			await chat.sendQueuedMessageNow('chat', chat.getMessageQueue().messages[0].id);
+			await finishRun('completed');
+			assert.deepStrictEqual(sent, ['First', 'Second']);
+		}
+	});
+
+	test('a repeated final snapshot does not send the next message early', async () => {
+		const { chat, sent, finishRun, publish } = createQueue();
+		chat.queueMessage({ text: 'First' }, {});
+		chat.queueMessage({ text: 'Second' }, {});
+		await finishRun('completed');
+		publish('run-0', false, 'completed');
+		await tick();
+		assert.deepStrictEqual(sent, ['First']);
+	});
+
+	test('Send now reaches the running agent once and leaves the queue when it was read', async () => {
+		const { chat, sent, finishRun, publish, texts, updates } = createQueue();
+		chat.queueMessage({ text: 'Later' }, {});
+		chat.queueMessage({ text: 'Now' }, {});
+		const id = chat.getMessageQueue().messages[1].id;
+		await chat.sendQueuedMessageNow('chat', id);
+		await chat.sendQueuedMessageNow('chat', id);
+		const steers = updates.filter(update => update.request === 'steer');
+		assert.deepStrictEqual(steers.map(update => update.steeringMessage), [{ id, text: 'Now', displayText: 'Now', renderPayload: undefined, images: undefined }]);
+		assert.deepStrictEqual(texts(), ['Now', 'Later']);
+		publish('run-0', true, undefined, [{ id, role: 'user', content: 'Now' }]);
+		assert.deepStrictEqual(texts(), ['Later']);
+		await finishRun('completed');
+		assert.deepStrictEqual(sent, ['Later']);
+	});
+
+	test('a message the agent never read becomes the next turn', async () => {
+		const { chat, sent, finishRun } = createQueue();
+		chat.queueMessage({ text: 'Later' }, {});
+		chat.queueMessage({ text: 'Now' }, {});
+		await chat.sendQueuedMessageNow('chat', chat.getMessageQueue().messages[1].id);
+		await finishRun('completed');
+		assert.deepStrictEqual(sent, ['Now']);
+	});
+
+	test('editing holds a message back, and removing takes it back from the agent', async () => {
+		const { chat, sent, finishRun, texts, updates } = createQueue();
+		chat.queueMessage({ text: 'Draft' }, {});
+		chat.queueMessage({ text: 'Drop me' }, {});
+		const [draft, dropped] = chat.getMessageQueue().messages;
+		await chat.sendQueuedMessageNow('chat', dropped.id);
+		chat.removeQueuedMessage('chat', dropped.id);
+		assert.strictEqual(updates.at(-1)?.request, 'cancelSteer');
+		assert.strictEqual(updates.at(-1)?.steeringMessageId, dropped.id);
+		chat.editQueuedMessage('chat', draft.id);
+		await finishRun('completed');
+		assert.deepStrictEqual(sent, []);
+		chat.finishQueuedMessageEdit('chat', 'Final');
+		await tick();
+		assert.deepStrictEqual(sent, ['Final']);
+		assert.deepStrictEqual(texts(), []);
+	});
+
+	test('a queued message the host refuses goes back to the queue', async () => {
+		const { chat, finishRun, texts } = createQueue();
+		chat.queueMessage({ text: 'First' }, {});
+		chat.cleanSlateMainService.startHostedAgentRun = async () => { throw new Error('No connection'); };
+		const before = chat.getTranscriptHistory().length;
+		await finishRun('completed');
+		assert.deepStrictEqual(texts(), ['First']);
+		assert.strictEqual(chat.getMessageQueue().paused, true);
+		assert.strictEqual(chat.getTranscriptHistory().length, before);
+	});
+
 	test('saved running flags alone never revive a task', () => {
 		const { ide } = createPair();
 		const saved = { ...ide.buildSessionSnapshot(ide.activeSession), status: 'running', isGenerating: true };
@@ -268,6 +365,34 @@ suite('CleanSlate live IDE handoff', () => {
 		assert.strictEqual(owner.activeSession.liveOwnerId, undefined);
 	});
 });
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 5));
+
+/** A chat whose run the host executes. `finishRun` ends the current run. */
+function createQueue() {
+	const { owner: chat, updates } = createPair();
+	const sent: string[] = [];
+	let runs = 0;
+	chat.running = false;
+	chat.activeSession.liveOwnerId = CLEANSLATE_HOSTED_AGENT_OWNER;
+	chat.activeSession.runtime = 'native';
+	chat.activeSession.controller.setExternalGeneratingState(true);
+	chat.activeSession.agent.getHostedConfiguration = async () => ({ provider: 'openai' });
+	const publish = (runId: string, isRunning: boolean, outcome?: any, extra: any[] = []) => {
+		const session = chat.toPersistedSession(chat.buildSessionSnapshot(chat.activeSession));
+		chat.applyPublishedThreadSession({ originId: CLEANSLATE_HOSTED_AGENT_OWNER,
+			session: { ...session, transcript: [...session.transcript, ...extra] },
+			live: { ownerId: CLEANSLATE_HOSTED_AGENT_OWNER, isRunning, runId, outcome } });
+	};
+	chat.cleanSlateMainService.startHostedAgentRun = async (request: any) => {
+		sent.push(request.text);
+		return { originId: CLEANSLATE_HOSTED_AGENT_OWNER, session: request.session,
+			live: { ownerId: CLEANSLATE_HOSTED_AGENT_OWNER, isRunning: true, runId: `run-${++runs}` } };
+	};
+	return { chat, sent, updates, publish,
+		texts: () => chat.getMessageQueue().messages.map((message: any) => message.text),
+		finishRun: async (outcome: any) => { publish(`run-${runs}`, false, outcome); await tick(); } };
+}
 
 function createPair() {
 	const updates: ICleanSlateThreadSessionUpdate[] = [];
@@ -290,6 +415,8 @@ function createPair() {
 			hostedChildren: new Map(), hostedChildSequences: new Map(),
 			deletedSessionIds: new Set(), pendingLiveSyncSessions: new Map(),
 			pendingHostedSubmissions: new Map(), publishedRunningSessions: new Map(), hostedApprovals: new Map(), hostedUpdateVersions: new Map(),
+			messageQueue: new CleanSlateMessageQueue(), queueRenderers: new Map(), settledHostedRuns: new Map(), _store: { isDisposed: false, dispose() { } },
+			notificationService: { error() { } },
 			liveSyncQueue: Promise.resolve(), snapshotCodec: new CleanSlateChatSessionSnapshotCodec(),
 			cleanSlateMainService: service, _onDidChangeState: { fire() { } },
 			isDeletedSessionSnapshot: () => false, isSnapshotForCurrentWorkspace: () => true,
@@ -297,7 +424,7 @@ function createPair() {
 			getWorkspaceName: () => 'workspace', getWorkspaceId: () => 'workspace',
 			getProjectRoot: () => 'file:///workspace', getWorkDir: () => '/workspace', delay: async () => { },
 			runState: {
-				isRunning: () => provider.running,
+				isRunning: () => provider.running, get: () => undefined,
 				cancel: () => { provider.running = false; }, clear: () => { provider.running = false; }
 			}
 		});
