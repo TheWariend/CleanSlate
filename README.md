@@ -13,6 +13,7 @@
   <a href="https://github.com/microsoft/vscode"><img alt="Workspace built on VS Code" src="https://img.shields.io/badge/built%20on-VS%20Code-007ACC?style=flat-square" /></a>
   <a href="https://www.npmjs.com/package/@cleanslate/sdk"><img alt="CleanSlate SDK npm version" src="https://img.shields.io/npm/v/@cleanslate/sdk?style=flat-square&label=SDK" /></a>
   <a href="https://www.npmjs.com/package/@cleanslate/cli"><img alt="CleanSlate CLI npm version" src="https://img.shields.io/npm/v/@cleanslate/cli?style=flat-square&label=CLI" /></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/TheWariend/CleanSlate"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/TheWariend/CleanSlate/badge" /></a>
 </p>
 
 [Download for macOS](https://github.com/TheWariend/CleanSlate-Releases/releases/latest) · [Shared procedural memory](#shared-procedural-memory) · [Connect MuscleMemory](#connect-musclememory) · [CLI](#in-the-terminal) · [SDK](#building-on-the-runtime)
